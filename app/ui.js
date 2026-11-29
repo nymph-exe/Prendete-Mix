@@ -105,6 +105,8 @@ function mutate(id, fn, opt = {}) {
     if (!saved.found) { S.pls.delete(id); throw new Core.OpError("GONE", "This playlist was deleted in another tab."); }
     if (saved.value && (saved.value.updatedAt || 0) > (cur.updatedAt || 0)) { try { cur = Core.checkShape(saved.value); S.pls.set(id, cur); } catch {} }
     if (opt.epoch != null && cur.epoch !== opt.epoch) throw new Core.OpError("STALE", "This playlist was reset while that was running, so the results were dropped.");
+    /* checked again once this save holds the lock: Stop may have been pressed while it waited */
+    if (opt.cancelled && opt.cancelled()) throw new Core.OpError("STOPPED", "Stopped before this was saved.");
     const next = clone(cur); const result = fn(next); Core.validate(next); next.updatedAt = Date.now();
     const tr = (typeof opt.tracks === "function" ? opt.tracks(result, next) : opt.tracks || []).filter(Boolean);
     await DB.tx([{ store: "kv", key: "pl:" + id, value: next }, ...tr.map(t => ({ store: "tracks", value: slimTrack(t) }))]);

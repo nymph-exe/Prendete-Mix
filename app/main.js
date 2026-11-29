@@ -294,7 +294,8 @@ async function startJob(id, kind) {
       const gt = x => getTrack(x) || fresh.get(x);
       const ok = (p, x) => Engines.allowedNow(gt(x), p, S.meta.never, gt);
       const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.filter(x => ok(p, x.id)).concat(r.fresh.filter(x => ok(p, x.t.id)).map(x => ({ id: x.t.id, isNew: true }))), gt); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
-        { epoch: job.epoch, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true });
+        { epoch: job.epoch, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true, cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
+      if (!got) { report(id, "Stopped. Nothing was added."); return; }
       const left = Core.counts(S.pls.get(id)).available;
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
       report(id, (got.length ? `Random fill added ${plural(got.length, "song")}${left ? `. ${plural(left, "open spot")} left${got.length < slots ? ": not enough songs that fit turned up, so the rest stay open" : ""}` : ". The playlist is full"}.${(r.missing || []).length ? ` ${plural(r.missing.length, "AI suggestion")} couldn't be found in the catalog and ${r.missing.length === 1 ? "was" : "were"} left out.` : ""}`
@@ -306,7 +307,8 @@ async function startJob(id, kind) {
           if (job.stop) return { added: 0, addedIds: [] }; /* after Stop, results still on their way aren't saved */
           const nt = new Map(list.map(x => [x.t.id, x])); const gt = x => getTrack(x) || (nt.get(x) && nt.get(x).t);
           const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.allowedNow(t, p, S.meta.never, gt)), { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
-            { epoch: job.epoch, tracks: a => a.added.map(x => nt.get(x).t) });
+            { epoch: job.epoch, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
+          if (!res) return { added: 0, addedIds: [] };
           job.found += res.added.length; return { added: res.added.length, addedIds: res.added };
         } });
       const miss = (r.missing || []).length;
