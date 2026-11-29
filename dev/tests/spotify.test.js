@@ -89,5 +89,14 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   const me2 = await SP.me().catch(x => x); ok("a sign-in renewed in another tab is picked up", me2 && me2.display_name === "Tester" && SP.ready(), me2 && me2.message);
   SP.configure({ tok: { at: "", rt: "OLD", exp: 0 }, fresh: async () => null }); const e2 = await SP.me().catch(x => x);
   ok("a revoked sign-in disconnects", e2 instanceof Error && !SP.ready() && saved === null);
+  /* Spotify not answering: the request gives up instead of waiting forever */
+  const realFetch = globalThis.fetch; globalThis.fetch = (u, o = {}) => new Promise((_, rej) => { if (o.signal) o.signal.addEventListener("abort", () => rej(new Error("aborted"))); });
+  SP.configure({ id: ID, tok: { at: "AT9", rt: "R", exp: Date.now() + 3e6 }, timeout: 150 }); const t0 = Date.now(); const e3 = await SP.me().catch(x => x);
+  ok("a request Spotify never answers gives up with a message", e3 && e3.code === "TIMEOUT" && Date.now() - t0 < 2000, e3 && e3.message);
+  globalThis.fetch = realFetch;
+  /* Spotify sends the user back in a new tab (this tab's storage is empty): the sign-in still finishes */
+  SP.configure({ id: ID, tok: null, timeout: 15000 }); await SP.connect("#/settings"); const st2 = new URL(assigned).searchParams.get("state"); sessionStorage.m.clear();
+  href = `https://nymph-exe.github.io/Prendete-Mix/?code=C1&state=${st2}`; const r2 = await SP.finish();
+  ok("coming back in a new tab still signs in", r2 && r2.ok && SP.ready() && !localStorage.getItem("mixer-sp-pkce"), r2);
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
