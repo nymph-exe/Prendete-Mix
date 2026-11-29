@@ -10,7 +10,7 @@ similar-artists table, lbsim.py). Songs by the same lead artist are left out of 
 other songs anyway, and here they would crowd out everything else.
 
 Output (data/songs/):
-  k/NNN.json  512 shards keyed by a hash of the song key (as in app/catalog.js): key → [listeners, "id:score id:score …"]
+  k/NNN.json  512 shards keyed by a hash of the song key (as in app/catalog.js): key → [listeners, "id:score id:score …", own id]
               (ids in base 36, scores ×100)
   n/NNN.json  song names by id, 1024 per file, most-listened songs first: [["title", "lead artist"], …]
 The lead artist is named by its MusicBrainz ID when artists.tsv (the same dump's top-artist lists) knows it, since credits join
@@ -21,7 +21,7 @@ import sys, os, re, json, math, time, unicodedata
 import numpy as np, scipy.sparse as sp
 
 MIN_USERS = 10     # a song needs this many listeners with it in their top 300
-TOP = 16           # neighbours kept per song
+TOP = 40           # neighbours kept per song (in held-out tests, 40 found 30–80% more held-out songs by other artists than 16)
 SHRINK = 10        # cosine * shared / (shared + SHRINK)
 MIN_SHARED = 3     # listeners two songs must share
 PER_USER = 300
@@ -115,7 +115,7 @@ def main(src, out, artists=None):
     shards = [dict() for _ in range(KEY_SHARDS)]; ku = users[keep]; inv = {i: k for k, i in idx.items()}
     for j in range(A):
         lst = " ".join(f"{b36(int(n))}:{int(round(float(s) * 100))}" for n, s in zip(nb[j], sc[j]) if n >= 0 and s >= .015)
-        if lst: k = inv[keep[j]]; shards[shard(k, KEY_SHARDS)][k] = [int(ku[j]), lst]
+        if lst: k = inv[keep[j]]; shards[shard(k, KEY_SHARDS)][k] = [int(ku[j]), lst, b36(j)]
     total = 0
     for i, d in enumerate(shards):
         txt = json.dumps(d, ensure_ascii=False, separators=(",", ":")); total += len(txt.encode("utf8"))

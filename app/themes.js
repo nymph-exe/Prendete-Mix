@@ -57,6 +57,46 @@
   }
   /* the themes that stand out in a profile, strongest first ("sex", "raw") */
   const top = (a, min = .45) => (a ? KEYS.filter(k => (a[k] || 0) >= min).sort((x, y) => a[y] - a[x]) : []);
-  const API = { of, sim, top, KEYS, LIST: T, LANGS };
+  /* ---------- how a song treats its subject: graphic level and tone markers (no AI: word lists plus fixed rules) ----------
+     Graphic level: 1 suggestive (bodies, beds, touching), 2 explicit (sex named outright), 3 graphic (anatomy, acts in detail);
+     the highest tier with at least two hits. Tone markers: counts per 100 words of things that signal a tone; turning them into a
+     tone needs the song's sound too, so the gates live in the engine (Classic), not here. */
+  const GR = [
+    ["body", "bodies", "bed", "touch*", "kiss*", "skin", "hips", "lips", "waist", "slow wind", "grind*", "come closer", "take it off", "all night long", "your body", "on me",
+      "cuerpo", "cama", "piel", "caliente", "encima", "cintura", "labios", "roce", "pegadit*", "travesura*", "sin ropa", "a solas", "hasta abajo", "pegate", "pégate", "perreo", "perrear", "perrea", "perreando", "twerk*", "corpo", "pele", "quente", "rebola*"],
+    ["sex", "sexy", "naked", "nude", "horny", "freaky", "freak", "nasty", "moan*", "kinky", "lingerie", "panties", "fuck me", "ride it", "make love", "on top", "sit on", "wet",
+      "sexo", "desnud*", "bellac*", "bellaqu*", "mojad*", "gemi*", "hacerlo", "chingar", "culo", "nalga*", "tetas", "tesão", "tesao", "safad*", "gostos*", "transar", "bunda"],
+    /* everyday words that are also slang ("head", "nut", Spanish "gozar" = to enjoy, "venir" = to come) are left out: salsa isn't graphic */
+    ["dick", "dicks", "pussy", "cock", "cum", "deepthroat", "squirt*", "clit*", "suck it", "suck my", "lick it", "lick my", "give me head", "gave me head",
+      "verga", "chocha", "toto", "bicho", "mamar", "mamad*", "mamame", "mámame", "chupar", "chupame", "chúpame", "lamer", "lambe*", "pinga", "pau", "buceta", "chupa a pica"]
+  ];
+  const TM = {
+    laugh: ["haha*", "hehe*", "jaja*", "jeje*", "jiji*", "kkk*", "rsrs*", "lol", "lmao", "lmfao"],
+    tease: ["silly", "funny", "joke*", "kidding", "crazy", "lol", "oops", "uh oh", "boo", "baby girl", "papi", "mami", "travies*", "chistos*", "loca", "loco", "broma*", "juguet*", "atrevid*", "picante", "zorra", "maldad*", "malvad*"],
+    insult: ["bitch*", "hoe", "hoes", "fake", "snake*", "hater*", "opps", "pussy ass", "clown*", "broke", "lame", "weak", "trash", "puta*", "cabron*", "cabrón", "pendej*", "envidios*", "falso*", "falsa*", "rata*", "culero", "mamon*", "mamón", "lambon*", "otário", "otario"],
+    threat: ["kill you", "shoot you", "i'll kill", "you dead", "smoke you", "slide on", "te mato", "te voy a matar", "te quiebro", "te pego", "plomo", "bala", "balas", "vou te matar"],
+    boast: ["i'm the best", "i'm the one", "i'm that", "number one", "the goat", "on top", "can't stop me", "i run", "my money", "my bitch", "i got it", "yo soy", "soy el", "soy la", "el mejor", "la mejor", "nadie como yo", "tengo", "me la sé", "eu sou", "o melhor"],
+    tender: ["gentle", "softly", "hold me", "hold you", "close to me", "need you", "my baby", "sweet", "always", "forever", "beautiful", "dulce", "suave", "suavecito", "abrázame", "abrazame", "abrazo*", "contigo", "siempre", "hermosa", "preciosa", "tranqui*", "carinho", "cariño", "carino", "devagar"],
+    vulnerable: ["afraid", "scared", "insecure", "anxious", "i'm sorry", "my fault", "can't sleep", "breaking down", "i need help", "miedo", "inseguro", "insegura", "ansiedad", "mi culpa", "no puedo dormir", "perdóname", "perdoname", "medo", "culpa"]
+  };
+  const comp = list => { const words = new Set(), stems = new Set(), phrases = new Set();
+    for (const w0 of list) { const w = fold(w0); if (w.includes(" ")) phrases.add(" " + w + " "); else if (w.endsWith("*")) stems.add(w.slice(0, -1)); else words.add(w); }
+    return { words, stems: [...stems], phrases: [...phrases] }; };
+  const GRC = GR.map(comp), TMC = Object.fromEntries(Object.entries(TM).map(([k, l]) => [k, comp(l)]));
+  const count = ({ words, stems, phrases }, toks, flat) => { let n = 0;
+    for (const t of toks) if (words.has(t) || stems.some(s => t.startsWith(s))) n++;
+    for (const p of phrases) { let i = flat.indexOf(p); while (i >= 0) { n++; i = flat.indexOf(p, i + p.length - 1); } } return n; };
+  /* → { graphic: 0–3, marks: { laugh, tease, insult, threat, boast, tender, vulnerable } (hits per 100 words), you, me } or null */
+  function treatment(text, lang) {
+    if (lang && !LANGS.has(lang)) return null;
+    const toks = fold(text).replace(/[^a-z0-9ñ$' ]+/g, " ").split(/\s+/).filter(Boolean); if (toks.length < 40) return null;
+    const flat = " " + toks.join(" ") + " ", per = n => Math.round(1000 * n / toks.length) / 10;
+    let graphic = 0; GRC.forEach((c, i) => { if (count(c, toks, flat) >= 2) graphic = i + 1; });
+    const marks = Object.fromEntries(Object.entries(TMC).map(([k, c]) => [k, per(count(c, toks, flat))]));
+    const you = per(toks.filter(t => /^(you|your|you're|ya|tu|tú|te|ti|contigo|tuyo|tuya|você|voce|teu|tua)$/.test(t)).length);
+    const me = per(toks.filter(t => /^(i|i'm|me|my|mine|yo|me|mi|mío|mio|mía|mia|conmigo|eu|meu|minha)$/.test(t)).length);
+    return { graphic, marks, you, me };
+  }
+  const API = { of, sim, top, treatment, KEYS, LIST: T, LANGS };
   if (typeof module !== "undefined") module.exports = API; else G.Themes = API;
 })(typeof window !== "undefined" ? window : globalThis);

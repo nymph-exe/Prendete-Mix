@@ -18,18 +18,20 @@ ok("same themes are close", Th.sim(sadEn, sadEs) >= .8, Th.sim(sadEn, sadEs));
 ok("different themes are far", Th.sim(sadEn, flirt) <= .35, Th.sim(sadEn, flirt));
 ok("nothing to compare gives nothing", Th.sim(null, sadEn) === null);
 ok("sharp themes listed strongest first", Th.top(money)[0] === "flex", Th.top(money));
-/* closeness to the starting songs */
+/* closeness to the starting songs: their shared direction (sound, what the lyrics are about, explicit or not) */
 const f = (e, d, v) => ({ e, d, v, bpm: 100 });
-const P = { anchors: [{ id: "a", f: f(.8, .8, .7), th: flirt, exp: "explicit" }] };
+const dirP = (...anchors) => { const A = anchors.map(t => ({ t, w: 1 / anchors.length })); return { dir: E.directionOf(A), anchors: [] }; };
+const P = dirP({ f: f(.8, .8, .7), th: flirt, exp: "explicit" });
 const near = E.songSim({ f: f(.78, .82, .66), th: flirt, exp: "explicit" }, P), offTheme = E.songSim({ f: f(.78, .82, .66), th: sadEs, exp: "explicit" }, P);
-const offSound = E.songSim({ f: f(.2, .3, .1), th: flirt, exp: "explicit" }, P), unread = E.songSim({ f: f(.78, .82, .66), exp: "explicit" }, P);
+const offSound = E.songSim({ f: f(.2, .3, .1), th: flirt, exp: "explicit" }, P), unreadT = { f: f(.78, .82, .66), exp: "explicit" }, unread = E.songSim(unreadT, P);
 ok("same sound and same theme: close", near >= .85, near);
 ok("same sound, other theme: further", offTheme < near - .3, [near, offTheme]);
 ok("same theme, other sound: further", offSound < near - .2, [near, offSound]);
-ok("lyrics not read yet: in between, not close on sound alone", unread < near - .2 && unread > offTheme, [near, unread, offTheme]);
+ok("lyrics not read yet: judged on sound only, and marked as measured on less", unread != null && unreadT._dir.cover < .7, [unread, unreadT._dir && unreadT._dir.cover]);
 ok("clean next to explicit costs a little", E.songSim({ f: f(.78, .82, .66), th: flirt, exp: "clean" }, P) < near, null);
 ok("no starting songs: nothing to compare", E.songSim({ f: f(.5, .5, .5) }, { anchors: [] }) === null);
-const P2 = { anchors: [{ id: "a", f: f(.3, .4, .2), th: sadEn }, { id: "b", f: f(.8, .8, .7), th: flirt }] };
-ok("compared with the closest starting song", E.songSim({ f: f(.3, .42, .22), th: sadEn }, P2) >= .85 && E.songSim({ f: f(.8, .8, .7), th: flirt }, P2) >= .85);
+const P2 = dirP({ f: f(.3, .4, .2), th: sadEn }, { f: f(.8, .8, .7), th: flirt });
+ok("two different starting songs: what varies between them stays open", E.songSim({ f: f(.3, .42, .22), th: sadEn }, P2) >= .7 && E.songSim({ f: f(.8, .8, .7), th: flirt }, P2) >= .7,
+  [E.songSim({ f: f(.3, .42, .22), th: sadEn }, P2), E.songSim({ f: f(.8, .8, .7), th: flirt }, P2)]);
 ok("half or double time is the same tempo", E.featSim({ e: .5, d: .5, v: .5, bpm: 70 }, { e: .5, d: .5, v: .5, bpm: 140 }) >= .99);
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

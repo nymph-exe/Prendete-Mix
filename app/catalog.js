@@ -15,10 +15,14 @@ function memo(key, max = 6000) {
 }
 /* "-2": languages found by franc; the word-list answers stored before it are dropped */
 const LANGS = memo("mixer-langs-2"), YEARS = memo("mixer-years"), MBIDS = memo("mixer-mbids");
-/* lyric themes per song (app/themes.js), kept as 9 numbers 0–99 in Themes.KEYS order; 0 = looked up, nothing to read */
-const THEMES = memo("mixer-themes-1", 5000);
+/* lyric themes per song (app/themes.js): 9 numbers 0–99 in Themes.KEYS order, then how the song treats them (graphic level 0–3,
+   or -1 unknown; seven tone markers and "you"/"me" per 100 words, ×10); 0 = looked up, nothing to read */
+const THEMES = memo("mixer-themes-2", 5000);
+const TRK = ["laugh", "tease", "insult", "threat", "boast", "tender", "vulnerable"];
 const Th = () => G.Themes || (typeof require !== "undefined" ? (() => { try { return require("./themes.js"); } catch { return null; } })() : null);
-const packTh = v => (v ? Th().KEYS.map(k => Math.round(100 * (v[k] || 0))) : 0), unpackTh = a => (Array.isArray(a) ? Object.fromEntries(Th().KEYS.map((k, i) => [k, (a[i] || 0) / 100])) : null);
+const packTh = (v, r) => (v ? [...Th().KEYS.map(k => Math.round(100 * (v[k] || 0))), r ? r.graphic : -1, ...TRK.map(k => (r ? Math.round(10 * (r.marks[k] || 0)) : 0)), r ? Math.round(10 * r.you) : 0, r ? Math.round(10 * r.me) : 0] : 0);
+const unpackTh = a => (Array.isArray(a) ? Object.fromEntries(Th().KEYS.map((k, i) => [k, (a[i] || 0) / 100])) : null);
+const unpackTr = a => (Array.isArray(a) && a.length >= 19 && a[9] >= 0 ? { graphic: a[9], marks: Object.fromEntries(TRK.map((k, i) => [k, (a[10 + i] || 0) / 10])), you: (a[17] || 0) / 10, me: (a[18] || 0) / 10 } : null);
 const sleep = Core.sleep;
 const https = u => (typeof u === "string" && /^https:\/\//.test(u) ? u : null);
 function pacer(perSec) { let next = 0; const gap = 1000 / perSec; return async fn => { const now = Date.now(); const at = Math.max(now, next); next = at + gap; if (at > now) await sleep(at - now); return fn(); }; }
@@ -63,7 +67,9 @@ function jsonp(url, timeout = 12000) {
 async function dz(path) {
   for (let i = 0; i < 3; i++) {
     const url = "https://api.deezer.com" + path;
-    const d = await dzLimit(() => (BROWSER ? jsonp(url) : getJSON(url)));
+    /* Deezer briefly refuses (403/429) or drops a request when it's busy: wait and try again, as for its own "quota" answer */
+    let d; try { d = await dzLimit(() => (BROWSER ? jsonp(url) : getJSON(url))); }
+    catch (e) { if (i < 2 && (e.status === 403 || e.status === 429 || /network|timeout/.test(e.message || ""))) { await sleep(1500 * (i + 1)); continue; } throw e; }
     if (d && d.error) { if (d.error.code === 4) { await sleep(1500 * (i + 1)); continue; } if (d.error.code === 800) return null; throw new Error(d.error.message || "deezer"); }
     return d;
   }
@@ -168,7 +174,7 @@ const Similar = {
   }
 };
 /* ---------- built-in song table: "listeners who love this song also love…" ----------
-   From ListenBrainz listening data (CC0), built ahead of time by dev/tools/lbsongs.py: about 250,000 songs, each with up to 16
+   From ListenBrainz listening data (CC0), built ahead of time by dev/tools/lbsongs.py: about 225,000 songs, each with up to 40
    songs by other artists that the same listeners keep among their all-time favourites. A song is its title (no brackets,
    " - …" or "feat.") and lead artist. Two small files per lookup: the song's entry, then the names of its neighbours */
 const songFile = (dir, file) => (BROWSER ? fetch(`data/songs/${dir}/${file}`).then(r => (r.ok ? r.json() : null))
@@ -179,14 +185,14 @@ const SongTable = {
   key(t, a) { const bt = simKey(songBase(t)), la = simKey(Core.firstArtist(a)); return bt && la ? bt + "|" + la : null; },
   async nameOf(i) { const f0 = Math.floor(i / 1024); let f = SONG_N.get(f0);
     if (!f) { f = songFile("n", f0.toString(16).padStart(3, "0") + ".json").catch(() => null); SONG_N.set(f0, f); } const arr = await f; return (arr && arr[i % 1024]) || null; },
-  /* → { listeners, similar: [{ t, a, score }] } or null when the table doesn't have the song */
-  async of(t, a, limit = 16) {
+  /* → { listeners, id, similar: [{ t, a, score, id }] } or null when the table doesn't have the song (ids: the table's song numbers) */
+  async of(t, a, limit = 40) {
     const k = this.key(t, a); if (!k || Core.versionTags(t).length) return null; const n = fnv(k) % 512; let f = SONG_K.get(n);
     if (!f) { f = songFile("k", n.toString(16).padStart(3, "0") + ".json").catch(() => null); SONG_K.set(n, f); }
     const e = ((await f) || {})[k]; if (!e) return null;
     const ids = e[1].split(" ").slice(0, limit).map(x => { const [i, sc] = x.split(":"); return [parseInt(i, 36), +sc / 100]; });
     const names = await Promise.all(ids.map(([i]) => this.nameOf(i)));
-    return { listeners: e[0], similar: ids.map(([, score], j) => (names[j] ? { t: names[j][0], a: names[j][1], score } : null)).filter(Boolean) };
+    return { listeners: e[0], id: e[2] != null ? parseInt(e[2], 36) : null, similar: ids.map(([i, score], j) => (names[j] ? { t: names[j][0], a: names[j][1], score, id: i } : null)).filter(Boolean) };
   }
 };
 const lbLimit = pacer(3);
@@ -471,20 +477,22 @@ async function languageOf0(t, deep) {
   if (ly === undefined) return null;
   if (ly && ly.instrumental) { noteThemes(t, null); return (t.lang = { main: null, langs: [], src: "instrumental" }); }
   const d = ly && ly.text ? detectLang(ly.text) : null;
-  noteThemes(t, d && ly.text && Th() ? Th().of(ly.text, d.main) : null); /* the lyrics are here anyway: what they're about, for free */
+  noteThemes(t, d && ly.text && Th() ? ly.text : null, d && d.main); /* the lyrics are here anyway: what they're about, for free */
   if (d) return (t.lang = { main: d.main, langs: d.langs, src: "lyrics" });
   const g = guessLang(t.t); return (t.lang = g ? { main: g, langs: [g], src: "title", deep } : { main: null, langs: [], src: "unknown", deep });
 }
 
-function noteThemes(t, v) { t.th = v || null; if (t.id) THEMES.set(t.id, packTh(v)); }
+/* what the lyrics are about and how they treat it, read once from the text (the text itself isn't kept) */
+function noteThemes(t, text, lang) { const v = text && Th() ? Th().of(text, lang) : null, r = v && Th().treatment ? Th().treatment(text, lang) : null;
+  t.th = v || null; t.trt = r || null; if (t.id) THEMES.set(t.id, packTh(v, r)); }
 /* what a song's lyrics are about: from the cache, or LRCLIB (which also settles its language when that's still open) */
 async function themesOf(t, deep = true) {
   if (t.th !== undefined) return t.th; if (!Th()) return null;
-  const c = t.id ? THEMES.get(t.id) : undefined; if (c !== undefined) return (t.th = unpackTh(c));
+  const c = t.id ? THEMES.get(t.id) : undefined; if (c !== undefined) { t.trt = unpackTr(c); return (t.th = unpackTh(c)); }
   const ly = await LRCLIB.lyrics(t, deep); if (ly === undefined) return null; /* couldn't check right now: try again another time */
   if (!ly || ly.instrumental || !ly.text) { noteThemes(t, null); return null; }
   const d = detectLang(ly.text); if (d && (!t.lang || t.lang.src !== "lyrics")) { t.lang = { main: d.main, langs: d.langs, src: "lyrics" }; if (t.id) LANGS.set(t.id, t.lang); }
-  noteThemes(t, d ? Th().of(ly.text, d.main) : null); return t.th;
+  noteThemes(t, d ? ly.text : null, d && d.main); return t.th;
 }
 /* ---------- language hint from a title, used only when a song has no lyrics on file ---------- */
 const LW = {
