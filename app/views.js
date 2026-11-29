@@ -20,6 +20,7 @@ function render(nav) {
   const r = S.route, v = $("#view"); const y = nav ? S.ui.scroll[routeKey(r)] || 0 : scrollY;
   if (r.v !== "home") S.ui.homeEdit = false;
   if (P.k && P.scope && scopeOf(r) !== P.scope) stopPlayer();
+  if (r.v !== "assess" && typeof asLeave === "function") asLeave(); /* the assessment's own sample stops when you leave it */
   v.replaceChildren();
   if (r.v === "new") vNew(v); else if (r.v === "settings") vSettings(v); else if (r.v === "assess") vAssess(v, r); else if (r.v === "pl") vPlaylist(v, r); else vHome(v);
   scrollTo(0, y); markRows();

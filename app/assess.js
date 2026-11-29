@@ -25,7 +25,7 @@ function shuffleWith(a, r) { for (let i = a.length - 1; i > 0; i--) { const j = 
 
 /* ---------- the embedding (data/emb, built by dev/tools/lbemb.py) ---------- */
 let EMB = null;
-const embGet = (f, bin) => (BROWSER ? fetch("data/emb/" + f + "?v=1").then(r => { if (!r.ok) throw Object.assign(new Error("embedding file " + r.status), { code: "EMB" }); return bin ? r.arrayBuffer() : r.json(); })
+const embGet = (f, bin) => (BROWSER ? fetch("data/emb/" + f + "?v=" + (Cat.SONG_V || "") + ".1").then(r => { if (!r.ok) throw Object.assign(new Error("embedding file " + r.status), { code: "EMB" }); return bin ? r.arrayBuffer() : r.json(); })
   : Promise.resolve().then(() => { const b = require("fs").readFileSync(require("path").join(__dirname, "../data/emb", f)); return bin ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : JSON.parse(b.toString("utf8")); }));
 async function loadEmbedding(onProgress) {
   if (EMB) return EMB;
@@ -40,9 +40,14 @@ function fromRows(meta, rows) { const n = meta.songs, d = meta.dims, inv = new F
 async function sha16(text) {
   if (BROWSER) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 16); }
   return require("crypto").createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16); }
-/* the embedding and the song table must number songs alike: compare the fingerprint of the first 2,000 names */
-async function orderMatches(E) { const k = Math.min(2000, E.n); const names = await Promise.all(Array.from({ length: k }, (_, i) => Cat.SongTable.nameOf(i)));
-  if (names.some(x => !x)) return false; return (await sha16(names.map(x => x[0] + "|" + x[1]).join("\n"))) === E.meta.order; }
+/* the embedding and the song table must number songs alike: the same number of songs, and the same names at the start, the middle
+   and the end (1,000 each; the fingerprint is lbemb.py's "order2") */
+function orderSample(n) { const k = Math.min(1000, n), mid = Math.floor(n / 2); const ids = [];
+  for (let i = 0; i < k; i++) ids.push(i); for (let i = mid; i < Math.min(n, mid + k); i++) ids.push(i); for (let i = Math.max(0, n - k); i < n; i++) ids.push(i); return ids; }
+async function orderMatches(E) {
+  if (!E.meta.order2) return false; const ids = orderSample(E.n); const names = await Promise.all(ids.map(i => Cat.SongTable.nameOf(i)));
+  if (names.some(x => !x)) return false; if (await Cat.SongTable.nameOf(E.n)) return false; /* the table has more songs than the embedding */
+  return (await sha16(names.map(x => x[0] + "|" + x[1]).join("\n"))) === E.meta.order2; }
 
 /* ---------- the two methods ---------- */
 /* A: as Classic uses the table (engines.js noteList): each starting song's neighbours scaled to the list's best, discounted by rank, summed */
@@ -69,14 +74,14 @@ function closenessRank(cos) { const s = Float32Array.from(cos).sort(); return v 
    starting song, not by a starting song's artist, one song per artist, not already in the round's other list for this set when
    `taken` says so (it never does for A and B: a song both find is shown once and counts for both) */
 async function firstPlayable(order, need, o) {
-  const out = [], seenA = new Set(), log = { examined: 0, notFound: 0, skipped: 0 };
+  const out = [], seenA = new Set(), log = { examined: 0, notFound: 0, failed: 0, skipped: 0 };
   for (const id of order) {
     if (out.length >= need || log.examined >= o.examine) break;
     if (o.exclIds.has(id) || (o.taken && o.taken.has(id))) { log.skipped++; continue; }
     const nm = await o.nameOf(id); if (!nm) { log.skipped++; continue; }
     const ak = Core.norm(Core.firstArtist(nm[1])); if (!ak || o.exclArtists.has(ak) || seenA.has(ak)) { log.skipped++; continue; }
     log.examined++;
-    const t = await o.find(nm[0], nm[1]).catch(() => null);
+    let t = null; try { t = await o.find(nm[0], nm[1]); } catch { log.failed++; continue; } /* couldn't ask (counted apart from "not on Deezer") */
     if (!t) { log.notFound++; continue; }
     if (o.exclArtists.has(Core.norm(Core.firstArtist(t.a)))) { log.skipped++; continue; }
     seenA.add(ak); out.push({ id, t, rank: order.indexOf(id) });
@@ -91,14 +96,19 @@ async function buildRound(sets, o = {}) {
   const say = o.onProgress || (() => {}), seed = o.seed != null ? o.seed : Math.floor(Math.random() * 2 ** 31), r = rng(seed);
   const E = o.emb || await loadEmbedding((i, n) => say(`Loading the song embedding… ${i}/${n}`));
   if (!o.emb && !(await orderMatches(E))) throw new Core.OpError("EMB_ORDER", "The song embedding doesn't match this song table, so the round can't be built. Reload the page; if it persists, the data needs rebuilding.");
-  const nameOf = o.nameOf || (i => Cat.SongTable.nameOf(i)), songOf = o.songOf || ((t, a) => Cat.SongTable.of(t, a)), find = o.find || ((t, a) => Cat.Deezer.find(t, a));
+  const twice = f => async (...a) => { try { return await f(...a); } catch { await new Promise(r => setTimeout(r, o.retryMs != null ? o.retryMs : 1500)); return f(...a); } };
+  const nameOf = twice(o.nameOf || (i => Cat.SongTable.nameOf(i))), songOf = twice(o.songOf || ((t, a) => Cat.SongTable.of(t, a))), find0 = twice(o.find || ((t, a) => Cat.Deezer.find(t, a)));
+  /* one Deezer answer per song for the whole round, shared by every list: a song one list couldn't look up isn't then found by another */
+  const memo = new Map(), find = (t, a) => { const k = t + "|" + a; if (!memo.has(k)) memo.set(k, find0(t, a)); return memo.get(k); };
   const features = o.features || null; const round = { id: "r" + Date.now().toString(36), v: PROTOCOL.v, params: Object.assign({}, PROTOCOL), seed, kind: o.kind || "pilot",
     curator: o.curator || "", createdAt: Date.now(), data: { table: o.tableVersion || null, emb: { order: E.meta.order, built: E.meta.built || null } }, hideNames: o.hideNames !== false,
     sets: [], items: {}, order: [], ratings: {}, status: "rating" };
   for (let si = 0; si < sets.length; si++) {
     const S = sets[si]; say(`Set ${si + 1} of ${sets.length}: finding songs…`);
-    const seeds = [], missing = [], lists = [];
-    for (const t of S.seeds) { const e = await songOf(t.t, t.a).catch(() => null); if (e && e.id != null) { seeds.push({ t: t.t, a: t.a, dz: t.dz || null, id: e.id }); lists.push(e.similar.slice(0, PROTOCOL.listLen)); } else missing.push({ t: t.t, a: t.a }); }
+    const seeds = [], missing = [], unchecked = [], lists = [];
+    for (const t of S.seeds) { let e; try { e = await songOf(t.t, t.a); } catch { unchecked.push({ t: t.t, a: t.a }); continue; }
+      if (e && e.id != null) { seeds.push({ t: t.t, a: t.a, dz: t.dz || null, id: e.id }); lists.push(e.similar.slice(0, PROTOCOL.listLen)); } else missing.push({ t: t.t, a: t.a }); }
+    if (unchecked.length && seeds.length < PROTOCOL.seedsMin) throw new Core.OpError("TABLE", `"${S.name}": the song table couldn't be reached for ${unchecked.length} of its starting songs. Nothing was saved; try again.`);
     if (seeds.length < PROTOCOL.seedsMin) throw new Core.OpError("FEW_SEEDS", `"${S.name}": only ${seeds.length} of its starting songs are in the song table; it needs ${PROTOCOL.seedsMin}.`);
     const exclIds = new Set(seeds.map(x => x.id)), exclArtists = new Set(seeds.map(x => Core.norm(Core.firstArtist(x.a))).concat(S.seeds.map(x => Core.norm(Core.firstArtist(x.a)))));
     const tab = scoreTable(lists), c = centroid(E, seeds.map(x => x.id)), cos = cosAll(E, c), emb = scoreEmb(tab, cos), near = closenessRank(cos);
@@ -113,30 +123,35 @@ async function buildRound(sets, o = {}) {
     const ctrlOrder = []; for (let i = 0; i < 400 && ctrlOrder.length < 120; i++) { const id = pick(); if (!taken.has(id) && !ctrlOrder.includes(id)) ctrlOrder.push(id); }
     const C = await firstPlayable(ctrlOrder, PROTOCOL.controls, Object.assign({}, base, { taken })); C.picks.forEach(p => put(p, "control")); C.picks.forEach(p => taken.add(p.id));
     /* probes: far from the starting songs' listening community (the less close half), as popular as the picks, closest in sound */
-    let probeNote = "";
+    let probeNote = "", probeInfo = null;
     const farOrder = ctrlOrder.filter(id => !taken.has(id) && near(cos[id]) >= PROTOCOL.farShare).slice(0, PROTOCOL.probePool);
     if (features) { const pool = await firstPlayable(farOrder, PROTOCOL.probePool, Object.assign({}, base, { taken, examine: PROTOCOL.probePool }));
       const seedT = []; for (const x of S.seeds) { if (x.isrc || x.f) seedT.push(x); else { const t = await find(x.t, x.a).catch(() => null); if (t) seedT.push(t); } }
       const fs = await features(seedT.concat(pool.picks.map(p => p.t))).catch(() => null);
-      if (fs) { const sf = seedT.map(t => fs(t)).filter(Boolean);
+      if (fs) { const sf = seedT.map(t => fs(t)).filter(Boolean); probeInfo = { pool: pool.picks.length, poolLog: pool.log, seedsWithSound: sf.length, poolWithSound: pool.picks.filter(p => fs(p.t)).length };
         const scored = pool.picks.map(p => ({ p, f: fs(p.t) })).filter(x => x.f && sf.length).map(x => ({ p: x.p, s: sf.reduce((u, g) => u + o.featSim(x.f, g), 0) / sf.length })).sort((a, b) => b.s - a.s);
         scored.slice(0, PROTOCOL.probes).forEach(x => { put(x.p, "probe", { sound: Math.round(x.s * 1000) / 1000 }); taken.add(x.p.id); });
-        if (scored.length < PROTOCOL.probes) probeNote = `only ${scored.length} far songs had sound data`; } else probeNote = "sound data unavailable"; }
+        if (scored.length < PROTOCOL.probes) probeNote = !sf.length ? "no starting song had sound data" : `only ${scored.length} of ${pool.picks.length} far songs had sound data`; } else probeNote = "sound data unavailable"; }
     else probeNote = "sound data not requested";
     const both = (m1, m2) => [...items.values()].filter(x => x.from.includes(m1) && x.from.includes(m2)).length;
-    round.sets.push({ name: S.name, intent: S.intent, seeds, missing, log: { A: A.log, B: B.log, E: Em.log, control: C.log }, probeNote, n: { A: A.picks.length, B: B.picks.length, E: Em.picks.length, AB: both("A", "B"), AE: both("A", "E") } });
+    round.sets.push({ name: S.name, intent: S.intent, seeds, missing, log: { A: A.log, B: B.log, E: Em.log, control: C.log }, probeNote, probeInfo, unchecked, n: { A: A.picks.length, B: B.picks.length, E: Em.picks.length, AB: both("A", "B"), AE: both("A", "E") } });
     for (const it of items.values()) round.items[it.key] = it;
   }
   /* sets in random order, songs within each set in random order (methods interleaved by chance, not by turns) */
   const setOrder = shuffleWith(round.sets.map((_, i) => i), r);
   for (const si of setOrder) round.order.push(...shuffleWith(Object.keys(round.items).filter(k => round.items[k].set === si), r));
-  round.setOrder = setOrder; return round;
+  round.setOrder = setOrder; if (!o.emb && !o.keepEmb) EMB = null; /* 16 MB not kept once the round is built */
+  return round;
 }
 
 /* ---------- ratings ---------- */
 const FIT = { yes: 2, prob: 1, unsure: 0, probnot: -1, no: -2 };
+/* the first fit answer is the one analysed: it's given before the title shows (unless the rater chose to see it first, recorded as
+   "shownBefore"). A later change is kept in "changes", so a second opinion is never mistaken for the blind one */
 function rate(round, key, patch) { if (round.status === "done") throw new Core.OpError("DONE", "This round is complete; its ratings are kept as they were."); if (!round.items[key]) throw new Core.OpError("NO_ITEM", "That song isn't in this round.");
-  const cur = round.ratings[key] || { at: Date.now() }; round.ratings[key] = Object.assign(cur, patch, { upd: Date.now() }); return round.ratings[key]; }
+  const cur = round.ratings[key] || { at: Date.now() }; const p = Object.assign({}, patch);
+  if (p.fit != null) { if (cur.fit0 == null) { cur.fit0 = p.fit; cur.blind = !cur.shownBefore; } else if (p.fit !== cur.fit) (cur.changes = cur.changes || []).push({ fit: p.fit, at: Date.now() }); }
+  round.ratings[key] = Object.assign(cur, p, { upd: Date.now() }); return round.ratings[key]; }
 const rated = (round, key) => { const x = round.ratings[key]; return !!(x && x.fit != null && x.fam && x.like != null); };
 function progress(round) { const n = round.order.length, d = round.order.filter(k => rated(round, k)).length; return { n, done: d, left: n - d }; }
 function finish(round) { const p = progress(round); if (p.left) throw new Core.OpError("NOT_DONE", `${plural(p.left, "song")} still to rate.`); round.status = "done"; round.doneAt = Date.now(); return round; }
@@ -153,24 +168,41 @@ function contrast(per, m1, m2) {
   return { sets: S, diff: mean, p, ci, ds };
 }
 function analyze(round, o = {}) {
+  /* who counts: "new" = songs the rater didn't know (artist known or not; the protocol's main group), "newartist" = neither song nor
+     artist known, "known" = songs the rater knew, "all" */
   const fam = o.fam || "new", items = Object.values(round.items), R = round.ratings;
-  const ok = it => { const x = R[it.key]; return x && x.fit != null && x.fit !== 0 && (fam === "all" || x.fam === fam || (fam === "known" && x.fam !== "new")); };
-  const rateOf = l => { const v = l.filter(ok).map(it => (R[it.key].fit > 0 ? 1 : 0)); return v.length ? { p: v.reduce((a, b) => a + b, 0) / v.length, n: v.length } : null; };
+  const fitOf = x => (x.fit0 != null ? x.fit0 : x.fit);
+  const inPop = x => x && x.fam && (fam === "all" || (fam === "new" && x.fam !== "song") || (fam === "newartist" && x.fam === "new") || (fam === "known" && x.fam === "song"));
+  const ok = it => { const x = R[it.key]; return inPop(x) && fitOf(x) != null && fitOf(x) !== 0; };
+  const rateOf = l => { const v = l.filter(ok).map(it => (fitOf(R[it.key]) > 0 ? 1 : 0)); return v.length ? { p: v.reduce((a, b) => a + b, 0) / v.length, n: v.length } : null; };
   const per = round.sets.map((s, si) => { const of = m => items.filter(it => it.set === si && it.from.includes(m));
     return { set: si, name: s.name, A: rateOf(of("A")), B: rateOf(of("B")), E: rateOf(of("E")), C: rateOf(of("control")), Pr: rateOf(of("probe")) }; });
   const EA = contrast(per, "E", "A"), BA = contrast(per, "B", "A");
   const pooled = m => rateOf(items.filter(it => it.from.includes(m)));
-  const unsure = m => { const l = items.filter(it => it.from.includes(m) && R[it.key] && R[it.key].fit != null); return l.length ? l.filter(it => R[it.key].fit === 0).length / l.length : null; };
+  const unsure = m => { const l = items.filter(it => it.from.includes(m) && inPop(R[it.key]) && fitOf(R[it.key]) != null); return l.length ? l.filter(it => fitOf(R[it.key]) === 0).length / l.length : null; };
   /* the four corners the protocol asks about: near or far from the starting songs' listening community, and whether it fit */
-  const corner = (cond) => { const l = items.filter(it => cond(it) && R[it.key] && R[it.key].fit != null && R[it.key].fit !== 0); return { fits: l.filter(it => R[it.key].fit > 0).length, doesnt: l.filter(it => R[it.key].fit < 0).length }; };
+  const corner = (cond) => { const l = items.filter(it => cond(it) && ok(it)); return { fits: l.filter(it => fitOf(R[it.key]) > 0).length, doesnt: l.filter(it => fitOf(R[it.key]) < 0).length }; };
   const nearC = corner(it => it.comm <= PROTOCOL.nearShare), farC = corner(it => it.comm >= PROTOCOL.farShare);
   /* fit and liking, kept apart: how often they disagree */
-  const both = items.filter(it => R[it.key] && R[it.key].fit != null && R[it.key].fit !== 0 && R[it.key].like != null);
-  const likeFit = { fitsDisliked: both.filter(it => R[it.key].fit > 0 && R[it.key].like < 0).length, likedNotFit: both.filter(it => R[it.key].fit < 0 && R[it.key].like > 0).length, n: both.length };
-  return { fam, perSet: per, EA, BA, sets: EA.sets, diff: EA.diff, p: EA.p, ci: EA.ci, pooled: { A: pooled("A"), B: pooled("B"), E: pooled("E"), control: pooled("control"), probe: pooled("probe") }, unsure: { A: unsure("A"), B: unsure("B"), E: unsure("E") }, near: nearC, far: farC, likeFit };
+  const both = items.filter(it => ok(it) && R[it.key].like != null);
+  const likeFit = { fitsDisliked: both.filter(it => fitOf(R[it.key]) > 0 && R[it.key].like < 0).length, likedNotFit: both.filter(it => fitOf(R[it.key]) < 0 && R[it.key].like > 0).length, n: both.length };
+  const seen = Object.values(R).filter(x => x && x.fit0 != null), changed = seen.filter(x => x.changes && x.changes.length).length, notBlind = seen.filter(x => x.blind === false).length;
+  return { fam, perSet: per, EA, BA, sets: EA.sets, diff: EA.diff, p: EA.p, ci: EA.ci, pooled: { A: pooled("A"), B: pooled("B"), E: pooled("E"), control: pooled("control"), probe: pooled("probe") }, unsure: { A: unsure("A"), B: unsure("B"), E: unsure("E"), control: unsure("control"), probe: unsure("probe") }, near: nearC, far: farC, likeFit, changed, notBlind, hideNames: round.hideNames !== false };
 }
 
-const API = { PROTOCOL, rng, shuffleWith, loadEmbedding, fromRows, orderMatches, scoreTable, centroid, cosAll, scoreEmb, ranked, closenessRank, firstPlayable, buildRound, FIT, rate, rated, progress, finish, analyze };
+/* a round still being rated goes into backups with its sources sealed (not readable at a glance), so a backup file doesn't reveal them */
+const SEAL = ["from", "ranks", "comm", "sound"];
+function seal(round) { if (round.status === "done") return round; const r = JSON.parse(JSON.stringify(round));
+  for (const it of Object.values(r.items)) { const s = {}; for (const k of SEAL) if (k in it) { s[k] = it[k]; delete it[k]; } it.sealed = encodeB64(JSON.stringify(s)); } r.sealed = true; return r; }
+function unseal(round) { if (!round || !round.sealed) return round; const r = JSON.parse(JSON.stringify(round));
+  for (const it of Object.values(r.items)) { if (it.sealed) { Object.assign(it, JSON.parse(decodeB64(it.sealed))); delete it.sealed; } } delete r.sealed; return r; }
+const encodeB64 = t => (typeof btoa === "function" ? btoa(unescape(encodeURIComponent(t))) : Buffer.from(t, "utf8").toString("base64"));
+const decodeB64 = t => (typeof atob === "function" ? decodeURIComponent(escape(atob(t))) : Buffer.from(t, "base64").toString("utf8"));
+/* is this a round this app can show? (a backup can carry anything) */
+const isRound = x => !!(x && typeof x.id === "string" && /^r[0-9a-z]+$/.test(x.id) && x.items && typeof x.items === "object" && Array.isArray(x.order) && Array.isArray(x.sets) && x.sets.length &&
+  x.ratings && typeof x.ratings === "object" && (x.status === "rating" || x.status === "done") && typeof x.createdAt === "number" && x.order.every(k => x.items[k]));
+
+const API = { PROTOCOL, seal, unseal, isRound, orderSample, rng, shuffleWith, loadEmbedding, fromRows, orderMatches, scoreTable, centroid, cosAll, scoreEmb, ranked, closenessRank, firstPlayable, buildRound, FIT, rate, rated, progress, finish, analyze };
 G.Assess = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -30,6 +30,11 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     await Cat.languageOf(u, false); const full2 = await Cat.themesOf(Object.assign({}, u, { th: undefined }), true);
     ok("nor is a quick language check's miss", full2 && Object.keys(full2).length > 0, full2);
     Cat.LRCLIB.lyrics = realLy; }
+  /* a language guessed from the title after a quick lookup missed is checked again when a full search is asked for */
+  { const realLy = Cat.LRCLIB.lyrics; const asked = []; Cat.LRCLIB.lyrics = async (t, deep) => { asked.push(deep); return deep ? { text: "the night is long and we are dancing in the street until the morning light comes and the city sleeps again ".repeat(3) } : null; };
+    const t = { id: "dz:555003", t: "Canción del verano", a: "Someone" }; const q = await Cat.languageOf(t, false); const full = await Cat.languageOf(t, true);
+    ok("a title guess after a quick miss is re-checked by a full search", q && q.src === "title" && full && full.src === "lyrics" && asked.join() === "false,true", { q, full, asked });
+    Cat.LRCLIB.lyrics = realLy; }
   /* audio features */
   let saved = []; const save = l => saved.push(...l.map(t => t.id));
   Cat.ReccoBeats.features = async () => { const m = new Map(); m.checked = new Set(); return m; }; /* every request failed */

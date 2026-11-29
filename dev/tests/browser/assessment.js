@@ -36,7 +36,13 @@ const { launch, URL: B } = require("./lib.js");
   await page.click("button.chip:text-is('New to me')"); await page.waitForTimeout(300); await page.click("button.chip:text-is('Neutral')");
   const canNext = await page.waitForSelector("button:text-is('Next')", { timeout: 10000 }).then(() => true, () => false); say("with three answers, Next appears", canNext); await shot("2-rating-answered");
   const r0 = await page.evaluate(id => { const round = AS.rounds.get(id); return round.ratings[round.order[0]]; }, r1.id);
-  say("the three answers are saved for that song", r0 && r0.fit === 1 && r0.fam === "new" && r0.like === 0, r0);
+  say("the three answers are saved for that song", r0 && r0.fit === 1 && r0.fit0 === 1 && r0.blind === true && r0.fam === "new" && r0.like === 0, r0);
+  await page.click("button.chip:text-is('Doesn\\'t fit')"); await page.waitForTimeout(400);
+  const r0b = await page.evaluate(id => { const round = AS.rounds.get(id); return round.ratings[round.order[0]]; }, r1.id);
+  say("changing the answer after the title showed keeps the first one", r0b.fit0 === 1 && r0b.fit === -2 && r0b.changes && r0b.changes.length === 1, r0b);
+  const mid0 = await page.evaluate(async id => { const b = await asAll(); const x = b.find(r => r.id === id); location.hash = "#/assess"; await new Promise(r => setTimeout(r, 300)); return { sealed: !!x.sealed, from: /"from":/.test(JSON.stringify(x)), exportBtn: !!document.querySelector("[aria-label='Export this round']") }; }, r1.id);
+  say("mid-round: backups seal the sources and there's no export", mid0.sealed && !mid0.from && !mid0.exportBtn, mid0);
+  await page.evaluate(id => { location.hash = "#/assess/" + id; }, r1.id); await page.waitForTimeout(300);
   /* the rest, rated through the same function the buttons use */
   await page.evaluate(async id => { const round = AS.rounds.get(id); round.order.forEach((k, i) => { if (!Assess.rated(round, k)) Assess.rate(round, k, { fit: [2, 1, 0, -1, -2][i % 5], fam: i % 3 ? "new" : "song", like: (i % 3) - 1 }); }); await asSave(round); render(); }, r1.id);
   const mid = await page.evaluate(() => $("#view").textContent); say("before finishing, no results are shown", !/B − A/.test(mid));

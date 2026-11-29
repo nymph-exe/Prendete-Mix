@@ -248,7 +248,7 @@ async function restoreBackup(file) {
   for (const p of data.playlists) for (const k of Object.keys(p.rels || {})) if (!have.has(k) && !S.tr.has(k)) gone.add(k);
   const warn = gone.size ? ` ${plural(gone.size, "song")} in it ${gone.size === 1 ? "has" : "have"} no details saved and won't show up.` : "";
   /* assessment rounds are records of what was rated: the backup's are added, and none in this browser is removed */
-  const rounds = (Array.isArray(data.assess) ? data.assess : []).filter(x => x && typeof x.id === "string" && /^r[0-9a-z]+$/.test(x.id) && x.items && typeof x.items === "object" && Array.isArray(x.order));
+  const rounds = (Array.isArray(data.assess) ? data.assess : []).map(x => { try { return typeof Assess !== "undefined" ? Assess.unseal(x) : null; } catch { return null; } }).filter(x => typeof Assess !== "undefined" && Assess.isRound(x));
   const mine = typeof asAll === "function" ? await asAll().catch(() => []) : []; const addR = rounds.filter(x => !mine.some(y => y.id === x.id));
   const rTxt = mine.length || addR.length ? ` Assessment rounds are kept${addR.length ? `, and ${plural(addR.length, "round")} from the backup ${addR.length === 1 ? "is" : "are"} added` : ""}.` : "";
   const ok = await confirmSheet({ title: "Restore this backup?", text: `Replaces your playlists in this browser with the backup from ${when}: ${plural(data.playlists.length, "playlist")}. Your AI keys stay.${rTxt}${warn}`, ok: "Replace with backup" }); if (!ok) return;
@@ -263,7 +263,7 @@ async function restoreBackup(file) {
   announce({ t: "reload" }); toast("Backup restored."); setTimeout(() => { location.hash = "#/"; location.reload(); }, 600);
 }
 async function eraseAll() {
-  const ok = await confirmSheet({ title: "Erase everything?", text: "Deletes all playlists, decisions, keys and sign-ins in this browser. Save a backup first if you might want them.", ok: "Erase everything" }); if (!ok) return;
+  const ok = await confirmSheet({ title: "Erase everything?", text: "Deletes all playlists, decisions, keys, sign-ins and assessment rounds in this browser. Save a backup first if you might want them.", ok: "Erase everything" }); if (!ok) return;
   for (const j of S.jobs.values()) j.stop = true; announce({ t: "reload" });
   try { if (DB.mode === "idb") { DB.close(); await new Promise(r => { const q = indexedDB.deleteDatabase("prendete-mix"); q.onsuccess = q.onerror = () => r(); setTimeout(r, 4000); }); } Object.keys(localStorage).filter(k => k.startsWith("pmx:")).forEach(k => localStorage.removeItem(k)); } catch {}
   location.hash = "#/"; location.reload();
@@ -379,6 +379,7 @@ async function firstRun() {
 function typing() { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest("#view, .sheet"); }
 async function heard(m) {
   if (!m || !S.meta) return;
+  if (m.t === "assess") { if (typeof asHeard === "function") asHeard(m); return; }
   if (m.t === "reload") return setTimeout(() => location.reload(), 800);
   if (m.t === "meta") { const r = await DB.get("kv", "meta"); if (!r.found || !r.value) return; const fresh = fixMeta(r.value);
     for (const k of Object.keys(fresh)) { if (Array.isArray(S.meta[k]) && Array.isArray(fresh[k])) S.meta[k].splice(0, S.meta[k].length, ...fresh[k]); else S.meta[k] = fresh[k]; }
