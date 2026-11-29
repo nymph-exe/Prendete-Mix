@@ -5,6 +5,10 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
 (async () => {
   const T = C.SongTable;
   ok("one key for the single, the feat. credit and the bracketed version", T.key("Mayores (feat. Bad Bunny)", "Becky G; Bad Bunny") === T.key("Mayores", "Becky G") && T.key("Mayores", "Becky G") === "mayores|beckyg");
+  /* the keys the builder (dev/tools/lbsongs.py: song_key(base(title), lead(artist))) wrote for these, Nov 2026; the app must make the
+     same ones. Marks are kept, so がっこう and かっこう, दिल and दल stay apart (the old rule merged them) */
+  { const PY = [["がっこう", "Artist", "がっこう|artist"], ["かっこう", "Artist", "かっこう|artist"], ["दिल", "Singer", "दिल|singer"], ["दल", "Singer", "दल|singer"], ["สวัสดี", "ศิลปิน", "สวัสดี|ศิลปิน"], ["Canción (feat. Otro)", "Beyoncé", "cancion|beyonce"], ["Mötley Song - Remastered 2011", "Mötley Crüe", "motleysong|motleycrue"], ["Straße", "Ørjan Nilsen", "strasse|orjannilsen"], ["Stay With Me", "Sam Smith", "staywithme|samsmith"], ["Stay", "Sam Smith", "stay|samsmith"], ["Highway to Hell", "AC/DC", "highwaytohell|acdc"], ["Song [Live]", "$uicideboy$", "song|$uicideboy$"], ["夜に駆ける", "YOASOBI", "夜に駆ける|yoasobi"], ["Ελλάδα", "Σόλο", "ελλαδα|σολο"], ["Прощай", "Кино", "прощаи|кино"], ["தமிழ் பாடல்", "இசை", "தமிழ்பாடல்|இசை"]];
+    const bad = PY.filter(([t, a, k]) => T.key(t, a) !== k.normalize("NFKD")); /* keys are stored decomposed (NFKD), as the builder writes them */ ok("the app's keys equal the builder's, marks kept", !bad.length, bad.map(([t, a, k]) => [t, T.key(t, a), k])); }
   ok("accents and other scripts are kept as letters", T.key("Tití Me Preguntó", "Bad Bunny") === "titimepregunto|badbunny" && T.key("夜に駆ける", "YOASOBI") === "夜に駆ける|yoasobi");
   const hits = { "Someone Like You": "Adele", "HUMBLE.": "Kendrick Lamar", "Fast Car": "Tracy Chapman", "Lose Yourself": "Eminem", "7 rings": "Ariana Grande" };
   for (const [t, a] of Object.entries(hits)) {

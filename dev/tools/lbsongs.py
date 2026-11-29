@@ -25,7 +25,7 @@ TOP = 40           # neighbours kept per song (in held-out tests, 40 found 30–
 SHRINK = 10        # cosine * shared / (shared + SHRINK)
 ASYM = .5          # .5 = plain cosine. Tried (Nov 2026): .65 with POP_PEN .1-.15 found more held-out songs when lists are summed, but
 POP_PEN = 0.0      # combined the way the app combines them (each list scaled to its best, rank-discounted) .15 gained nothing and .1 raised
-                   # the picks' median popularity just past the 25% limit fixed in advance, so neither ships (see dev/BENCHMARK notes)
+                   # the picks' median popularity just past the 25% limit fixed in advance, so neither ships (see the research log)
 TOP1_MEDIAN = None # if set, scores are scaled so the median song's best neighbour scores this much. Off: the plain-cosine table ships
                    # unscaled, exactly as benchmarked (scaling by 1.17 would only move the .015 cut-off, but that is untested)
 MIN_SHARED = 3     # listeners two songs must share

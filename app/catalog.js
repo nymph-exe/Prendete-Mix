@@ -493,7 +493,8 @@ function wordLang(text) {
 }
 async function languageOf(t, deep = true) {
   if (!t.lang && t.id) { const c = LANGS.get(t.id); if (c) t.lang = c; }
-  if (t.lang && (t.lang.src !== "unknown" || !deep || t.lang.deep)) return t.lang;
+  /* settled by lyrics, or by a full search; a guess from the title after a quick lookup is checked again when a full search is asked for */
+  if (t.lang && (t.lang.src === "lyrics" || t.lang.src === "instrumental" || !deep || t.lang.deep)) return t.lang;
   const r = await languageOf0(t, deep); if (r && t.id) LANGS.set(t.id, r); return r;
 }
 async function languageOf0(t, deep) {

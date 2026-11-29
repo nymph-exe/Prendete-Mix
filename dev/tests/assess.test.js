@@ -60,10 +60,39 @@ const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
   ok("analysis: B minus A is reported beside it", an.BA.sets >= 1 && an.BA.diff != null, an.BA);
   ok("analysis: the exact sign-flip test over 6 sets gives 2/64", near(an.p, 2 / 64), an.p);
   ok("analysis: A's own songs fit 0%, E's 100%", an.pooled.A.p === 0 && an.pooled.E.p === 1, an.pooled);
-  { const Ru = JSON.parse(JSON.stringify(R)); const k = Ru.order.find(k2 => Ru.items[k2].from.includes("A")); X.rate(Ru, k, { fit: 0 }); const au = X.analyze(Ru);
+  { const Ru = JSON.parse(JSON.stringify(R1)); const k = Ru.order.find(k2 => Ru.items[k2].from.includes("A"));
+    for (const kk of Ru.order) { const it = Ru.items[kk], a = it.from.includes("A"), e = it.from.includes("E"); X.rate(Ru, kk, { fit: kk === k ? 0 : a && e ? 0 : e ? 2 : a ? -2 : -1, fam: "new", like: 0 }); } const au = X.analyze(Ru);
     ok("analysis: an unsure rating is left out of the shares and counted apart", au.unsure.A > 0 && au.pooled.A.n === an.pooled.A.n - 1, [au.unsure, au.pooled.A]); }
   const an2 = X.analyze(R, { fam: "known" }); ok("analysis by familiarity: none known here, so no sets", an2.sets === 0 && an2.diff === null);
   X.finish(R); let e5 = null; try { X.rate(R, R.order[0], { fit: 2 }); } catch (e) { e5 = e; } ok("a completed round's ratings can't change", e5 && e5.code === "DONE" && R.status === "done");
+  /* the first fit answer counts; a later change is kept beside it */
+  { const Rf = JSON.parse(JSON.stringify(R1)); const k = Rf.order[0]; X.rate(Rf, k, { fit: -2 }); X.rate(Rf, k, { shown: true }); X.rate(Rf, k, { fit: 2, fam: "new", like: 0 });
+    const x = Rf.ratings[k]; ok("a changed fit answer keeps the first one, marked blind, and lists the change", x.fit0 === -2 && x.blind === true && x.fit === 2 && x.changes.length === 1 && x.changes[0].fit === 2, x);
+    const k2 = Rf.order[1]; X.rate(Rf, k2, { shown: true, shownBefore: true }); X.rate(Rf, k2, { fit: 1, fam: "new", like: 0 }); ok("an answer given after choosing to see the title is marked not blind", Rf.ratings[k2].blind === false, Rf.ratings[k2]);
+    for (const kk of Rf.order) if (!X.rated(Rf, kk)) X.rate(Rf, kk, { fit: -1, fam: "new", like: 0 });
+    const a = X.analyze(Rf, { fam: "all" }); ok("the analysis uses the first answers and counts changes and unblind answers", a.changed === 1 && a.notBlind === 1, { changed: a.changed, notBlind: a.notBlind });
+    const it0 = Rf.items[k], m0 = it0.from[0]; const before = X.analyze(Rf, { fam: "all" }).pooled[m0];
+    ok("the first answer, not the change, is what counts", before && before.p < 1, before); }
+  /* who counts as "didn't know the song": knowing only the artist still counts */
+  { const Rp = JSON.parse(JSON.stringify(R1)); Rp.order.forEach((k, i) => X.rate(Rp, k, { fit: 2, fam: ["new", "artist", "song"][i % 3], like: 0 }));
+    const n = X.analyze(Rp).pooled.A.n + 0, na = X.analyze(Rp, { fam: "newartist" }).pooled.A.n, kn = X.analyze(Rp, { fam: "known" }).pooled.A.n, all = X.analyze(Rp, { fam: "all" }).pooled.A.n;
+    ok("songs not known (artist known or not) + songs known = all; neither known is a subset", n + kn === all && na < n, { n, na, kn, all }); }
+  /* one Deezer answer per song, shared by every list; failures counted apart and retried once */
+  { let calls = 0; const tried = new Map(); const flaky = async (t, a) => { calls++; const id = +t.split(" ")[1]; tried.set(id, (tried.get(id) || 0) + 1); if (id % 7 === 0) throw new Error("network"); return find(t, a); };
+    const Rr = await X.buildRound(sets.slice(0, 2), Object.assign({}, deps, { find: flaky, retryMs: 0 }));
+    ok("a song is looked up once per round (plus one retry when it fails), whatever lists want it", [...tried.entries()].every(([id, c]) => c === (id % 7 === 0 ? 2 : 1)), [...tried.entries()].filter(([id, c]) => c > (id % 7 === 0 ? 2 : 1)));
+    ok("lookups that failed are logged as failed, not as 'not on Deezer'", Rr.sets.some(x => x.log.A.failed + x.log.B.failed + x.log.E.failed > 0) && Object.values(Rr.items).every(it => it.id % 7 !== 0), Rr.sets.map(x => x.log)); }
+  /* a set whose starting songs couldn't be checked says so, instead of "not in the table" */
+  { let e6 = null; try { await X.buildRound([sets[0]], Object.assign({}, deps, { songOf: async () => { throw new Error("offline"); }, retryMs: 0 })); } catch (e) { e6 = e; }
+    ok("starting songs that couldn't be checked give a 'couldn't reach the table' error", e6 && e6.code === "TABLE", e6 && e6.message); }
+  /* backups: an unfinished round's sources are sealed, and come back intact */
+  { const Rs = JSON.parse(JSON.stringify(R1)); const sealed = X.seal(Rs), txt = JSON.stringify(sealed);
+    ok("a sealed round shows no sources", !/"from":/.test(txt) && !/"ranks":/.test(txt) && sealed.sealed === true, txt.slice(0, 200));
+    const canon = v => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x));
+    ok("unsealing gives the round back exactly", canon(X.unseal(sealed)) === canon(Rs));
+    const Rd = JSON.parse(JSON.stringify(R1)); Rd.status = "done"; ok("a finished round isn't sealed", X.seal(Rd) === Rd);
+    ok("a well-formed round is recognised", X.isRound(R1));
+    ok("malformed rounds are refused", !X.isRound({ id: "rbad1", items: {}, order: [] }) && !X.isRound(Object.assign({}, R1, { sets: [] })) && !X.isRound(Object.assign({}, R1, { order: ["nope"] }))); }
   /* liking and fit are kept apart */
   const R3 = JSON.parse(JSON.stringify(R1)); R3.order.forEach((k, i) => X.rate(R3, k, { fit: i % 2 ? 2 : -2, fam: "new", like: i % 2 ? -1 : 1 }));
   const an3 = X.analyze(R3); ok("songs that fit but aren't liked, and liked but don't fit, are counted", an3.likeFit.fitsDisliked > 0 && an3.likeFit.likedNotFit > 0, an3.likeFit);

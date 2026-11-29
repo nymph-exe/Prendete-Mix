@@ -60,7 +60,12 @@ ok   a complete round can't be re-rated, and backups carry it
 
 ## On the live site, after the push (real Deezer, ListenBrainz and sound lookups)
 
-- `assessment.js` with `REAL=1`: all 12 checks pass. 6 sets, 82 songs, built in 74 s; each set got 5 songs from A, B and E, A and B
+- `assessment.js` with `REAL=1` (first version, 12 checks): all pass. 6 sets, 82 songs, built in 74 s; each set got 5 songs from A, B and E, A and B
   shared 3–5 of them, A and E 0–2, and every set got its 2 sound probes.
 - Three playlists started only from 3 songs each (regional Mexican, alternative R&B, 2000s indie rock), real engine: 40
   recommendations each, the song table found 8 of the 9 starting songs, no request failed.
+
+## After the second review (blind answers kept, sealed backups, shared lookups)
+
+- Locally: 16 unit suites, 424 checks, all pass; browser: stop-storage-restore 6/6, two-tabs 2/2, seeds-and-lock 3/3, shortfall 2/2,
+  assessment 14/14 (adds: a changed answer keeps the first one; mid-round backups seal the sources and there's no export).
