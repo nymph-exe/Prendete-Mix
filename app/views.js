@@ -10,10 +10,11 @@ function parseRoute() {
   if (p[0] === "p" && p[1]) return { v: "pl", id: dec(p[1]), tab: ["playlist", "recs", "rejected", "settings"].includes(p[2]) ? p[2] : "playlist" };
   return { v: "home" };
 }
-const routeKey = r => r.v + (r.id ? ":" + r.id + ":" + r.tab : "");
+const routeKey = r => (!r ? "" : r.v + (r.id ? ":" + r.id + ":" + r.tab : ""));
 function go(hash) { if (location.hash === hash) render(true); else location.hash = hash; }
-window.addEventListener("hashchange", () => { S.ui.scroll[routeKey(S.route)] = scrollY; S.route = parseRoute(); render(true); });
+window.addEventListener("hashchange", () => { if (!S.route) return; /* still starting: it reads the address itself when ready */ S.ui.scroll[routeKey(S.route)] = scrollY; S.route = parseRoute(); render(true); });
 function render(nav) {
+  if (!S.route) return; /* the app is still starting */
   if (S.ui.dragging) { S.ui.pendingRender = true; return; } /* a playlist is being moved on the home screen: redraw after it's dropped */
   const r = S.route, v = $("#view"); const y = nav ? S.ui.scroll[routeKey(r)] || 0 : scrollY;
   if (r.v !== "home") S.ui.homeEdit = false;

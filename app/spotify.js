@@ -5,9 +5,20 @@
 (function (G) {
   const AUTH = "https://accounts.spotify.com", API = "https://api.spotify.com/v1";
   const SCOPES = "user-top-read user-library-read user-read-recently-played playlist-read-private playlist-modify-private playlist-modify-public";
-  let cfg = { id: null, tok: null, save: () => {} };
+  let cfg = { id: null, tok: null, save: () => {}, timeout: 15000 };
   const ss = () => { try { return G.sessionStorage; } catch { return null; } }, ls = () => { try { return G.localStorage; } catch { return null; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  /* no request to Spotify waits forever: after 15 s it gives up with an error the screen can show */
+  async function timed(url, opt = {}) {
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null; const t = ac && setTimeout(() => ac.abort(), cfg.timeout);
+    try { return await fetch(url, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); }
+    catch (e) { const x = new Error(ac && ac.signal.aborted ? "Spotify didn't answer. Try again in a moment." : "Couldn't reach Spotify. Check your connection."); x.code = ac && ac.signal.aborted ? "TIMEOUT" : "NET"; throw x; }
+    finally { if (t) clearTimeout(t); }
+  }
+  /* the sign-in's one-time code verifier: kept in this tab, and in this browser too, in case Spotify sends the user back in a new tab */
+  const PK = "mixer-sp-pkce";
+  const pkSet = v => { for (const st of [ss(), ls()]) try { st && st.setItem(PK, v); } catch {} };
+  const pkTake = () => { let v = null; for (const st of [ss(), ls()]) try { if (!v && st) v = st.getItem(PK); st && st.removeItem(PK); } catch {} return v; };
   const rnd = n => { const a = new Uint8Array(n); G.crypto.getRandomValues(a); return [...a].map(x => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"[x % 66]).join(""); };
   const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   /* the address Spotify sends the user back to: this page, without "index.html" (it must be listed exactly in the developer dashboard) */
@@ -17,12 +28,12 @@
   async function connect(back) {
     if (!cfg.id) throw new Error("Add your Spotify Client ID first.");
     const verifier = rnd(64), state = rnd(16), challenge = b64url(await G.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-    (ss() || ls()).setItem("mixer-sp-pkce", JSON.stringify({ verifier, state, back: back || G.location.hash || "#/settings" }));
+    pkSet(JSON.stringify({ verifier, state, back: back || G.location.hash || "#/settings" }));
     const q = new URLSearchParams({ response_type: "code", client_id: cfg.id, scope: SCOPES, redirect_uri: redirectUri(), code_challenge_method: "S256", code_challenge: challenge, state });
     G.location.assign(AUTH + "/authorize?" + q);
   }
   async function tokenCall(body) {
-    const r = await fetch(AUTH + "/api/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
+    const r = await timed(AUTH + "/api/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
     const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(d.error_description || d.error || "Spotify didn't accept the sign-in."); e.code = d.error; throw e; }
     const tok = { at: d.access_token, rt: d.refresh_token || (cfg.tok && cfg.tok.rt), exp: Date.now() + (d.expires_in || 3600) * 1000 - 60e3 };
     cfg.tok = tok; cfg.save(tok); return tok;
@@ -31,7 +42,7 @@
   async function finish() {
     const u = new URL(G.location.href), code = u.searchParams.get("code"), state = u.searchParams.get("state"), err = u.searchParams.get("error");
     if (!code && !err) return null;
-    const st = ss() || ls(); const saved = JSON.parse((st && st.getItem("mixer-sp-pkce")) || "null"); if (st) st.removeItem("mixer-sp-pkce");
+    let saved = null; try { saved = JSON.parse(pkTake() || "null"); } catch {}
     G.history.replaceState(null, "", redirectUri() + ((saved && saved.back) || "#/settings"));
     if (err) return { error: err === "access_denied" ? "Spotify sign-in was cancelled." : err };
     if (!saved || saved.state !== state) return { error: "That sign-in didn't come from this page. Try again." };
@@ -55,7 +66,7 @@
   async function api(path, opt = {}, tries = 0) {
     const at = await token(); if (!at) { const e = new Error("Not connected to Spotify."); e.code = "NOAUTH"; throw e; }
     const now = Date.now(), when = Math.max(now, next); next = when + gap; if (when > now) await sleep(when - now);
-    const r = await fetch(API + path, { method: opt.method || "GET", headers: Object.assign({ Authorization: "Bearer " + at }, opt.body ? { "Content-Type": "application/json" } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined });
+    const r = await timed(API + path, { method: opt.method || "GET", headers: Object.assign({ Authorization: "Bearer " + at }, opt.body ? { "Content-Type": "application/json" } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined });
     if (r.status === 401 && !tries) { await token(true); return api(path, opt, 1); }
     if (r.status === 429 && tries < 2) { await sleep(Math.min(10, +r.headers.get("Retry-After") || 2) * 1000); return api(path, opt, tries + 1); }
     if (r.status === 204) return null;
