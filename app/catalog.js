@@ -153,7 +153,8 @@ const MusicBrainz = {
    in 256 files under data/similar/ keyed by a hash of the name, so a lookup loads one ~150 KB file and no request
    goes to ListenBrainz or MusicBrainz. Covers about 90,000 artists that 8 or more listeners keep in their top 300. */
 const simKey = name => String(name || "").toLowerCase().normalize("NFKD").replace(/\p{Mn}/gu, "").replace(/&/g, "and").replace(/[^\p{L}\p{N}$]/gu, "");
-const simShard = k => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(k)) h = Math.imul(h ^ b, 0x01000193) >>> 0; return h % 256; };
+const fnv = k => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(k)) h = Math.imul(h ^ b, 0x01000193) >>> 0; return h; };
+const simShard = k => fnv(k) % 256;
 const SIM_FILES = new Map();
 const Similar = {
   key: simKey, shard: simShard,
@@ -164,6 +165,28 @@ const Similar = {
     if (!f) { f = (BROWSER ? fetch("data/similar/" + file).then(r => (r.ok ? r.json() : {}))
       : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/similar", file), "utf8")))).catch(() => ({})); SIM_FILES.set(n, f); }
     const e = (await f)[k]; return e ? { name: e[0], listeners: e[1], mbid: e[3] || null, similar: e[2].slice(0, limit).map(([nm, score]) => ({ name: nm, score })) } : null;
+  }
+};
+/* ---------- built-in song table: "listeners who love this song also love…" ----------
+   From ListenBrainz listening data (CC0), built ahead of time by dev/tools/lbsongs.py: about 250,000 songs, each with up to 16
+   songs by other artists that the same listeners keep among their all-time favourites. A song is its title (no brackets,
+   " - …" or "feat.") and lead artist. Two small files per lookup: the song's entry, then the names of its neighbours */
+const songFile = (dir, file) => (BROWSER ? fetch(`data/songs/${dir}/${file}`).then(r => (r.ok ? r.json() : null))
+  : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/songs", dir, file), "utf8"))));
+const SONG_K = new Map(), SONG_N = new Map();
+const songBase = t => String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft|with)\.?\s.*$/i, "").trim();
+const SongTable = {
+  key(t, a) { const bt = simKey(songBase(t)), la = simKey(Core.firstArtist(a)); return bt && la ? bt + "|" + la : null; },
+  async nameOf(i) { const f0 = Math.floor(i / 1024); let f = SONG_N.get(f0);
+    if (!f) { f = songFile("n", f0.toString(16).padStart(3, "0") + ".json").catch(() => null); SONG_N.set(f0, f); } const arr = await f; return (arr && arr[i % 1024]) || null; },
+  /* → { listeners, similar: [{ t, a, score }] } or null when the table doesn't have the song */
+  async of(t, a, limit = 16) {
+    const k = this.key(t, a); if (!k || Core.versionTags(t).length) return null; const n = fnv(k) % 512; let f = SONG_K.get(n);
+    if (!f) { f = songFile("k", n.toString(16).padStart(3, "0") + ".json").catch(() => null); SONG_K.set(n, f); }
+    const e = ((await f) || {})[k]; if (!e) return null;
+    const ids = e[1].split(" ").slice(0, limit).map(x => { const [i, sc] = x.split(":"); return [parseInt(i, 36), +sc / 100]; });
+    const names = await Promise.all(ids.map(([i]) => this.nameOf(i)));
+    return { listeners: e[0], similar: ids.map(([, score], j) => (names[j] ? { t: names[j][0], a: names[j][1], score } : null)).filter(Boolean) };
   }
 };
 const lbLimit = pacer(3);
@@ -487,7 +510,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { searchAll, songKey, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { SongTable, searchAll, songKey, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
