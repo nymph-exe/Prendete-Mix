@@ -142,13 +142,14 @@ function vSettings(v) {
     h("div", { class: "prov" }, h("div", { class: "nm" }, "Last.fm API key", lf ? h("span", { class: "tag", text: "Connected" }) : null),
       h("p", { class: "small" }, "Free from your Last.fm account (non-commercial use) · ", h("a", { class: "lnk", href: "https://www.last.fm/api/account/create", target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })),
       h("div", { class: "inl" }, lkey, btn(lf ? "Check again" : "Save key", "sm", lsave), lf ? btn("Remove", "ghost sm", async () => { const k = Object.assign({}, S.meta.keys); delete k.lastfm; S.meta.keys = k; Catalog.SETTINGS.lastfm = null; await saveMeta().catch(() => {}); toast("Key removed."); render(); }) : null), lstat)));
+  m.append(spotifyCard());
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Never suggest" }), h("p", { class: "lede", text: "Artists no playlist should ever suggest, as lead or featured. Search and pick the artist you mean: they're matched by their IDs on Deezer, MusicBrainz and Apple Music, so other artists who share the name stay allowed. Changes save right away." }),
     banEditor(S.meta.never, { label: "Artists", onchange: () => act(() => saveMeta(), "Saved.") })));
   const cc = h("select", { "aria-label": "Apple Music store", onchange: e => { S.meta.country = e.target.value; Catalog.SETTINGS.country = e.target.value; saveMeta().catch(() => {}); toast("Saved."); } });
   [["us", "United States"], ["mx", "México"], ["es", "España"], ["co", "Colombia"], ["pr", "Puerto Rico"], ["ar", "Argentina"], ["br", "Brasil"], ["gb", "United Kingdom"]].forEach(([k, l]) => { const o = h("option", { value: k, text: l }); if (k === S.meta.country) o.selected = true; cc.append(o); });
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Search and samples" }), h("div", { class: "field" }, h("label", { text: "Apple Music store (used when Deezer doesn't have a song)" }), cc)));
+  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Search and samples" }), h("div", { class: "field" }, h("label", { text: "Apple Music store (for songs Deezer doesn't carry and their samples)" }), cc)));
   const inp = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: e => { const f = e.target.files[0]; if (f) restoreBackup(f); e.target.value = ""; } });
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. AI and Last.fm keys aren't included." }),
+  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. AI, Last.fm and Spotify keys and sign-ins aren't included." }),
     h("div", { class: "btns" }, btn("Save backup", "", saveBackup, { ic: "dl" }), h("label", { class: "btn ghost", tabindex: "0", onclick: () => inp.click(), onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inp.click(); } } }, "Restore backup"), inp)));
   const old = h("div", { class: "card" }, h("h2", { class: "sec", text: "From the old app" }));
   const un = (S.meta.unsorted || []).filter(id => getTrack(id));
@@ -161,7 +162,42 @@ function vSettings(v) {
   m.append(old);
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Start over" }), h("p", { class: "lede", text: "Erases every playlist, decision and key in this browser. Préndete 🔥 is set up again from its saved copy." + (DB.mode === "ls" ? " (This browser is using simpler storage.)" : "") }),
     btn("Erase everything in this browser", "danger", eraseAll, { ic: "trash" })));
-  m.append(h("p", { class: "small", style: "margin-top:20px" }, "Songs and samples from Deezer and Apple Music. Music data from MusicBrainz, ListenBrainz, Discogs, Wikidata, ReccoBeats and LRCLIB", S.meta.keys.lastfm ? h("span", {}, ", and ", h("a", { class: "lnk", href: "https://www.last.fm", target: "_blank", rel: "noopener noreferrer", text: "Last.fm" })) : null, "."));
+  m.append(h("p", { class: "small", style: "margin-top:20px" }, "Songs and samples from Deezer and Apple Music" + (Spotify.ready() ? ", song matching from Spotify" : "") + ". Music data from MusicBrainz, ListenBrainz, Discogs, Wikidata, ReccoBeats and LRCLIB", S.meta.keys.lastfm ? h("span", {}, ", and ", h("a", { class: "lnk", href: "https://www.last.fm", target: "_blank", rel: "noopener noreferrer", text: "Last.fm" })) : null, "."));
+}
+/* Spotify: optional, with the user's own developer app. Only the Client ID (public by design) and the sign-in are kept, in this browser */
+function spotifyCard() {
+  const sp = S.meta.keys.spotify || null, on = Spotify.ready(), uri = Spotify.redirectUri();
+  const idIn = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: sp ? "Saved · paste a new one" : "Paste your Client ID", "aria-label": "Spotify Client ID" });
+  const stat = h("p", { class: "small", "aria-live": "polite", text: on ? `Connected${sp.name ? " as " + sp.name : ""}.` : sp ? "Client ID saved. Connect to sign in with Spotify." : "Not set up" });
+  const saveId = async () => { const v = idIn.value.trim(); if (!/^[0-9a-f]{32}$/i.test(v)) return (stat.textContent = "A Client ID is 32 letters and numbers, from your app's page in the Spotify dashboard. Use the Client ID, not the Client secret.");
+    S.meta.keys = Object.assign({}, S.meta.keys, { spotify: { id: v.toLowerCase() } }); Spotify.configure({ id: v.toLowerCase(), tok: null }); await saveMeta().catch(() => {}); toast("Client ID saved."); render(); };
+  const copy = btn("Copy", "ghost sm", async () => { try { await navigator.clipboard.writeText(uri); toast("Copied."); } catch { toast("Couldn't copy. Select the address and copy it."); } });
+  const card = h("div", { class: "card" }, h("h2", { class: "sec", text: "Spotify" }),
+    h("p", { class: "lede", text: "Optional. With your own free Spotify app, MIXER finds each song on Spotify exactly, Classic also uses Spotify's explicit flags and artists' genres, you can start a playlist from your top, saved or recent Spotify songs, and save playlists to your Spotify. Your Client ID and sign-in stay in this browser." }),
+    h("p", { class: "small", text: "Spotify only lets apps in development mode work with Premium accounts, for up to 5 people you add in the dashboard." }));
+  if (!on) card.append(h("ol", { class: "small steps" },
+    h("li", {}, "Create an app in the ", h("a", { class: "lnk", href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", text: "Spotify developer dashboard ↗" }), " and tick Web API."),
+    h("li", {}, "Add this Redirect URI exactly:", h("span", { class: "urirow" }, h("code", { class: "uri", text: uri }), copy)),
+    h("li", { text: "Paste the app's Client ID here (not the Client secret), then connect." })));
+  card.append(h("div", { class: "prov" }, h("div", { class: "nm" }, on ? "Your Spotify" : "Client ID", on ? h("span", { class: "tag", text: "Connected" }) : null),
+    on ? null : h("div", { class: "inl" }, idIn, btn(sp ? "Replace ID" : "Save ID", "sm", saveId)),
+    h("div", { class: "btns" }, on ? null : sp ? btn("Connect Spotify", "", async () => { stat.textContent = "Opening Spotify…"; try { await Spotify.connect("#/settings"); } catch (e) { stat.textContent = e.message; } }) : null,
+      on ? btn("Disconnect", "ghost sm", async () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }) : null,
+      sp ? btn("Remove", "ghost sm", async () => { const k = Object.assign({}, S.meta.keys); delete k.spotify; S.meta.keys = k; Spotify.configure({ id: null, tok: null }); await saveMeta().catch(() => {}); toast("Spotify removed."); render(); }) : null), stat));
+  return card;
+}
+function spotifySetup() {
+  const sp = S.meta.keys.spotify || null;
+  Spotify.configure({ id: sp && sp.id, tok: sp && sp.tok || null, save: tok => { const cur = S.meta.keys.spotify; if (!cur) return; const nx = Object.assign({}, cur, { tok }); if (!tok) delete nx.tok, delete nx.name;
+    S.meta.keys = Object.assign({}, S.meta.keys, { spotify: nx }); saveMeta().catch(() => {}); },
+    fresh: async () => { const r = await DB.get("kv", "meta"); return (r.found && r.value && r.value.keys && r.value.keys.spotify && r.value.keys.spotify.tok) || null; } });
+}
+/* back from Spotify's sign-in page */
+async function spotifyReturn() {
+  if (!/[?&](code|error)=/.test(location.search)) return; const r = await Spotify.finish(); if (!r) return;
+  if (r.error) return setTimeout(() => toast(r.error === "invalid_client" ? "Spotify didn't recognise the Client ID." : /redirect/i.test(r.error) ? "Spotify needs the Redirect URI from Settings added to your app exactly." : r.error, 7000), 300);
+  try { const me = await Spotify.me(); S.meta.keys.spotify.name = me.display_name || me.id; await saveMeta(); } catch {}
+  setTimeout(() => toast("Spotify connected."), 300);
 }
 function saveBackup() {
   const meta = clone(S.meta); delete meta.ai; delete meta.keys; /* keys never go in a backup */
@@ -178,6 +214,8 @@ function fixMeta(m, defaults = {}) {
   delete o.autoNext; delete o.loopV; /* the old "play the next sample" setting: samples always repeat now */
   if (!o.ai || typeof o.ai !== "object" || Array.isArray(o.ai)) o.ai = {};
   if (!o.keys || typeof o.keys !== "object" || Array.isArray(o.keys)) o.keys = {}; if (typeof o.keys.lastfm !== "string") delete o.keys.lastfm;
+  const sp = o.keys.spotify; if (!sp || typeof sp !== "object" || typeof sp.id !== "string" || !/^[0-9a-f]{32}$/.test(sp.id)) delete o.keys.spotify;
+  else if (sp.tok && (typeof sp.tok !== "object" || typeof sp.tok.rt !== "string")) delete sp.tok;
   o.unsorted = Array.isArray(o.unsorted) ? o.unsorted.filter(x => typeof x === "string") : [];
   return o;
 }
@@ -198,7 +236,7 @@ async function restoreBackup(file) {
   announce({ t: "reload" }); toast("Backup restored."); setTimeout(() => { location.hash = "#/"; location.reload(); }, 600);
 }
 async function eraseAll() {
-  const ok = await confirmSheet({ title: "Erase everything?", text: "Deletes all playlists, decisions and AI keys in this browser. Save a backup first if you might want them.", ok: "Erase everything" }); if (!ok) return;
+  const ok = await confirmSheet({ title: "Erase everything?", text: "Deletes all playlists, decisions, keys and sign-ins in this browser. Save a backup first if you might want them.", ok: "Erase everything" }); if (!ok) return;
   for (const j of S.jobs.values()) j.stop = true; announce({ t: "reload" });
   try { if (DB.mode === "idb") { DB.close(); await new Promise(r => { const q = indexedDB.deleteDatabase("prendete-mix"); q.onsuccess = q.onerror = () => r(); setTimeout(r, 4000); }); } Object.keys(localStorage).filter(k => k.startsWith("pmx:")).forEach(k => localStorage.removeItem(k)); } catch {}
   location.hash = "#/"; location.reload();
@@ -306,7 +344,7 @@ async function heard(m) {
   if (m.t === "reload") return setTimeout(() => location.reload(), 800);
   if (m.t === "meta") { const r = await DB.get("kv", "meta"); if (!r.found || !r.value) return; const fresh = fixMeta(r.value);
     for (const k of Object.keys(fresh)) { if (Array.isArray(S.meta[k]) && Array.isArray(fresh[k])) S.meta[k].splice(0, S.meta[k].length, ...fresh[k]); else S.meta[k] = fresh[k]; }
-    S.meta.order = S.meta.order.filter(id => S.pls.has(id)); Catalog.SETTINGS.country = S.meta.country;
+    S.meta.order = S.meta.order.filter(id => S.pls.has(id)); Catalog.SETTINGS.country = S.meta.country; Catalog.SETTINGS.lastfm = S.meta.keys.lastfm || null; spotifySetup();
     if ((S.route.v === "settings" || S.route.v === "home") && !typing()) render(); return; }
   if (m.t === "del") { S.pls.delete(m.id); S.meta.order = S.meta.order.filter(x => x !== m.id); if ((S.route.v === "home" || (S.route.v === "pl" && S.route.id === m.id)) && !typing()) render(); return; }
   if (m.t === "pl") { const r = await DB.get("kv", "pl:" + m.id); if (!r.found || !r.value) return; let pl; try { pl = Core.checkShape(r.value); } catch { return; }
@@ -344,6 +382,7 @@ async function boot() {
   const old = S.meta && ("autoNext" in S.meta || "loopV" in S.meta); S.meta = fixMeta(S.meta); if (old) saveMeta().catch(() => {});
   S.meta.order = S.meta.order.filter(id => S.pls.has(id)).concat([...S.pls.keys()].filter(id => !S.meta.order.includes(id)));
   Catalog.SETTINGS.country = S.meta.country; Catalog.SETTINGS.lastfm = S.meta.keys.lastfm || null;
+  spotifySetup(); await spotifyReturn().catch(() => {});
   S.route = parseRoute(); render(true);
   setTimeout(backfillLanguages, 4000);
   setTimeout(() => upgradeBans().catch(() => {}), 2500);

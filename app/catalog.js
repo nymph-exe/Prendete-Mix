@@ -15,6 +15,10 @@ function memo(key, max = 6000) {
 }
 /* "-2": languages found by franc; the word-list answers stored before it are dropped */
 const LANGS = memo("mixer-langs-2"), YEARS = memo("mixer-years"), MBIDS = memo("mixer-mbids");
+/* lyric themes per song (app/themes.js), kept as 9 numbers 0–99 in Themes.KEYS order; 0 = looked up, nothing to read */
+const THEMES = memo("mixer-themes-1", 5000);
+const Th = () => G.Themes || (typeof require !== "undefined" ? (() => { try { return require("./themes.js"); } catch { return null; } })() : null);
+const packTh = v => (v ? Th().KEYS.map(k => Math.round(100 * (v[k] || 0))) : 0), unpackTh = a => (Array.isArray(a) ? Object.fromEntries(Th().KEYS.map((k, i) => [k, (a[i] || 0) / 100])) : null);
 const sleep = Core.sleep;
 const https = u => (typeof u === "string" && /^https:\/\//.test(u) ? u : null);
 function pacer(perSec) { let next = 0; const gap = 1000 / perSec; return async fn => { const now = Date.now(); const at = Math.max(now, next); next = at + gap; if (at > now) await sleep(at - now); return fn(); }; }
@@ -265,6 +269,10 @@ const LastFm = {
   /* → [{ t, a, score 0–1 }] */
   async similarTracks(title, artist, limit = 30) { const d = await this.call("track.getsimilar", { track: title, artist, limit });
     return lfList(d && d.similartracks && d.similartracks.track).map(t => ({ t: String(t.name || ""), a: String((t.artist && t.artist.name) || ""), score: +t.match || 0 })).filter(t => t.t && t.a); },
+  /* a song's own tags from its listeners → {tag: weight} or null */
+  async trackTags(title, artist) { const d = await this.call("track.gettoptags", { track: title, artist }); const out = {};
+    for (const t of lfList(d && d.toptags && d.toptags.tag)) { const n = String(t.name || "").toLowerCase().trim(), c = +t.count || 0; if (n && c >= 5 && !LF_JUNK.test(n)) out[n] = Math.max(out[n] || 0, c); }
+    return Object.keys(out).length ? out : null; },
   /* → {tag: weight} from listeners' tags (count is 0–100 relative to the top tag), or null */
   async artistTags(name, mbid) { const d = await this.call("artist.gettoptags", mbid ? { mbid } : { artist: name }); const out = {};
     for (const t of lfList(d && d.toptags && d.toptags.tag)) { const n = String(t.name || "").toLowerCase().trim(), c = +t.count || 0;
@@ -315,20 +323,44 @@ const ReccoBeats = {
       const [f, t] = await Promise.all([
         rbLimit(() => getJSON(`https://api.reccobeats.com/v1/audio-features?ids=${ids}`)).catch(() => null),
         rbLimit(() => getJSON(`https://api.reccobeats.com/v1/track?ids=${ids}`)).catch(() => null)]);
-      for (const x of (f && f.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { e: x.energy, d: x.danceability, v: x.valence, bpm: x.tempo, ac: x.acousticness, ins: x.instrumentalness, sp: https(x.href) }));
+      for (const x of (f && f.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { e: x.energy, d: x.danceability, v: x.valence, bpm: x.tempo, ac: x.acousticness, ins: x.instrumentalness, sc: x.speechiness, k: x.key, m: x.mode, ld: x.loudness, sp: https(x.href) }));
       for (const x of (t && t.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { pop: x.popularity, sp: https(x.href) || (out.get(x.isrc) || {}).sp }));
     }
     return out;
   }
 };
 
+/* ---------- every catalog at once ----------
+   A song search asks Deezer, Apple Music and (when connected) Spotify together and merges what they know about each song: Deezer's
+   record is the base (ids, preview, popularity), Apple Music adds songs Deezer doesn't carry, Spotify adds exact links, ISRCs and
+   explicit flags, and songs only Spotify found are looked up on Deezer by ISRC. One song = same title and lead artist (and version). */
+const SP = () => G.Spotify || null;
+const songKey = t => Core.norm(Core.baseTitle ? Core.baseTitle(t.t) || t.t : t.t) + "|" + Core.norm(Core.firstArtist(t.a)) + "|" + Core.versionTags(t.t).join(",");
+function mergeInto(base, x) { if (!base.isrc && x.isrc) base.isrc = x.isrc; if (!base.exp && x.exp) base.exp = x.exp; if (x.spx != null && base.spx == null) base.spx = x.spx; if (!base.prev && x.prev) { base.prev = x.prev; base.prevAt = Date.now(); }
+  if (!base.cov && x.cov) base.cov = x.cov; if (x.it && !base.it) { base.it = x.it; base.am = x.link; } if (x.sp && !base.spid) { base.spid = x.sp; base.spl = x.link; } return base; }
+async function searchAll(q, limit = 15) {
+  const sp = SP(); const [dzr, itr, spr] = await Promise.all([Deezer.search(q, limit).catch(() => null), ITunes.search(q, limit).catch(() => null), sp && sp.ready() ? sp.searchTracks(q, 10).catch(() => null) : null]);
+  if (dzr === null && itr === null && !spr) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; }
+  const out = [], by = new Map(); const put = t => { const k = songKey(t); const have = by.get(k); if (have) return mergeInto(have, t); by.set(k, t); out.push(t); return t; };
+  (dzr || []).forEach(put);
+  let extra = dzr && dzr.length ? 5 : limit; /* songs Deezer doesn't carry: a few, after Deezer's, so Apple's versions don't crowd the list */
+  (itr || []).forEach(t => { const k = songKey(t); if (by.has(k)) mergeInto(by.get(k), t); else if (extra-- > 0) put(t); });
+  const spOnly = []; (spr || []).forEach(t => { const k = songKey(t); if (by.has(k)) mergeInto(by.get(k), t); else spOnly.push(t); });
+  /* songs only Spotify found: the same recording on Deezer by its ISRC, so it can be played and saved like any other */
+  await Promise.all(spOnly.slice(0, 5).map(async x => { if (!x.isrc) return; const d = await Deezer.byIsrc(x.isrc); if (d) put(mergeInto(d, x)); }));
+  return { tracks: out, from: { deezer: dzr !== null, apple: itr !== null, spotify: !!spr } };
+}
 /* ---------- verification: AI/pasted picks must map to a real catalog track ---------- */
 /* null = searched and not found; throws OFFLINE when no catalog could be reached, so callers never report "not found" for songs that weren't checked */
+/* Deezer and (when connected) Spotify are asked together; a song Spotify knows by ISRC is then found on Deezer exactly. Apple Music
+   is asked only when neither has it: its search allows about 20 requests a minute, too few to ask for every song */
 async function resolve(title, artist) {
-  let r = null, fails = 0;
-  try { r = await Deezer.find(title, artist); } catch { fails++; }
-  if (r) { try { const full = await Deezer.track(r.dz); if (full) r = full; } catch {} return r; }
+  let r = null, fails = 0; const sp = SP(), probe = { t: title, a: artist };
+  const [d, s] = await Promise.all([Deezer.find(title, artist).catch(() => { fails++; return null; }), sp && sp.ready() ? sp.match(probe).catch(() => null) : null]);
+  r = d; if (!r && s && probe.isrc) r = await Deezer.byIsrc(probe.isrc);
+  if (r) { try { const full = r.full ? r : await Deezer.track(r.dz); if (full) r = full; } catch {} if (probe.spid) mergeInto(r, { sp: probe.spid, link: probe.spl, isrc: probe.isrc, exp: probe.exp, spx: probe.spx }); return r; }
   try { r = await ITunes.find(title, artist); } catch { fails++; }
+  if (r && probe.spid) mergeInto(r, { sp: probe.spid, link: probe.spl, isrc: probe.isrc, exp: probe.exp, spx: probe.spx });
   if (!r && fails === 2) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; }
   return r;
 }
@@ -414,12 +446,23 @@ async function languageOf(t, deep = true) {
 async function languageOf0(t, deep) {
   const ly = await LRCLIB.lyrics(t, deep);
   if (ly === undefined) return null;
-  if (ly && ly.instrumental) return (t.lang = { main: null, langs: [], src: "instrumental" });
+  if (ly && ly.instrumental) { noteThemes(t, null); return (t.lang = { main: null, langs: [], src: "instrumental" }); }
   const d = ly && ly.text ? detectLang(ly.text) : null;
+  noteThemes(t, d && ly.text && Th() ? Th().of(ly.text, d.main) : null); /* the lyrics are here anyway: what they're about, for free */
   if (d) return (t.lang = { main: d.main, langs: d.langs, src: "lyrics" });
   const g = guessLang(t.t); return (t.lang = g ? { main: g, langs: [g], src: "title", deep } : { main: null, langs: [], src: "unknown", deep });
 }
 
+function noteThemes(t, v) { t.th = v || null; if (t.id) THEMES.set(t.id, packTh(v)); }
+/* what a song's lyrics are about: from the cache, or LRCLIB (which also settles its language when that's still open) */
+async function themesOf(t, deep = true) {
+  if (t.th !== undefined) return t.th; if (!Th()) return null;
+  const c = t.id ? THEMES.get(t.id) : undefined; if (c !== undefined) return (t.th = unpackTh(c));
+  const ly = await LRCLIB.lyrics(t, deep); if (ly === undefined) return null; /* couldn't check right now: try again another time */
+  if (!ly || ly.instrumental || !ly.text) { noteThemes(t, null); return null; }
+  const d = detectLang(ly.text); if (d && (!t.lang || t.lang.src !== "lyrics")) { t.lang = { main: d.main, langs: d.langs, src: "lyrics" }; if (t.id) LANGS.set(t.id, t.lang); }
+  noteThemes(t, d ? Th().of(ly.text, d.main) : null); return t.th;
+}
 /* ---------- language hint from a title, used only when a song has no lyrics on file ---------- */
 const LW = {
   es: "el la los las de del que mi tu te me se yo amor corazon noche baila bailar perreo quiero dime sin con por para como eres vida dale mami papi bebe nena loco loca solo una uno otra vez todo nada fuego calor besos beso cuerpo luna cielo hoy ahora siempre nunca mas tiempo pa ella el pregunto bonito bonita hermosa falta querer quererte ojos boca quien donde cuando nadie contigo conmigo mujer chica fiesta noches dias mentiras olvidarte extrano perdon volver sola mio mia tuya tuyo esto eso ese esa aqui bien malo mala buena bueno dios hay tengo tienes quieres sabes puedo voy vamos ven mira deja tus sus nos pero porque tambien muy mucho poco despues antes luz mar sol agua sangre calle barrio gente cancion corazones lagrimas recuerdos adios hasta luego manana tarde verano invierno primavera amigo amiga amigos hermano hombre chingon morra plebe compa jefe pistola bandido corrido tumbado".split(" "),
@@ -444,7 +487,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, resolve, complete, guessLang };
+const API = { searchAll, songKey, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
