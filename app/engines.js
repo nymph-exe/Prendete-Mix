@@ -823,15 +823,24 @@ async function classicRun(ctx, opt) {
   })).catch(() => {});
   /* songs listeners play with the starting songs, kept as songs (not just their artists): the closest thing to "more like this song" */
   const simSongs = [], simAgg = new Map();
-  const noteSimSong = (x, i, from, src) => { const k = Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src }; g.s += (x.score || 1) / (1 + i * .06); simAgg.set(k, g); };
-  const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 12);
+  /* one list of songs from each source and starting song; scores are made relative to the list's best, since each source counts
+     differently. A song several sources or several starting songs point to adds up */
+  const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, srcs: new Set() };
+    g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.srcs.add(src); simAgg.set(k, g); };
+  const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
+  const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 28); /* each costs one Deezer search */
     await Promise.all(top.map(async g => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t || P.avoid.has(primary(t))) return; /* details are fetched later, only for the songs that get picked */
-      t._why = g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
+      t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
+  /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
+  const tableJob = (async () => {
+    const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 12); if (!songs.length || stop()) return;
+    await Promise.all(songs.map(async t => { const r = await Cat.SongTable.of(t.t, t.a).catch(() => null); if (r && r.similar.length) noteList(r.similar, t, "table", 16); }));
+  })().catch(() => {});
   const recJob = (async () => {
     const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 6); if (!songs.length || stop()) return;
     const m = await Cat.LB.lookup(songs); const agg = new Map();
     await Promise.all(songs.map(async t => { const v = m.get(t.id); if (!v) return; const sim = await Cat.LB.similar(v.rec, Cat.LB.ALG[1]);
-      sim.slice(0, 20).forEach((x, i) => noteSimSong(x, i, t, "lb"));
+      noteList(sim, t, "lb");
       sim.slice(0, 30).forEach((x, i) => { const n = firstName(x.a); if (!n || nameOk(n, Core.firstArtist(t.a))) return; const g = agg.get(n) || { n, s: 0, from: t }; g.s += 1 / (1 + i * .08); agg.set(n, g); }); }));
     const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 14);
     await Promise.all(top.map(async g => { if (stop()) return; try { const a = await idByName(g.n, 300); if (a) addC(a.id, a.name, base * .5 * g.s / top[0].s, Core.firstArtist(g.from.a), "lbrec", .45, g.from.t, a.fans); } catch {} }));
@@ -842,7 +851,7 @@ async function classicRun(ctx, opt) {
       await Promise.all(sim.map(async x => { if (stop() || P.avoid.has(Core.norm(x.name))) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .7 * (x.score / max), s.name, "lfm", seedSF(s), null, a.fans); } catch {} })); }));
     const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 4); const agg = new Map();
     await Promise.all(songs.map(async t => { if (stop()) return; const sim = await LF.similarTracks(t.t, Core.firstArtist(t.a), 30).catch(() => []);
-      sim.slice(0, 20).forEach((x, i) => noteSimSong(x, i, t, "lfm"));
+      noteList(sim, t, "lfm");
       sim.forEach((x, i) => { const n = firstName(x.a); if (!n || nameOk(n, Core.firstArtist(t.a))) return; const g = agg.get(n) || { n, s: 0, from: t }; g.s += (x.score || .5) / (1 + i * .05); agg.set(n, g); }); }));
     const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 12);
     await Promise.all(top.map(async g => { if (stop()) return; try { const a = await idByName(g.n, 300); if (a) addC(a.id, a.name, base * .45 * g.s / top[0].s, Core.firstArtist(g.from.a), "lfmrec", .45, g.from.t, a.fans); } catch {} }));
@@ -879,7 +888,7 @@ async function classicRun(ctx, opt) {
   /* artists the user keeps rejecting: their close neighbours rank lower too */
   const NEG = new Map(); const negJob = Promise.all(P.negIds.map(async id => { try { (await Deezer.related(id, 20)).forEach((a, k) => NEG.set(a.id, (NEG.get(a.id) || 0) + (k < 10 ? 1 : .5))); } catch {} }));
   /* every source runs at once; after 12 s the run goes ahead with what has come in (later answers are skipped) */
-  await Promise.race([Promise.all([relJob, lbJob, recJob, lfmJob, tagJob, radioJob, negJob, kbJob]), new Promise(r => setTimeout(r, 12000))]); /* a source still running after 12 s is left behind */
+  await Promise.race([Promise.all([relJob, lbJob, tableJob, recJob, lfmJob, tagJob, radioJob, negJob, kbJob]), new Promise(r => setTimeout(r, 12000))]); /* a source still running after 12 s is left behind */
   if (simAgg.size && !stop()) await Promise.race([resolveSimSongs(), Core.sleep(8000)]);
   for (const c of cand.values()) { const n = NEG.get(c.id) || 0; if (n && !(P.W.get(c.id) || {}).known) c.score /= 1 + .7 * n; }
   if (P.R.gems && !stop()) { /* lesser-known artists cluster together: one more hop from the smallest in-style names */
