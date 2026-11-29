@@ -57,3 +57,10 @@ ok   a complete round can't be re-rated, and backups carry it
 - `stop-storage-restore.js` on 1d3ef81 (before the Nov 2026 fixes): late batch saved, banned artist added, stopped fill added a song, half-failed save left half written, restore gave no warning (5 FAIL); localStorage in use (ok).
 - `seeds-and-lock.js` on 6a58c3c: the song table was asked about no starting song, and a batch waiting for the lock was saved after Stop (2 FAIL).
 - `shortfall.js` on 2023c9c: with Deezer blocked the report said "No new songs that fit turned up this time" (1 FAIL).
+
+## On the live site, after the push (real Deezer, ListenBrainz and sound lookups)
+
+- `assessment.js` with `REAL=1`: all 12 checks pass. 6 sets, 82 songs, built in 74 s; each set got 5 songs from A, B and E, A and B
+  shared 3–5 of them, A and E 0–2, and every set got its 2 sound probes.
+- Three playlists started only from 3 songs each (regional Mexican, alternative R&B, 2000s indie rock), real engine: 40
+  recommendations each, the song table found 8 of the 9 starting songs, no request failed.
