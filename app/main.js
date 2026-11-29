@@ -296,11 +296,17 @@ async function startJob(id, kind) {
       const miss = (r.missing || []).length;
       const stopped = job.stop && S.pls.has(id);
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
+      /* Classic's reading of the starting songs: what they share and what varies (each part's own when the playlist was built in parts) */
+      const readOne = (rd, label) => !rd ? "" : (label ? `${label}: ` : "") + [rd.shared.length ? rd.shared.join(", ") : "", rd.varies.length ? `varying in ${rd.varies.join(", ")}` : ""].filter(Boolean).join("; ");
+      const rdText = r && r.reading ? readOne(r.reading) : r && r.parts ? r.parts.filter(x => x.reading).map(x => readOne(x.reading, x.label)).join(". ") : "";
+      const reading = rdText ? ` What your songs share, as Classic read them: ${rdText}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.` : "Stopped. Nothing was added.")
         : job.found ? `${plural(job.found, "new recommendation")} added.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
-        : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + via);
+        : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + via + reading,
+        reading ? { action: h("a", { class: "lnk", href: `#/p/${encodeURIComponent(id)}/settings`, text: "Change the direction" }) } : undefined);
     }
   } catch (e) {
+    if (typeof console !== "undefined" && !(e instanceof Core.OpError)) console.error("[mixer] job", e);
     if (!S.pls.has(id) || (e && e.code === "GONE")) return;
     const msg = e && e.code === "STALE" ? "The playlist was reset while that was running, so its results were dropped." : e instanceof Core.OpError ? e.message : "Something unexpected went wrong. Try again.";
     report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg, { err: !job.found });

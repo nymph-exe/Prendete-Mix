@@ -251,6 +251,9 @@ async function buildProfile(ctx, say) {
     if (Cat.themesOf) { say && say("Reading what your songs are about…"); await Promise.race([Promise.all(anchorT.slice(0, 8).map(t => Cat.themesOf(t, true).catch(() => null))), Core.sleep(7000)]); } }
   if (anchorT.length) await Promise.race([songTagsFor(anchorT.slice(0, 12), { lastfm: 6 }), Core.sleep(6000)]);
   const anchors = anchorT.map(t => ({ id: t.id, f: t.f && !t.f.none ? t.f : null, th: t.th && strongTh(t.th) ? t.th : null, exp: xp(t) || null, tg: (t.tg || []).length ? t.tg : null }));
+  /* what the starting songs share: starting songs weigh 70% together, recent approvals 30% (all of it when there's only one kind) */
+  const nRef = anchorT.filter(t => refs.includes(t)).length, nAp = anchorT.length - nRef;
+  const dir = anchorT.length ? directionOf(anchorT.map(t => ({ t, w: refs.includes(t) ? (nAp ? .7 : 1) / nRef : (nRef ? .3 : 1) / nAp }))) : null;
   /* a starting song's sharpest lyric theme, searched as Deezer playlists in its language and style ("sensual latin pop", "desamor pop",
      "bélicos corridos tumbados"): songs in the same vibe, beyond the artists the song's own artist is linked to */
   if (anchorT.length && anchorT.length <= 12 && !longHistory) {
@@ -296,7 +299,7 @@ async function buildProfile(ctx, say) {
   const seedRanks = ev.manual.length <= 12 ? ev.manual.concat(refs).map(t => t.rank || 0).filter(r => r > 0).sort((a, b) => a - b) : [];
   const medR = seedRanks.length ? seedRanks[Math.floor(seedRanks.length / 2)] : 0;
   const niche = medR && medR < 300000 && !R.crowd && !R.preferHits && !R.avoidHits ? Math.max(400000, 2 * medR) : 0;
-  return { fails, pl, R, ev, refs, W, avoid, doubt, negIds, hints, niche, pool: pool.sort(() => Math.random() - .5).slice(0, 400), prof, anchors, pat, tgt, moodT, yr, home, epoch: pl.epoch };
+  return { fails, pl, R, ev, refs, W, avoid, doubt, negIds, hints, niche, pool: pool.sort(() => Math.random() - .5).slice(0, 400), prof, anchors, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, yr, home, epoch: pl.epoch };
 }
 /* ---------- song closeness: a candidate against the starting songs ---------- */
 /* playlist searches for a lyric theme, by the lyrics' language (no search for swearing alone) */
@@ -308,6 +311,8 @@ const THX = () => G.Themes || (typeof require !== "undefined" ? (() => { try { r
 const strongTh = th => !!th && Object.values(th).some(x => x >= .45);
 const kern = (d, sd) => Math.exp(-.5 * (d / sd) ** 2);
 /* explicit or not, from the catalogs' labels, else Spotify's yes/no ("plain": Spotify says not explicit) */
+/* closeness to the shared direction: above SS_MID helps, below it hurts; under SS_FAR (with enough measured) the song is out */
+const SS_MID = +((typeof process !== "undefined" && process.env && process.env.SS_MID) || .5), SS_FAR = +((typeof process !== "undefined" && process.env && process.env.SS_FAR) || .3);
 const xp = t => t.exp || (t.spx === 1 ? "explicit" : t.spx === 0 ? "plain" : "");
 /* a key (0 = C … 11 = B) and mode (1 major, 0 minor) as a Camelot position: [1–12, major?]. Relative keys (C major, A minor) share a number */
 const camelot = f => { if (f.k == null || f.k < 0 || f.m == null) return null; const n = f.m ? ((f.k * 7) % 12 + 7) % 12 + 1 : (((f.k + 3) * 7) % 12 + 7) % 12 + 1; return [n, !!f.m]; };
@@ -330,26 +335,101 @@ const SHARP = ["sex", "flex", "street", "drugs", "faith", "raw"];
 const sharpTh = th => !!th && SHARP.some(k => (th[k] || 0) >= .45);
 /* → 0–1 closeness to the nearest starting song, or null when nothing can be compared. Sound and lyric themes both count when both are
    known (themes 55% when the starting song's lyrics have a sharp theme, else 35%); a lyric-less or not-yet-read candidate is judged on sound */
+/* ---------- tone: how a song treats its subject ----------
+   Only from what listeners tagged the song with (1 = yes, null = unknown). Word-list rules on the lyrics were tried and checked against
+   ListenBrainz listeners' tags on 160 songs: they caught 8–25% of the songs tagged with a tone and fired on 4–10% of the rest, too
+   unreliable to rank by or to name in a reason, so they don't count (useLyrics turns them back on for that check) */
+const TONES = ["playful", "confident", "hostile", "tender", "sad"];
+const TONE_TAG = { playful: /\b(funny|comedy|humou?r|playful|silly|novelty|parody|fun)\b/, confident: /\b(confident|swagger|braggadocio|boastful|cocky)\b/,
+  hostile: /\b(aggressive|angry|hostile|diss|violent|hate)\b/, tender: /\b(romantic|love song|love songs|tender|sweet|lovely)\b/, sad: /\b(sad|melanchol\w*|heartbreak|depress\w*|breakup|lonely|tearjerker)\b/ };
+function tonesOf(t, useTags = true, useLyrics = false) {
+  const r = t.trt, th = t.th, f = t.f && !t.f.none ? t.f : null, tags = useTags ? (t.tg || []).map(x => String(x[0]).toLowerCase()) : [];
+  const out = {}; let any = false;
+  for (const k of TONES) { let v = null;
+    if (useLyrics && r && th) { const m = r.marks;
+      v = k === "playful" ? (((m.laugh >= .3 || m.tease >= .6) && m.insult + m.threat < .6) || ((th.sex || 0) >= .45 && f && f.v >= .55 && f.d >= .6) ? 1 : 0)
+        : k === "confident" ? ((m.boast >= .5 || ((th.flex || 0) >= .45 && r.me >= 4)) && (th.sad || 0) < .45 ? 1 : 0)
+        : k === "hostile" ? (((m.insult >= .8 || m.threat >= .3) && r.you >= 3) || ((th.street || 0) >= .6 && (th.raw || 0) >= .45) ? 1 : 0)
+        : k === "tender" ? (m.tender >= .8 && r.graphic <= 1 && (th.raw || 0) < .3 && (!f || f.e == null || f.e <= .7) ? 1 : 0)
+        : (((th.sad || 0) >= .45 || m.vulnerable >= .4) && (!f || f.v == null || f.v <= .45 || f.m === 0) ? 1 : 0); }
+    if (tags.some(x => TONE_TAG[k].test(x))) v = 1;
+    out[k] = v; if (v != null) any = true; }
+  return any ? out : null;
+}
+/* ---------- the starting songs' shared direction ----------
+   Trait by trait (sound, what the lyrics are about, how graphic, tone, explicit): what the starting songs agree on counts most, what
+   varies among them is left open. A candidate is scored on the traits it can be measured on (an unknown trait casts no vote) and keeps
+   a record of what it continues and where it differs: the explanation is written from that record */
+const TH_LABEL = { sex: "about sex", party: "about partying", flex: "about money and status", love: "about love", sad: "about heartbreak", street: "about the street", drugs: "about drugs", faith: "about faith", raw: "raw language" };
+const fold2 = b => { if (!b) return null; while (b < 80) b *= 2; while (b >= 160) b /= 2; return (b - 80) / 80; };
+const FX = k => t => (t.f && !t.f.none && t.f[k] != null && !isNaN(t.f[k]) ? t.f[k] : null);
+const DIR_TRAITS = [
+  { k: "e", w: .14, tol: .15, hi: "high energy", lo: "low energy", more: "more energy", less: "less energy", get: FX("e") },
+  { k: "d", w: .1, tol: .15, hi: "danceable", lo: "not for dancing", more: "more danceable", less: "less danceable", get: FX("d") },
+  { k: "v", w: .12, tol: .2, hi: "upbeat", lo: "dark", more: "more upbeat", less: "darker", get: FX("v") },
+  { k: "ac", w: .06, tol: .25, hi: "acoustic", lo: "produced", more: "more acoustic", less: "more produced", get: FX("ac") },
+  { k: "sc", w: .06, tol: .15, hi: "rapped", lo: "sung", more: "rapped", less: "sung", get: t => { const x = FX("sc")(t); return x == null ? null : Math.min(x, .6) / .6; } },
+  { k: "bpm", w: .04, tol: .15, hi: "fast", lo: "slow", more: "faster", less: "slower", get: t => fold2(FX("bpm")(t)) },
+  { k: "m", w: .03, tol: .5, hi: "major key", lo: "minor key", more: "major key", less: "minor key", get: FX("m") },
+  ...Object.keys(TH_LABEL).map(k => ({ k: "th:" + k, w: .05, tol: .25, hi: TH_LABEL[k], lo: null, more: "more " + TH_LABEL[k].replace(/^about /, "about "), less: "less " + TH_LABEL[k], theme: true, get: t => (t.th ? t.th[k] || 0 : null) })),
+  { k: "graphic", w: .08, tol: .2, hi: "graphic", lo: "clean-worded", more: "more graphic", less: "less graphic", get: t => (t.trt ? t.trt.graphic / 3 : null) },
+  ...TONES.map(k => ({ k: "tone:" + k, w: .05, tol: .4, hi: k, lo: null, more: k, less: "not " + k, tone: true, get: t => { const o = tonesOf(t); return o ? o[k] : null; } })),
+  { k: "exp", w: .05, tol: .4, hi: "explicit", lo: "clean", more: "explicit", less: "clean", get: t => { const x = xp(t); return x ? (x === "explicit" ? 1 : 0) : null; } }
+];
+/* anchors: [{ t, w }] (starting songs weigh more than approvals) → the shared direction: one entry per trait the anchors can be measured on */
+function directionOf(anchors) {
+  const tw = anchors.reduce((u, a) => u + a.w, 0) || 1, D = [];
+  for (const tr of DIR_TRAITS) { const vals = []; for (const a of anchors) { const x = tr.get(a.t); if (x != null && !isNaN(x)) vals.push([x, a.w]); } if (!vals.length) continue;
+    const kw = vals.reduce((u, v) => u + v[1], 0), mu = vals.reduce((u, [x, w]) => u + x * w, 0) / kw, lo = Math.min(...vals.map(v => v[0])), hi = Math.max(...vals.map(v => v[0]));
+    const agree = vals.length === 1 ? .5 : Math.max(0, 1 - (hi - lo) / (2 * tr.tol + .15));
+    const d = { tr, mu, lo, hi, cov: kw / tw, agree, n: vals.length }; d.dist = salient(d, mu) || (tr.k === "bpm" ? false : tr.k === "m" ? false : mu >= .66 || mu <= .33);
+    /* what sets the starting songs apart (a theme they're about, a tone, an energy level at either end) weighs most; a theme they're all
+       silent on still counts a little, so a worship song doesn't pass as a party song */
+    d.imp = tr.w * (.25 + .75 * agree) * (kw / tw) * (salient(d, mu) ? 2.5 : 1); D.push(d); }
+  /* what the starting songs are about weighs against how they sound as before: a sharp subject (sex, money, the street, drugs, faith,
+     swearing, a graphic level) as much as the sound and a bit more (55/45), a common one (love, heartbreak, partying) about half as much */
+  const snd = D.filter(d => !lyrRank(d)).reduce((u, d) => u + d.imp, 0);
+  const sharp = D.filter(d => ((d.tr.theme && SHARP.includes(d.tr.k.slice(3))) || d.tr.k === "graphic") && salient(d, d.mu)), soft = D.filter(d => d.tr.theme && !SHARP.includes(d.tr.k.slice(3)) && salient(d, d.mu));
+  for (const [set, share] of [[sharp, .55 / .45], [soft, .35 / .65]]) { const cur = set.reduce((u, d) => u + d.imp, 0); if (cur > 0 && snd > 0) { const k = Math.max(1, share * snd / cur); set.forEach(d => { d.imp *= k; }); } }
+  return D;
+}
+/* a trait worth naming: themes and tones that are present, sound traits at either end, any graphic level, explicit */
+/* tempo figures and keys aren't named (a slow ballad can read 140 BPM); "sung", "produced" and "danceable's" opposite are too common to say */
+const salient = (d, x) => (d.tr.theme ? x >= .45 : d.tr.tone ? x >= .5 : d.tr.k === "graphic" ? x >= .3 : d.tr.k === "exp" ? x >= .5
+  : d.tr.k === "bpm" || d.tr.k === "m" ? false : d.tr.k === "sc" || d.tr.k === "ac" || d.tr.k === "d" ? x >= .66 : x >= .66 || x <= .33);
+const GRAPHIC_WORD = x => (x < .2 ? "clean-worded" : x < .5 ? "suggestive" : x < .8 ? "sexually explicit" : "graphic");
+const traitName = (d, x) => (d.tr.k === "graphic" ? GRAPHIC_WORD(x) : d.tr.theme || d.tr.tone || d.tr.k === "exp" ? (x >= .5 ? d.tr.hi : d.tr.lo) : x >= .5 ? d.tr.hi : d.tr.lo);
+/* the order traits are named in: what the song is about, then how graphic and its tone, then the explicit label, then sound */
+const lyrRank = d => (d.tr.theme ? 3 : d.tr.k === "graphic" || d.tr.tone ? 2 : d.tr.k === "exp" ? 1 : 0);
+/* what the anchors share and what varies, in words (for the playlist screen) */
+function directionWords(D) {
+  const shared = D.filter(d => d.cov >= .5 && (d.agree >= .6 || d.n === 1) && salient(d, d.mu)).sort((a, b) => (lyrRank(b) - lyrRank(a)) || b.imp - a.imp).map(d => traitName(d, d.mu)).filter(Boolean);
+  if (shared.some(w => /sexually explicit|graphic/.test(w))) { const i = shared.indexOf("explicit"); if (i >= 0) shared.splice(i, 1); }
+  const varies = D.filter(d => d.n >= 2 && d.cov >= .5 && d.agree < .3 && !d.tr.theme && !d.tr.tone).sort((a, b) => b.tr.w - a.tr.w).map(d => d.tr.k === "m" ? "key" : d.tr.k === "sc" ? "rapped or sung" : d.tr.k === "bpm" ? "tempo" : d.tr.k === "exp" ? "explicit or clean" : d.tr.k === "graphic" ? "how graphic" : d.tr.hi === "high energy" ? "energy" : d.tr.hi === "upbeat" ? "mood" : d.tr.hi);
+  return { shared: [...new Set(shared)].slice(0, 6), varies: [...new Set(varies)].slice(0, 4) };
+}
+/* → { fit 0–1, cover (share of the direction the candidate could be measured on), cont: [...], diff: [...] } or null */
+function dirFit(t, D) {
+  let s = 0, w = 0, all = 0; const cont = [], diff = [];
+  for (const d of D) { all += d.imp; const x = d.tr.get(t); if (x == null || isNaN(x)) continue;
+    const tol = d.tr.tol * (d.n === 1 ? 1 : .7), dist = x < d.lo ? d.lo - x : x > d.hi ? x - d.hi : 0, f = Math.exp(-.5 * (dist / tol) ** 2);
+    s += d.imp * f; w += d.imp;
+    if (d.cov >= .5 && (d.agree >= .6 || d.n === 1)) { const lyr = lyrRank(d);
+      if (f >= .8 && salient(d, d.mu) && salient(d, x)) cont.push([d.imp + lyr, traitName(d, x)]); else if (f < .45 && d.tr.k !== "bpm" && d.tr.k !== "m") diff.push([d.imp * (1 - f) + lyr, x > d.hi ? d.tr.more : d.tr.less]); } }
+  if (!w || w / all < .2) return null;
+  const cw = cont.sort((a, b) => b[0] - a[0]).map(x => x[1]); if (cw.some(w => /sexually explicit|graphic/.test(w))) { const i = cw.indexOf("explicit"); if (i >= 0) cw.splice(i, 1); }
+  return { fit: s / w, cover: w / all, cont: cw.slice(0, 3), diff: diff.sort((a, b) => b[0] - a[0]).map(x => x[1]).slice(0, 2) };
+}
 /* two songs' listener tags: each tag of one finds its closest in the other (tagSim knows "jazz rap" is hip hop), weighted both ways */
 function tagVecSim(A, B) { const one = (X, Y) => { let s = 0, w = 0; for (const [t, x] of X.slice(0, 8)) { s += x * Math.max(0, ...Y.slice(0, 8).map(([u, y]) => tagSim(t, u) * Math.min(1, y / Math.max(x, .01)))); w += x; } return w ? s / w : null; };
   const a = one(A, B), b = one(B, A); return a == null || b == null ? null : (a + b) / 2; }
 function songSim(t, P) {
-  const A = P.anchors; if (!A || !A.length) return null; const f = t.f && !t.f.none ? t.f : null, th = t.th || null, Th = THX(); let best = null; /* null: no lyrics to read */
-  const allExp = A.every(a => a.exp === "explicit"), allClean = A.every(a => a.exp && a.exp !== "explicit");
-  for (const a of A) { let w = 0, sum = 0, pen = 0; const tw = a.th && sharpTh(a.th) ? .55 : .35;
-    if (f && a.f) { const x = featSim(f, a.f); if (x != null) { sum += (1 - tw) * x; w += 1 - tw; } }
-    /* a starting song with a sharp theme: a candidate whose lyrics weren't read can't be called close on sound alone (taken as .35);
-       lyrics read and about nothing in particular: far from it */
-    if (a.th && Th) { const x = th ? Th.sim(th, a.th) ?? (sharpTh(a.th) ? 0 : null) : sharpTh(a.th) ? .35 : null;
-      if (x != null) { sum += tw * x; w += tw; } }
-    /* both songs tagged by listeners and the tags disagree (genre words count by how close the genres are): further apart. Only
-       a push down: as a plus, broad shared tags ("80s", "pop") lifted songs that sound unlike the starting song (measured) */
-    if (a.tg && a.tg.length && t.tg && t.tg.length) { const x = tagVecSim(t.tg, a.tg); if (x != null && x < .45) pen = .4 * (.45 - x); }
-    if (!w) continue; let x = sum / w - pen;
-    /* raw next to clean: a bigger step when all the starting songs agree on it */
-    const tx = xp(t); if (a.exp && tx && (a.exp === "explicit") !== (tx === "explicit")) x -= (tx === "explicit" ? allClean : allExp) ? .12 : .06;
-    if (best == null || x > best) best = x; }
-  return best;
+  const D = P.dir; if (!D || !D.length) return null; const r = dirFit(t, D); t._dir = r; if (!r) return null; let x = r.fit;
+  /* listener tags that disagree with every starting song's: further apart (only a push down; shared broad tags lifted the wrong songs) */
+  const A = P.anchors || [];
+  if (t.tg && t.tg.length) { let best = null; for (const a of A) if (a.tg && a.tg.length) { const v = tagVecSim(t.tg, a.tg); if (v != null && (best == null || v > best)) best = v; }
+    if (best != null && best < .45) x -= .4 * (.45 - best); }
+  return x;
 }
 function fitOf(t, P) {
   const f = t.f; if (!f || f.none) return { fit: .5, known: false };
@@ -726,7 +806,18 @@ const styleScore = (sf, S) => (!S.info ? .5 : sf.known && sf.fit != null ? sf.fi
 /* one sound made of several ("jazz-influenced hip hop", "a fusion of cumbia and rap"): one playlist of songs that carry both, not a split */
 const FUSION = /\b(fusion|fusi[oó]n|fused|fusing|fusionad[oa]s?|meets|crossover|infused|influenced|influences?|inspired|tinged|flavou?red|hybrid|h[ií]brid[oa]s?|mash-?ups?|con toques? de|con influencias? de|influenciad[oa]s? por|mezclad[oa]s? con|mixed with|with (?:a )?touch(?:es)? of|que mezcle[n]?|que combine[n]?|combin(?:ing|ed|ando|ad[oa]s?))\b|\w-(?:influenced|infused|tinged|inspired|flavou?red)\b/i;
 const isFusion = text => FUSION.test(String(text || ""));
-function partsOf(ctx) {
+/* two starting songs that sound alike (and, when their lyrics are on file, are about the same things) stay one playlist whatever
+   scenes their artists sit in: two heartbreak ballads are one direction even if their artists never share a scene */
+/* (swearing and the explicit label don't decide this: a clean and an explicit heartbreak ballad are still one direction) */
+const songsAlike = (a, b) => { const D = directionOf([{ t: a, w: 1 }]).filter(d => d.tr.k !== "exp" && d.tr.k !== "th:raw"), r = D.length ? dirFit(b, D) : null; return !!(r && r.cover >= .45 && r.fit >= .75); };
+async function partsOf(ctx) {
+  const pl0 = ctx.latest(), d0 = pl0.direction || {}, ev0 = Core.evidence(pl0, ctx.getTrack);
+  const songs0 = [...new Map(ev0.manual.concat((d0.refs || []).map(ctx.getTrack).filter(Boolean)).map(t => [t.id, t])).values()];
+  if (songs0.length >= 2 && songs0.length <= 7) { await Promise.race([featuresFor(songs0, ctx.saveTracks).catch(() => null), Core.sleep(6000)]);
+    if (Cat.themesOf) await Promise.race([Promise.all(songs0.map(t => Cat.themesOf(t, true).catch(() => null))), Core.sleep(5000)]); }
+  return partsOf0(ctx);
+}
+function partsOf0(ctx) {
   const pl = ctx.latest(), get = ctx.getTrack, d = pl.direction || {}, f = d.form || {};
   if (isFusion(d.text)) return null;
   const ev = Core.evidence(pl, get); if (ev.manual.length > 8 || ev.rejected.length > 12) return null;
@@ -741,6 +832,7 @@ function partsOf(ctx) {
   if (src.length < 2 || src.length > 7 || !src.some(x => x.kind === "song" || x.kind === "style" || x.kind === "artist")) return null;
   const near = (a, b) => { for (const x of a) { if (b.has(x)) return true; const n = (SC && SC.SCENES[x] && SC.SCENES[x].near) || []; if (n.some(y => b.has(y))) return true; } return false; };
   const same = (x, y) => (x.ids && y.ids && [...x.ids].some(i => y.ids.has(i))) || (x.sc.size && y.sc.size && (near(x.sc, y.sc) || near(y.sc, x.sc)))
+    || (x.kind === "song" && y.kind === "song" && songsAlike(x.t, y.t) && songsAlike(y.t, x.t))
     || ((x.st || y.st) && (x.st || []).concat(y.st || []).length && (x.st || []).some(a => (y.st || []).some(b => tagSim(a, b) >= .85)));
   const up = src.map((_, i) => i), find = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
   for (let i = 0; i < src.length; i++) for (let j = i + 1; j < src.length; j++) if (same(src[i], src[j])) up[find(i)] = find(j);
@@ -770,13 +862,14 @@ async function blendParts(ctx, opt, parts) {
   const run = (w, i, k) => classicRun(Object.assign({}, ctx, { latest: () => viewOf(ctx.latest(), w, parts) }),
     Object.assign({}, opt, { target: k, part: w.label, onProgress: m => { if (!found) say(m.startsWith("Finding songs") ? m.replace(/\d+\/\d+/, `0/${target}`) : m); },
       onBatch: async l => { const r = await opt.onBatch(l); found += r.added; got[i] += r.added; say(`Finding songs… ${found}/${target} found`); return r; } }))
-    .then(r => { checked += (r && r.checked) || 0; }, e => { errs.push(e); });
+    .then(r => { checked += (r && r.checked) || 0; if (r && r.reading) readings[i] = r.reading; }, e => { errs.push(e); });
+  const readings = parts.map(() => null);
   await Promise.all(parts.map((w, i) => run(w, i, share[i])));
   /* a part that couldn't fill its share leaves the room to the parts that could */
   const short = target - found, full = parts.map((w, i) => [w, i]).filter(([, i]) => got[i] >= share[i]);
   if (short > 0 && full.length && !(opt.stopped && opt.stopped())) await Promise.all(full.map(([w, i], j) => run(w, i, Math.floor(short / full.length) + (j < short % full.length ? 1 : 0))));
   if (!found && errs.length === parts.length) throw errs[0];
-  return { found, checked, parts: parts.map((w, i) => ({ label: w.label, found: got[i] })) };
+  return { found, checked, parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
 }
 /* one Classic run: from the playlist's starting points to the songs it adds. Classic.generate decides whether the playlist is one run or several parts */
 async function classicRun(ctx, opt) {
@@ -834,7 +927,7 @@ async function classicRun(ctx, opt) {
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
   const tableJob = (async () => {
     const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 12); if (!songs.length || stop()) return;
-    await Promise.all(songs.map(async t => { const r = await Cat.SongTable.of(t.t, t.a).catch(() => null); if (r && r.similar.length) noteList(r.similar, t, "table", 16); }));
+    await Promise.all(songs.map(async t => { const r = await Cat.SongTable.of(t.t, t.a).catch(() => null); if (r && r.similar.length) noteList(r.similar, t, "table", 40); }));
   })().catch(() => {});
   const recJob = (async () => {
     const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 6); if (!songs.length || stop()) return;
@@ -955,13 +1048,17 @@ async function classicRun(ctx, opt) {
   Object.keys(latest.rels).forEach(k => noteLang(ctx.getTrack(k)));
   /* how much closeness to the starting songs counts: most with a handful of them (a new playlist), less once a long history sets the taste */
   const SSW = !nA ? 0 : nA <= 4 ? 2.2 : nA <= 12 ? 1.6 : broadTaste ? .7 : 1;
+  if (typeof process !== "undefined" && process.env && process.env.DIRLOG) console.log("DIR", JSON.stringify(P.dirWords), JSON.stringify((P.dir || []).map(d => [d.tr.k, +d.mu.toFixed(2), +d.agree.toFixed(2), +d.cov.toFixed(2), d.n])));
   const thOn = (P.anchors || []).some(a => a.th), thSharp = (P.anchors || []).some(a => sharpTh(a.th)); let thBudget = thSharp ? 36 : 24;
   /* what the starting songs agree on that's known before anything else: raw or clean (+1 all explicit, -1 all clean), and the lyrics' language */
   const AT = (P.anchors || []).map(a => P.ev.manual.concat(P.refs).find(t => t.id === a.id)).filter(Boolean);
   const rawLean = AT.length && AT.every(t => xp(t) === "explicit") ? 1 : AT.length && AT.every(t => xp(t) && xp(t) !== "explicit") ? -1 : 0;
   const langLean = (() => { const L = AT.map(t => t.lang && t.lang.src === "lyrics" ? t.lang.main : null).filter(Boolean); return L.length && L.every(x => x === L[0]) ? L[0] : null; })();
   /* starting from a few songs, the songs lead: how strongly an artist is linked (and where the scene map puts them) counts for less */
-  const AW = SSW >= 1.6 ? .45 : .7, KW = SSW >= 1.6 ? .6 : 1;
+  /* with starting songs to compare against, links between artists (related artists, a scene's names) weigh little: on a million real
+     playlists, picks found through related artists' best-known songs recovered about half as many of the songs people actually added as
+     picks found through songs that share playlists, and mostly repeated the starting songs' own artists */
+  const AW = SSW >= 1.6 ? .3 : .7, KW = SSW >= 1.6 ? .35 : 1;
   let buf = [], inflight = null;
   const topLocal = S.scenes && S.scenes.size ? (() => { const [k, w] = [...S.scenes].sort((a, b) => b[1] - a[1])[0]; const tot = [...S.scenes.values()].reduce((a, b) => a + b, 0); return LOCAL[k] && w >= .45 * tot ? k : null; })() : null;
   const txtLang = inSpanish(P.R.dir.text) ? "es" : "en";
@@ -1012,7 +1109,10 @@ async function classicRun(ctx, opt) {
       const crowdB = P.R.crowd ? .8 * Math.min(1, (x.t.rank || 0) / 700000) - ((x.t.rank || 0) < 250000 ? .35 : 0) - (x.t.exp === "explicit" ? .25 : 0) : 0;
       /* closeness to the starting songs: with few of them it's the main thing; songs far from all of them don't get in */
       /* (a song nothing can be measured on is taken as a little below average, so it can't slip past the ones that were checked) */
-      const ss0 = songSim(x.t, P), ss = ss0 == null && SSW >= 1.5 ? .45 : ss0, ssB = ss == null ? 0 : SSW * (ss - .55), far = ss0 != null && SSW >= 1.5 && ss0 < .42;
+      /* (a trait that couldn't be measured casts no vote; a song measured on only a small part of the direction counts for less either way, and one
+         nothing could be measured on gets a small "unverified" discount, not a guessed score) */
+      const ss0 = songSim(x.t, P), ss = ss0, cover = x.t._dir ? x.t._dir.cover : 0, ssB = ss == null ? (SSW >= 1.5 ? -.1 * SSW : 0) : SSW * (ss - SS_MID) * Math.min(1, cover / .5), far = ss0 != null && SSW >= 1.5 && ss0 < SS_FAR && cover >= .35;
+      if (G.__SSLOG) G.__SSLOG.push([ss0, cover]);
       const refB = isRef(x.t) ? .3 : 0; const yd = P.yr && x.t.y ? (x.t.y < P.yr.lo ? P.yr.lo - x.t.y : x.t.y > P.yr.hi ? x.t.y - P.yr.hi : 0) : 0; const yearP = .12 * Math.min(4, yd);
       const wi = wantIdx(x.t); const mix = S.balance && wi >= 0 && (WC[wi] || 0) < (found + 1) / S.want.length ? .35 : 0;
       /* a fusion request: songs whose artist carries both sounds come first */
@@ -1028,7 +1128,10 @@ async function classicRun(ctx, opt) {
     const room = Math.min(target - found, last ? okd.length : Math.max(1, Math.ceil(okd.length * .7)));
     for (const x of okd) { if (keep.length >= room) break; const a = primary(x.t); if ((per.get(a) || 0) >= capOf(x.t) || (inPl.get(a) || 0) + (per.get(a) || 0) >= plCap) continue; per.set(a, (per.get(a) || 0) + 1); keep.push(x); }
     if (!keep.length) return;
-    const r = await opt.onBatch(keep.map(x => { const v = vibe(x.t.f); return { t: x.t, why: [x.why, v].filter(Boolean).join(", ") || null }; })); /* a pick with no reason used to read "null" */
+    /* the reason: where the song was found, then what it continues of the starting songs and where it differs (from the stored comparison only) */
+    const dirWhy = t => { const d = t._dir; if (!d) return null; const a = d.cont.length ? "continues: " + d.cont.join(", ") : "", b = d.diff.length ? "differs: " + d.diff.join(", ") : "";
+      return [a, b].filter(Boolean).join("; ") || null; };
+    const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f); return { t: x.t, why: [x.why, dw || v].filter(Boolean).join(dw ? ". " : ", ").replace(/^c/, "C") || null }; })); /* a pick with no reason used to read "null" */
     found += r.added; keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { inPl.set(primary(x.t), (inPl.get(primary(x.t)) || 0) + 1); if (x.wi >= 0) WC[x.wi] = (WC[x.wi] || 0) + 1; } });
   };
   const deep = tr => (P.R.avoidHits ? tr.slice().sort((a, b) => Math.abs((a.rank || 0) - 300000) - Math.abs((b.rank || 0) - 300000)) : tr);
@@ -1099,12 +1202,12 @@ async function classicRun(ctx, opt) {
   if (inflight) await inflight;
   await flush(true);
   if (!found && !checked && fails && !stop()) throw new Core.OpError("OFFLINE", "Couldn't reach Deezer to look for songs. Check your connection and try again. Nothing changed.");
-  return { found, checked };
+  return { found, checked, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
 const Classic = {
   id: "classic", label: "Classic",
   /* far-apart starting points (three songs from three worlds) are built in parts, each part its own run; everything else is one run */
-  async generate(ctx, opt) { const parts = partsOf(ctx); return parts ? blendParts(ctx, opt, parts) : classicRun(ctx, opt); },
+  async generate(ctx, opt) { const parts = await partsOf(ctx); return parts ? blendParts(ctx, opt, parts) : classicRun(ctx, opt); },
   async fill(ctx, slots, opt = {}) {
     const say = opt.onProgress || (() => {});
     const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say);
@@ -1402,7 +1505,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { songSim, featSim, camelot, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

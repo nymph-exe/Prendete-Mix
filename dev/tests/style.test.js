@@ -59,21 +59,23 @@ ok("“una banda de rock” is a band, “banda sinaloense” is banda", !rsc("u
 ok("ordinary words don't pick scenes", !rsc("music for my son's graduation").length && !rsc("electro").includes("electroclash") && !rsc("música para estudiar ingeniería industrial").length, [rsc("music for my son's graduation"), rsc("electro")]);
 const W1 = (SCN.SCENES.reggaeton_new.wide || [])[0]; ok("third tier: weaker members that never pick scenes", W1 && E.kbOf(W1[0]).every(m => m.tier === "wide"), W1 && E.kbOf(W1[0]));
 const gl = globalThis.Catalog.guessLang; ok("a title or name in another language's letters is read as that language", gl("Sığamıyorum") === "tr" && gl("Işın Karaca", true) === "tr" && gl("사랑해") === "ko" && gl("Corazón") === "es" && gl("Lady Gaga", true) === null, [gl("Sığamıyorum"), gl("Işın Karaca", true), gl("Lady Gaga", true)]);
+(async () => {
 /* far-apart starting points are built in parts (25 Nov 2026) */
 const mkPl = (dir, seeds = []) => { const T = new Map(seeds.map(t => [t.id, t])); const pl = globalThis.Core.createPlaylist({ name: "t", method: "NATURAL_LANGUAGE", direction: Object.assign({ text: "", refs: [], artists: [], exclude: { artists: [], songs: [] }, form: {} }, dir), capacity: 60 });
   if (seeds.length) { globalThis.Core.appendCandidates(pl, seeds, { batchId: "s" }, id => T.get(id)); globalThis.Core.approve(pl, seeds.map(t => t.id)); } return { latest: () => pl, getTrack: id => T.get(id) }; };
 const SID = n => require(DATA + "/scenes.ids.js")[n][0];
 const tk = (id, t, aid) => ({ id, t, a: "x", aid: [aid], dz: id });
-const three = E.partsOf(mkPl({}, [tk("dz:1", "ULTIMATE RAGE", SID("HUSSVRX")), tk("dz:2", "Pégale Papá", SID("Los Plebeyos")), tk("dz:3", "Grace", SID("42 Dugg"))]));
+const three = await E.partsOf(mkPl({}, [tk("dz:1", "ULTIMATE RAGE", SID("HUSSVRX")), tk("dz:2", "Pégale Papá", SID("Los Plebeyos")), tk("dz:3", "Grace", SID("42 Dugg"))]));
 ok("three songs from three worlds: three parts", three && three.length === 3, three && three.map(p => p.label));
-const one = E.partsOf(mkPl({}, [tk("dz:4", "a", SID("Bad Bunny")), tk("dz:5", "b", SID("Feid")), tk("dz:6", "c", SID("Young Miko"))]));
+const one = await E.partsOf(mkPl({}, [tk("dz:4", "a", SID("Bad Bunny")), tk("dz:5", "b", SID("Feid")), tk("dz:6", "c", SID("Young Miko"))]));
 ok("three reggaeton songs: one playlist, no parts", one === null, one && one.map(p => p.label));
-const st3 = E.partsOf(mkPl({ form: { keywords: ["aggressive phonk", "michigan street rap", "monterrey cumbia"], genres: [{ id: 71, name: "Cumbia" }, { id: 116, name: "Rap/Hip Hop" }] } }));
+const st3 = await E.partsOf(mkPl({ form: { keywords: ["aggressive phonk", "michigan street rap", "monterrey cumbia"], genres: [{ id: 71, name: "Cumbia" }, { id: 116, name: "Rap/Hip Hop" }] } }));
 ok("three far-apart styles: three parts (the reader's genres stay with their styles)", st3 && st3.length === 3, st3 && st3.map(p => p.label + ":" + p.genres.map(g => g.name)));
-const st1 = E.partsOf(mkPl({ form: { keywords: ["reggaeton", "trap latino"], genres: [{ id: 122, name: "Reggaeton" }] } }));
+const st1 = await E.partsOf(mkPl({ form: { keywords: ["reggaeton", "trap latino"], genres: [{ id: 122, name: "Reggaeton" }] } }));
 ok("reggaeton and trap latino stay one playlist", st1 === null, st1 && st1.map(p => p.label));
 const jz = { keywords: ["hip hop", "jazz"], genres: [{ id: 116, name: "Rap/Hip Hop" }, { id: 129, name: "Jazz" }] };
-const fu = E.partsOf(mkPl({ text: "jazz-influenced hip hop", form: jz })), bl = E.partsOf(mkPl({ text: "a blend of jazz and hip hop", form: jz }));
+const fu = await E.partsOf(mkPl({ text: "jazz-influenced hip hop", form: jz })), bl = await E.partsOf(mkPl({ text: "a blend of jazz and hip hop", form: jz }));
 ok("a fusion (“jazz-influenced hip hop”) stays one playlist; a blend of two styles is built in parts", fu === null && bl && bl.length === 2, [fu, bl && bl.map(p => p.label)]);
 const PS = E.pseudoArtist; ok("compilation acts named after a style are not artists", ["Cumbia Sonidera", "Reggaeton Latino Hits", "Various Artists", "Exitos Reggaeton", "Corridos Tumbados Mix"].every(PS) && !["Banda MS", "Daft Punk", "Gipsy Kings", "Pop Smoke", "Celso Piña", "Soul II Soul", "Deep Purple"].some(PS));
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
+})().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
