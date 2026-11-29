@@ -71,8 +71,8 @@ function vHome(v) {
   const g = h("div", { class: "pls" + (editing ? " editing" : "") });
   for (const pl of list) { const c = Core.counts(pl); const ds = dirSummary(pl);
     const edb = h("span", { class: "edb", "aria-hidden": "true" }); edb.innerHTML = I("edit");
-    g.append(h("a", { class: "pl", href: "#/p/" + encodeURIComponent(pl.id), "data-id": pl.id, draggable: "false" }, h("div", { class: "jig" }, mosaic(pl), edb, h("div", { class: "nm", text: pl.name }), statusPill(pl),
-      h("div", { class: "ct", text: `${plural(c.approved, "song")}${c.pending ? `, ${c.pending} waiting` : ""}` }), h("div", { class: "ct", text: ds.slice(0, 72) + (ds.length > 72 ? "…" : "") })))); }
+    g.append(h("a", { class: "pl", href: "#/p/" + encodeURIComponent(pl.id), "data-id": pl.id, draggable: "false" }, h("div", { class: "jig" }, mosaic(pl), edb, h("div", { class: "nm", text: pl.name })), statusPill(pl), /* in edit mode only the cover and the name shake */
+      h("div", { class: "ct", text: `${plural(c.approved, "song")}${c.pending ? `, ${c.pending} waiting` : ""}` }), h("div", { class: "ct", text: ds.slice(0, 72) + (ds.length > 72 ? "…" : "") }))); }
   m.append(g);
   homeGestures(g, list.map(p => p.id), { createRow, editBar });
 }

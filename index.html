@@ -197,7 +197,7 @@ select option{background:var(--bg);color:var(--ink)}
 .jig{position:relative}
 /* edit mode on the home screen: the playlists shake like apps about to be rearranged */
 @keyframes jiggle{0%,100%{transform:rotate(-1.4deg)}50%{transform:rotate(1.4deg)}}
-.pls.editing .jig{animation:jiggle .3s ease-in-out infinite;transform-origin:50% 36%}
+.pls.editing .jig{animation:jiggle .3s ease-in-out infinite;transform-origin:50% 40%}
 .pls.editing .pl:nth-child(2n) .jig{animation-duration:.33s;animation-delay:-.16s}
 .pls.editing .pl:nth-child(3n) .jig{animation-duration:.27s;animation-delay:-.08s}
 .pl.lift{position:relative;z-index:6;cursor:grabbing}.pl.lift .jig{animation:none}.pl.lift .mos{box-shadow:0 30px 54px -18px rgba(60,20,120,.95)}
@@ -349,7 +349,7 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="app/engines.js?v=3.15.1"></script>
 <script src="app/migrate.js?v=3.6.1"></script>
 <script src="app/ui.js?v=3.8.0"></script>
-<script src="app/views.js?v=3.11.2"></script>
+<script src="app/views.js?v=3.11.3"></script>
 <script src="app/main.js?v=3.10.1"></script>
 </body>
 </html>
