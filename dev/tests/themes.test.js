@@ -1,12 +1,13 @@
-// Lyric themes and song closeness (no network; texts are made up for the test, not real lyrics).
+// Lyric themes and song closeness (no network). The texts are bare word lists that exercise the counting rules: they are not lyrics
+// and don't imitate any song. How the lists read real songs is measured on real songs, lyrics fetched at run time and never stored.
 const APP = __dirname + "/../../app";
 globalThis.Core = require(APP + "/core.js"); const Th = require(APP + "/themes.js"); const E = require(APP + "/engines.js");
 let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console.log(c ? "ok  " : "FAIL", n, c ? "" : JSON.stringify(got)); };
-const pad = s => (s + " " + "and then we go and see what the night is like out there with the people around ".repeat(3)).trim();
-const money = Th.of(pad("money cash diamonds on my chain, bought the ice, racks in the bank, rolex and gucci, money money cash"), "en");
-const sadEn = Th.of(pad("I cry alone, tears all night, I miss you, goodbye, it hurts, without you I am broken and lonely"), "en");
-const flirt = Th.of(pad("cuerpo caliente en la cama, sin ropa, bellaqueo toda la noche, mojada, encima de mí, tu piel, tu cuerpo"), "es");
-const sadEs = Th.of(pad("lloro por ti, lágrimas, triste sin ti, adiós, te extraño, el dolor me duele, te fuiste y no vuelves"), "es");
+const pad = s => (s + " " + "the and a to of in on with for at from by it is was be this that ".repeat(3)).trim(); /* neutral filler words */
+const money = Th.of(pad("money cash diamonds chain ice racks bank rolex gucci money money cash"), "en");
+const sadEn = Th.of(pad("cry alone tears night miss goodbye hurts without broken lonely"), "en");
+const flirt = Th.of(pad("cuerpo caliente cama ropa bellaqueo noche mojada encima piel cuerpo"), "es");
+const sadEs = Th.of(pad("lloro lágrimas triste adiós extraño dolor duele fuiste vuelves"), "es");
 ok("money words read as flex", money && money.flex >= .6, money);
 ok("heartbreak words read as sad (English)", sadEn && sadEn.sad >= .6, sadEn);
 ok("heartbreak words read as sad (Spanish)", sadEs && sadEs.sad >= .6, sadEs);

@@ -162,6 +162,8 @@ function vSettings(v) {
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Search and samples" }), h("div", { class: "field" }, h("label", { text: "Apple Music store (for songs Deezer doesn't carry and their samples)" }), cc)));
   const inp = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: e => { const f = e.target.files[0]; if (f) restoreBackup(f); e.target.value = ""; } });
   /* one button: save a copy or bring one back */
+  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Research" }), h("p", { class: "lede", text: "A blind test of two ways of finding songs: you rate songs against an intent you write down, without knowing which method found them. Opt-in; it loads about 16 MB of song data when you build a round." }),
+    h("div", { class: "btns" }, btn("Blind assessment", "", () => go("#/assess"), { ic: "spark" }))));
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. Keys and sign-ins aren't included." }),
     h("div", { class: "btns" }, btn("Backup", "", () => menuSheet("Backup", [["Save a backup", saveBackup, { ic: "dl", hint: "Downloads a file with every playlist" }],
       ["Restore from a backup", () => inp.click(), { ic: "undo", hint: "Replaces what's in this browser with the file's playlists" }]]), { ic: "dl" }), inp)));
@@ -214,9 +216,10 @@ async function spotifyReturn() {
   try { const me = await Spotify.me(); if (S.meta.keys.spotify) { S.meta.keys.spotify.name = me.display_name || me.id; await saveMeta(); redraw(); } }
   catch (e) { if (e.status === 403) toast("Spotify connected, but it refused your account: in development mode, add your Spotify email under User Management in the app's dashboard.", 9000); }
 }
-function saveBackup() {
+async function saveBackup() {
   const meta = clone(S.meta); delete meta.ai; delete meta.keys; /* keys never go in a backup */
-  const data = { app: "prendete-mix", v: 3, at: Date.now(), meta, playlists: [...S.pls.values()], snaps: [...S.snaps.entries()], tracks: [...S.tr.values()].map(slimTrack) };
+  const assess = typeof asAll === "function" ? await asAll().catch(() => []) : []; /* blind-assessment rounds, as recorded */
+  const data = { app: "prendete-mix", v: 3, at: Date.now(), meta, playlists: [...S.pls.values()], snaps: [...S.snaps.entries()], tracks: [...S.tr.values()].map(slimTrack), assess };
   download(`mixer-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data), "application/json"); toast("Backup saved.");
 }
 /* settings from outside this session (a backup, an old save): keep the right types so no screen trips on them */
@@ -244,13 +247,18 @@ async function restoreBackup(file) {
   const have = new Set((Array.isArray(data.tracks) ? data.tracks : []).map(t => t && t.id)), gone = new Set();
   for (const p of data.playlists) for (const k of Object.keys(p.rels || {})) if (!have.has(k) && !S.tr.has(k)) gone.add(k);
   const warn = gone.size ? ` ${plural(gone.size, "song")} in it ${gone.size === 1 ? "has" : "have"} no details saved and won't show up.` : "";
-  const ok = await confirmSheet({ title: "Restore this backup?", text: `Replaces everything in this browser with the backup from ${when}: ${plural(data.playlists.length, "playlist")}. Your AI keys stay.${warn}`, ok: "Replace with backup" }); if (!ok) return;
+  /* assessment rounds are records of what was rated: the backup's are added, and none in this browser is removed */
+  const rounds = (Array.isArray(data.assess) ? data.assess : []).filter(x => x && typeof x.id === "string" && /^r[0-9a-z]+$/.test(x.id) && x.items && typeof x.items === "object" && Array.isArray(x.order));
+  const mine = typeof asAll === "function" ? await asAll().catch(() => []) : []; const addR = rounds.filter(x => !mine.some(y => y.id === x.id));
+  const rTxt = mine.length || addR.length ? ` Assessment rounds are kept${addR.length ? `, and ${plural(addR.length, "round")} from the backup ${addR.length === 1 ? "is" : "are"} added` : ""}.` : "";
+  const ok = await confirmSheet({ title: "Restore this backup?", text: `Replaces your playlists in this browser with the backup from ${when}: ${plural(data.playlists.length, "playlist")}. Your AI keys stay.${rTxt}${warn}`, ok: "Replace with backup" }); if (!ok) return;
   for (const j of S.jobs.values()) j.stop = true;
   data.tracks = (Array.isArray(data.tracks) ? data.tracks : []).map(Core.checkTrack).filter(Boolean);
   data.snaps = (Array.isArray(data.snaps) ? data.snaps : []).filter(x => Array.isArray(x) && typeof x[0] === "string" && data.playlists.some(p => p.id === x[0])).filter(([, v]) => { try { Core.checkShape(v); return true; } catch { return false; } });
   const meta = Object.assign(fixMeta(data.meta), { ai: S.meta.ai, keys: S.meta.keys, order: data.playlists.map(p => p.id), bansV2: 1 });
   const ops = [...S.pls.keys()].map(k => ({ store: "kv", key: "pl:" + k, del: true })).concat([...S.snaps.keys()].map(k => ({ store: "kv", key: "snap:" + k, del: true })),
-    data.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), data.snaps.map(([k, v]) => ({ store: "kv", key: "snap:" + k, value: v })), data.tracks.map(t => ({ store: "tracks", value: t })), [{ store: "kv", key: "meta", value: meta }]);
+    data.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), data.snaps.map(([k, v]) => ({ store: "kv", key: "snap:" + k, value: v })), data.tracks.map(t => ({ store: "tracks", value: t })), [{ store: "kv", key: "meta", value: meta }],
+    addR.map(x => ({ store: "kv", key: "assess:" + x.id, value: x })), addR.length ? [{ store: "kv", key: "assess:index", value: mine.map(x => x.id).concat(addR.map(x => x.id)) }] : []);
   try { await DB.tx(ops); } catch (e) { return toast(e.message || "Couldn't restore. Nothing changed."); }
   announce({ t: "reload" }); toast("Backup restored."); setTimeout(() => { location.hash = "#/"; location.reload(); }, 600);
 }
@@ -282,6 +290,10 @@ async function startJob(id, kind) {
   if (eng.err) return report(id, eng.err, { err: true, action: h("span", {}, h("a", { class: "lnk", href: "#/settings", text: "Open Settings" }), " · ", h("button", { class: "lnk", type: "button", text: "Use Classic for this playlist", onclick: () => act(() => mutate(id, p => { p.engine = { mode: "classic" }; Core.log(p, "engine", { mode: "classic" }); }), "Switched to Classic.").then(() => { S.reports.delete(id); render(); }) })) });
   const job = { kind, msg: kind === "fill" ? "Getting ready to fill…" : "Getting ready…", stop: false, epoch: pl.epoch, found: 0 }; S.jobs.set(id, job); S.reports.delete(id);
   const say = t => { job.msg = t; const e = $("#jobmsg"); if (e && S.route.id === id && !job.stop) e.textContent = t; };
+  /* requests that failed during this run: a shortfall then may be the network's doing, not a sign that nothing else fits */
+  const net0 = Catalog.net ? Catalog.net() : null;
+  const netNote = short => { if (!net0 || !short) return ""; const n = Catalog.net(), f = n.failed - net0.failed, a = n.asked - net0.asked;
+    return f > 0 ? ` ${plural(f, "request")} to Deezer or the song table failed during this run (of ${a}), so songs that fit may have been missed. Try again in a little while.` : ""; };
   const ctx = { latest: () => S.pls.get(id) || null, getTrack, never: S.meta.never, saveTracks, ai: eng.ai, stopped: () => job.stop || !S.pls.has(id) };
   refresh(id);
   try {
@@ -299,7 +311,7 @@ async function startJob(id, kind) {
       const left = Core.counts(S.pls.get(id)).available;
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
       report(id, (got.length ? `Random fill added ${plural(got.length, "song")}${left ? `. ${plural(left, "open spot")} left${got.length < slots ? ": not enough songs that fit turned up, so the rest stay open" : ""}` : ". The playlist is full"}.${(r.missing || []).length ? ` ${plural(r.missing.length, "AI suggestion")} couldn't be found in the catalog and ${r.missing.length === 1 ? "was" : "were"} left out.` : ""}`
-        : "Random fill didn't find songs that fit well enough, so nothing was added.") + via);
+        : "Random fill didn't find songs that fit well enough, so nothing was added.") + netNote(got.length < slots) + via);
     } else {
       const batchId = "b" + Date.now().toString(36); const target = targetFor(S.pls.get(id));
       const r = await eng.impl.generate(ctx, { target, onProgress: say, stopped: ctx.stopped,
@@ -320,7 +332,7 @@ async function startJob(id, kind) {
       const reading = rdText ? ` What your songs share, as Classic read them: ${rdText}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.` : "Stopped. Nothing was added.")
         : job.found ? `${plural(job.found, "new recommendation")} added.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
-        : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + via + reading,
+        : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + via + reading,
         reading ? { action: h("a", { class: "lnk", href: `#/p/${encodeURIComponent(id)}/settings`, text: "Change the direction" }) } : undefined);
     }
   } catch (e) {

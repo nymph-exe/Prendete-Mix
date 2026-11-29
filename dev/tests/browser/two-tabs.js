@@ -1,0 +1,27 @@
+// Two tabs change the same playlist at the same moment: both changes must survive. Also: an old "Never suggest" list keeps every entry.
+const { launch } = require("./lib.js"); const B = process.env.URL || "http://localhost:8765/";
+(async () => {
+  const { browser, ctx, page, errs, watch } = await launch(); const out = []; const say = (n, c, x) => out.push((c ? "ok   " : "FAIL ") + n + (c ? "" : "  " + JSON.stringify(x)));
+  await page.goto(B); await page.waitForSelector(".pl", { timeout: 30000 });
+  /* a playlist with 40 waiting songs */
+  const id = await page.evaluate(async () => { const pl = Core.createPlaylist({ name: "Race", method: "ARTISTS_AND_SONGS", direction: emptyDir(), capacity: 100, engine: { mode: "classic" } });
+    await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }]); S.pls.set(pl.id, pl); S.meta.order.push(pl.id); await saveMeta();
+    const tr = Array.from({ length: 40 }, (_, i) => ({ id: "dz:" + (900000 + i), t: "Race " + i, a: "Racer " + i, dur: 200 })); tr.forEach(t => S.tmp.set(t.id, t));
+    await mutate(pl.id, p => Core.appendCandidates(p, tr, { batchId: "b1" }, getTrack), { tracks: () => tr }); return pl.id; });
+  const p2 = await ctx.newPage(); watch(p2); await p2.goto(B); await p2.waitForSelector(".pl", { timeout: 30000 });
+  let lost = 0; const rounds = 20;
+  for (let i = 0; i < rounds; i++) {
+    const a = "dz:" + (900000 + 2 * i), b = "dz:" + (900000 + 2 * i + 1);
+    const go = (pg, x) => pg.evaluate(async ([id, x]) => { try { await mutate(id, p => Core.approve(p, [x])); return "ok"; } catch (e) { return e.code || e.message; } }, [id, x]);
+    await Promise.all([go(page, a), go(p2, b)]);
+    const saved = await page.evaluate(async id => (await DB.get("kv", "pl:" + id)).value, id);
+    if (!saved.order.includes(a) || !saved.order.includes(b)) lost++;
+  }
+  say(`${rounds} simultaneous approvals from two tabs: none lost`, lost === 0, { lost });
+  /* an old list from before artist IDs keeps all its entries */
+  await page.evaluate(async () => { S.meta.never = ["Some Artist", "Otro Artista", "DaBaby"]; delete S.meta.bansV2; await saveMeta(); });
+  await page.reload(); await page.waitForSelector(".pl", { timeout: 30000 }); await page.waitForTimeout(4500);
+  const never = await page.evaluate(() => S.meta.never.map(e => (typeof e === "string" ? e : e.name)));
+  say("an old Never-suggest list keeps every entry after the upgrade", ["Some Artist", "Otro Artista", "DaBaby"].every(n => never.some(x => x.toLowerCase() === n.toLowerCase())), never);
+  console.log(out.join("\n")); console.log(errs.length ? errs.slice(0, 5).join("\n") : "no errors"); await browser.close();
+})();

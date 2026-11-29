@@ -58,16 +58,19 @@ GitHub Pages publishes `index.html`, `app/`, `data/` and `vendor/`. `dev/` stays
 | `data/genres.js` | MusicBrainz genre list (CC0) |
 | `data/genretree.js` | MusicBrainz genre family tree: subgenres, fusions, other spellings (CC0) |
 | `data/similar/` | Similar artists for 98,000 artists from ListenBrainz listening data (CC0), 256 files by name; a lookup loads one |
+| `data/songs/` | The song table: for about 229,000 songs, the songs by other artists their listeners love too, from ListenBrainz listening data (CC0) |
+| `data/emb/` | A song embedding from the same data (CC0), 16 MB, loaded only by the opt-in blind assessment (Settings → Research) |
 | `data/scenes*.js` | The scene map: curated core, Deezer IDs, wide tier, auto tier |
 | `data/seed.json` | Préndete 🔥's saved songs, used once on first run |
 | `vendor/meyda.min.js` | Meyda 5.6.3 audio features (MIT) |
 | `vendor/franc.min.js` | franc 6.2.0 language detection (MIT) |
 | `vendor/ort/` | ONNX Runtime Web 1.31.1, single-threaded WebAssembly build (MIT) |
 | `vendor/models/` | Discogs-EffNet (MTG, Universitat Pompeu Fabra), CC BY-NC-ND 4.0: non-commercial use only |
-| `dev/tests/` | `node dev/tests/<name>.test.js`: core rules, reader, genre matching, robustness, "Never suggest", similar artists, Last.fm, Spotify, lyric themes, Listen (`npm install meyda` first) |
+| `dev/tests/` | `node dev/tests/<name>.test.js`: core rules, reader, genre matching, robustness, "Never suggest", similar artists, Last.fm, Spotify, lyric themes, Listen (`npm install meyda` first), the song table, the blind assessment. `dev/tests/browser/`: Playwright runs against a local copy (how-to in `lib.js`) |
 | `dev/tools/kbwide.js` | `node dev/tools/kbwide.js` rebuilds the wide tier from Deezer's related artists |
 | `dev/tools/kbauto.js` | `node dev/tools/kbauto.js` rebuilds the auto tier from ListenBrainz genre tags and Deezer |
 | `dev/tools/lbsim.py` | Rebuilds `data/similar/` from the ListenBrainz statistics dump (how-to in the file) |
+| `dev/tools/lbsongs.py`, `lbemb.py` | Rebuild `data/songs/` and `data/emb/` from the same dump; build both from the same input so they number songs alike |
 | `dev/tools/genretree.py` | Rebuilds `data/genretree.js` from five tables of the MusicBrainz database dump (how-to in the file) |
 
 ## Data and licenses

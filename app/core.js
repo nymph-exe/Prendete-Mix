@@ -51,7 +51,8 @@ const VTAGS = [
 ];
 function versionTags(t) { const s = String(t || "").toLowerCase(); return VTAGS.filter(([, re]) => re.test(s)).map(([n]) => n).sort(); }
 /* the title without bracketed parts, a " - …" tail or a bare "feat." credit. A bare "with" stays: it's part of titles like "Stay With Me"
-   (a credit "with" comes in brackets, which are removed anyway). The built-in song table still keys titles the older way (catalog.songBase) */
+   (a credit "with" comes in brackets, which are removed anyway). The song table's builder (dev/tools/lbsongs.py base) and its
+   lookups (catalog.songBase) use the same rule */
 function baseTitle(t) {
   return norm(String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }

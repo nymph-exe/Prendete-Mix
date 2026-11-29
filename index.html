@@ -231,7 +231,11 @@ select option{background:var(--bg);color:var(--ink)}
 .res{border-bottom:1px solid var(--hair);padding:10px 0;display:grid;grid-template-columns:46px minmax(0,1fr);gap:12px;align-items:center}
 .res .cov{width:46px;height:46px}
 .res .pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.res.pickrow{grid-template-columns:46px minmax(0,1fr) auto}.res.pickrow>.btn,.res.pickrow>div>.btn{min-height:34px;font-size:13px;padding:0 12px;white-space:nowrap}
+.res.pickrow{grid-template-columns:46px minmax(0,1fr) auto}
+.asrow{border-bottom:1px solid var(--hair);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+.asrow>.inl{margin-top:0}
+.asrow .m{white-space:normal}
+.inl input[type=checkbox]{flex:none;width:20px;height:20px}.res.pickrow>.btn,.res.pickrow>div>.btn{min-height:34px;font-size:13px;padding:0 12px;white-space:nowrap}
 .res .pick .btn{min-height:34px;font-size:13px;padding:0 11px}
 /* a song's three choices use the full row, under the cover too, so they stay on one line on a phone */
 @media (max-width:699px){.res[data-k]{align-items:start}.res[data-k] .pick{margin-left:-58px;margin-top:10px}}
@@ -334,10 +338,10 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="vendor/franc.min.js?v=6.2.0"></script>
 <script src="data/genres.js?v=3.4.0"></script>
 <script src="data/genretree.js?v=1.0.0"></script>
-<script src="app/core.js?v=3.8.0"></script>
+<script src="app/core.js?v=3.8.1"></script>
 <script src="app/themes.js?v=1.1.0"></script>
 <script src="app/spotify.js?v=1.1.0"></script>
-<script src="app/catalog.js?v=3.16.0"></script>
+<script src="app/catalog.js?v=3.18.0"></script>
 <script src="app/artists.js?v=3.8.0"></script>
 <script src="app/reader.js?v=3.10.0"></script>
 <script src="data/scenes.js?v=3.10.0"></script>
@@ -349,7 +353,9 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="app/engines.js?v=3.16.1"></script>
 <script src="app/migrate.js?v=3.6.1"></script>
 <script src="app/ui.js?v=3.9.1"></script>
-<script src="app/views.js?v=3.12.0"></script>
-<script src="app/main.js?v=3.11.1"></script>
+<script src="app/views.js?v=3.13.0"></script>
+<script src="app/assess.js?v=1.0.0"></script>
+<script src="app/assessui.js?v=1.0.3"></script>
+<script src="app/main.js?v=3.12.0"></script>
 </body>
 </html>

@@ -22,6 +22,14 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     const man = [m(1), m(2)], before = man.map(t => t.id).join(); E.seedSongs(P([], man), 12); ok("the playlist's own list isn't reordered", man.map(t => t.id).join() === before, man);
     let firsts = new Map(); for (let i = 0; i < 4000; i++) { const x = E.seedSongs(P([], [m(0), m(1), m(2), m(3)]), 1)[0].id; firsts.set(x, (firsts.get(x) || 0) + 1); }
     ok("with a limit, every approval gets its turn (each first about 25% of the time)", [...firsts.values()].every(v => v > 850 && v < 1150), [...firsts]); }
+  /* lyrics: a quick lookup (exact title only) that finds nothing isn't remembered as "no lyrics"; a full search afterwards still reads them */
+  { const realLy = Cat.LRCLIB.lyrics; const asked = []; Cat.LRCLIB.lyrics = async (t, deep) => { asked.push(deep); return deep ? { text: "cuerpo cama piel caliente pegados perreo noche ".repeat(8) } : null; };
+    const t = { id: "dz:555001", t: "Quick Miss", a: "Someone" }; const q = await Cat.themesOf(t, false); const full = await Cat.themesOf(Object.assign({}, t), true);
+    ok("a quick lookup's miss isn't cached as 'no themes'", q === null && full && Object.keys(full).length > 0 && asked.join() === "false,true", { q, full, asked });
+    const u = { id: "dz:555002", t: "Lang Miss", a: "Someone" }; Cat.LRCLIB.lyrics = async (t, deep) => (deep ? { text: "cuerpo cama piel caliente pegados perreo noche ".repeat(8) } : null);
+    await Cat.languageOf(u, false); const full2 = await Cat.themesOf(Object.assign({}, u, { th: undefined }), true);
+    ok("nor is a quick language check's miss", full2 && Object.keys(full2).length > 0, full2);
+    Cat.LRCLIB.lyrics = realLy; }
   /* audio features */
   let saved = []; const save = l => saved.push(...l.map(t => t.id));
   Cat.ReccoBeats.features = async () => { const m = new Map(); m.checked = new Set(); return m; }; /* every request failed */

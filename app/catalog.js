@@ -64,7 +64,10 @@ function jsonp(url, timeout = 12000) {
     s.src = url + (url.includes("?") ? "&" : "?") + "output=jsonp&callback=" + cb; document.head.append(s);
   });
 }
-async function dz(path) {
+/* requests made and requests that failed, so a run that finds few songs can say whether failures were part of the reason */
+const NET = { asked: 0, failed: 0 };
+async function dz(path) { NET.asked++; try { return await dz0(path); } catch (e) { NET.failed++; throw e; } }
+async function dz0(path) {
   for (let i = 0; i < 3; i++) {
     const url = "https://api.deezer.com" + path;
     /* Deezer briefly refuses (403/429) or drops a request when it's busy: wait and try again, as for its own "quota" answer */
@@ -168,27 +171,35 @@ const Similar = {
   async of(name, limit = 16) {
     const k = simKey(name); if (!k) return null; const n = simShard(k), file = n.toString(16).padStart(2, "0") + ".json";
     let f = SIM_FILES.get(n);
-    if (!f) { f = (BROWSER ? fetch("data/similar/" + file).then(r => (r.ok ? r.json() : {}))
-      : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/similar", file), "utf8")))).catch(() => ({})); SIM_FILES.set(n, f); }
-    const e = (await f)[k]; return e ? { name: e[0], listeners: e[1], mbid: e[3] || null, similar: e[2].slice(0, limit).map(([nm, score]) => ({ name: nm, score })) } : null;
+    if (!f) { NET.asked++; f = BROWSER ? fetch("data/similar/" + file).then(r => (r.ok ? r.json() : r.status === 404 ? {} : Promise.reject(new Error("similar-artists file " + r.status))))
+      : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/similar", file), "utf8")));
+      SIM_FILES.set(n, f); f.catch(() => { NET.failed++; SIM_FILES.delete(n); }); } /* a failed download is tried again next time, not remembered as "no similar artists" */
+    const e = (await f.catch(() => ({})))[k]; return e ? { name: e[0], listeners: e[1], mbid: e[3] || null, similar: e[2].slice(0, limit).map(([nm, score]) => ({ name: nm, score })) } : null;
   }
 };
 /* ---------- built-in song table: "listeners who love this song also love…" ----------
-   From ListenBrainz listening data (CC0), built ahead of time by dev/tools/lbsongs.py: about 225,000 songs, each with up to 40
+   From ListenBrainz listening data (CC0), built ahead of time by dev/tools/lbsongs.py: about 230,000 songs, each with up to 40
    songs by other artists that the same listeners keep among their all-time favourites. A song is its title (no brackets,
    " - …" or "feat.") and lead artist. Two small files per lookup: the song's entry, then the names of its neighbours */
-const songFile = (dir, file) => (BROWSER ? fetch(`data/songs/${dir}/${file}`).then(r => (r.ok ? r.json() : null))
-  : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/songs", dir, file), "utf8"))));
+/* the table's version: its files are fetched under it, so a browser never mixes cached files of an older table (whose song numbers differ) with new ones */
+const SONG_V = "3";
+/* a missing file (404) is "not in the table"; any other failure throws, so it's neither remembered nor mistaken for that */
+const songFile = (dir, file) => (NET.asked++, BROWSER ? fetch(`data/songs/${dir}/${file}?v=${SONG_V}`).then(r => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject(Object.assign(new Error("song table file " + r.status), { code: "TABLE" }))))
+  : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/songs", dir, file), "utf8")))).catch(e => { NET.failed++; throw e; });
 const SONG_K = new Map(), SONG_N = new Map();
-const songBase = t => String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft|with)\.?\s.*$/i, "").trim();
+const songBase = t => String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim(); /* as lbsongs.base: a bare "with" is part of the title */
+/* a title or artist as the song table keys it: Latin accents folded (Core.fold), "&" as "and", then letters, digits, marks and "$".
+   Marks are kept, so scripts that write vowels and voicing with them stay apart (がっこう ≠ かっこう, दिल ≠ दल); as lbsongs.songkey */
+const songNorm = s => Core.fold(s).replace(/&/g, "and").replace(/[^\p{L}\p{N}\p{M}$]/gu, "");
 const SongTable = {
-  key(t, a) { const bt = simKey(songBase(t)), la = simKey(Core.firstArtist(a)); return bt && la ? bt + "|" + la : null; },
+  key(t, a) { const bt = songNorm(songBase(t)), la = songNorm(Core.firstArtist(a)); return bt && la ? bt + "|" + la : null; },
   async nameOf(i) { const f0 = Math.floor(i / 1024); let f = SONG_N.get(f0);
-    if (!f) { f = songFile("n", f0.toString(16).padStart(3, "0") + ".json").catch(() => null); SONG_N.set(f0, f); } const arr = await f; return (arr && arr[i % 1024]) || null; },
-  /* → { listeners, id, similar: [{ t, a, score, id }] } or null when the table doesn't have the song (ids: the table's song numbers) */
+    if (!f) { f = songFile("n", f0.toString(16).padStart(3, "0") + ".json"); SONG_N.set(f0, f); f.catch(() => SONG_N.delete(f0)); } const arr = await f; return (arr && arr[i % 1024]) || null; },
+  /* → { listeners, id, similar: [{ t, a, score, id }] } or null when the table doesn't have the song (ids: the table's song numbers).
+     Throws (code TABLE, or the network error) when a file couldn't be loaded: then nobody knows whether the song is in the table */
   async of(t, a, limit = 40) {
     const k = this.key(t, a); if (!k || Core.versionTags(t).length) return null; const n = fnv(k) % 512; let f = SONG_K.get(n);
-    if (!f) { f = songFile("k", n.toString(16).padStart(3, "0") + ".json").catch(() => null); SONG_K.set(n, f); }
+    if (!f) { f = songFile("k", n.toString(16).padStart(3, "0") + ".json"); SONG_K.set(n, f); f.catch(() => SONG_K.delete(n)); }
     const e = ((await f) || {})[k]; if (!e) return null;
     const ids = e[1].split(" ").slice(0, limit).map(x => { const [i, sc] = x.split(":"); return [parseInt(i, 36), +sc / 100]; });
     const names = await Promise.all(ids.map(([i]) => this.nameOf(i)));
@@ -392,13 +403,18 @@ async function searchAll(q, limit = 15) {
 /* Deezer and (when connected) Spotify are asked together; a song Spotify knows by ISRC is then found on Deezer exactly. Apple Music
    is asked only when neither has it: its search allows about 20 requests a minute, too few to ask for every song */
 async function resolve(title, artist) {
-  let r = null, fails = 0; const sp = SP(), probe = { t: title, a: artist };
-  const [d, s] = await Promise.all([Deezer.find(title, artist).catch(() => { fails++; return null; }), sp && sp.ready() ? sp.match(probe).catch(() => null) : null]);
-  r = d; if (!r && s && probe.isrc) r = await Deezer.byIsrc(probe.isrc);
-  if (r) { try { const full = r.full ? r : await Deezer.track(r.dz); if (full) r = full; } catch {} if (probe.spid) mergeInto(r, { sp: probe.spid, link: probe.spl, isrc: probe.isrc, exp: probe.exp, spx: probe.spx }); return r; }
-  try { r = await ITunes.find(title, artist); } catch { fails++; }
-  if (r && probe.spid) mergeInto(r, { sp: probe.spid, link: probe.spl, isrc: probe.isrc, exp: probe.exp, spx: probe.spx });
-  if (!r && fails === 2) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; }
+  let r = null, fails = 0; const sp = SP(), spOn = !!(sp && sp.ready());
+  const d = await Deezer.find(title, artist).catch(() => { fails++; return null; }); r = d;
+  /* Deezer missed it: Spotify by title and artist, then Deezer by that song's ISRC (the same ISRC is the same recording) */
+  let viaIsrc = null; if (!r && spOn) { const probe = { t: title, a: artist }; await sp.match(probe).catch(() => null);
+    if (probe.isrc) { r = await Deezer.byIsrc(probe.isrc).catch(() => null); if (r) viaIsrc = probe; } }
+  if (!r) { try { r = await ITunes.find(title, artist); } catch { fails++; } }
+  if (!r) { if (fails === 2) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; } return null; }
+  if (r.dz) { try { const full = r.full ? r : await Deezer.track(r.dz); if (full) r = full; } catch {} }
+  /* the Spotify link belongs to this exact recording: found by its ISRC, or matched to it with its length and explicit flag known.
+     (A match made from the title and artist alone could be the clean edit or another cut, and would then be saved to Spotify.) */
+  if (viaIsrc && viaIsrc.spid) mergeInto(r, { sp: viaIsrc.spid, link: viaIsrc.spl, isrc: viaIsrc.isrc, exp: viaIsrc.exp, spx: viaIsrc.spx });
+  else if (spOn) await sp.match(r).catch(() => null);
   return r;
 }
 async function complete(t) { if (t.dz && !t.full) { try { const f = await Deezer.track(t.dz); if (f) return Object.assign(t, f, { full: true }); } catch {} } return t; }
@@ -485,7 +501,8 @@ async function languageOf0(t, deep) {
   if (ly === undefined) return null;
   if (ly && ly.instrumental) { noteThemes(t, null); return (t.lang = { main: null, langs: [], src: "instrumental" }); }
   const d = ly && ly.text ? detectLang(ly.text) : null;
-  noteThemes(t, d && ly.text && Th() ? ly.text : null, d && d.main); /* the lyrics are here anyway: what they're about, for free */
+  /* the lyrics are here anyway: what they're about, for free. A quick lookup that found nothing settles nothing (a full search may) */
+  if (ly || deep) noteThemes(t, d && ly && ly.text && Th() ? ly.text : null, d && d.main);
   if (d) return (t.lang = { main: d.main, langs: d.langs, src: "lyrics" });
   const g = guessLang(t.t); return (t.lang = g ? { main: g, langs: [g], src: "title", deep } : { main: null, langs: [], src: "unknown", deep });
 }
@@ -498,7 +515,8 @@ async function themesOf(t, deep = true) {
   if (t.th !== undefined) return t.th; if (!Th()) return null;
   const c = t.id ? THEMES.get(t.id) : undefined; if (c !== undefined) { t.trt = unpackTr(c); return (t.th = unpackTh(c)); }
   const ly = await LRCLIB.lyrics(t, deep); if (ly === undefined) return null; /* couldn't check right now: try again another time */
-  if (!ly || ly.instrumental || !ly.text) { noteThemes(t, null); return null; }
+  if (!ly) { if (deep) noteThemes(t, null); return null; } /* a quick lookup's miss isn't "no lyrics": a full search may still find them */
+  if (ly.instrumental || !ly.text) { noteThemes(t, null); return null; }
   const d = detectLang(ly.text); if (d && (!t.lang || t.lang.src !== "lyrics")) { t.lang = { main: d.main, langs: d.langs, src: "lyrics" }; if (t.id) LANGS.set(t.id, t.lang); }
   noteThemes(t, d ? ly.text : null, d && d.main); return t.th;
 }
@@ -526,7 +544,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { net: () => Object.assign({}, NET), SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
