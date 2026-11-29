@@ -81,26 +81,38 @@
   const me = () => api("/me");
   async function searchTracks(q, limit = 10) { const d = await api(`/search?type=track&limit=${Math.min(10, limit)}&q=${encodeURIComponent(q)}`); return ((d && d.tracks && d.tracks.items) || []).filter(Boolean).map(parse); }
   /* matches are remembered per song: [Spotify id, ISRC, explicit] or 0 for "looked, not on Spotify" */
-  const MEMO = "mixer-spotify-1"; let memo = null;
+  const MEMO = "mixer-spotify-2"; let memo = null; /* -2: matches made by the looser rules before Nov 2026 aren't reused */
   const mget = k => { if (!memo) { memo = new Map(); try { for (const [a, b] of JSON.parse((ls() && ls().getItem(MEMO)) || "[]")) memo.set(a, b); } catch {} } return memo.get(k); };
   let mt = null; const mset = (k, v) => { mget(k); memo.delete(k); memo.set(k, v); if (!mt) mt = setTimeout(() => { mt = null; try { ls() && ls().setItem(MEMO, JSON.stringify([...memo].slice(-5000))); } catch {} }, 2000); };
-  const norm = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/\s*[\(\[].*?[\)\]]\s*/g, " ").replace(/[^a-z0-9$ ]+/g, " ").replace(/\s+/g, " ").trim();
+  const C = G.Core || (typeof require !== "undefined" ? (() => { try { return require("./core.js"); } catch { return null; } })() : null);
+  /* names in any script, Latin accents folded (as Core.norm) */
+  const norm = s => (C ? C.norm(s) : String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim());
   const first = a => String(a || "").split(/;\s*|,\s*| & | feat\.? | ft\.? | x /i)[0];
-  const same = (t, x) => { const a = norm(t.t), b = norm(x.t); if (!a || !b || !(a === b || a.startsWith(b) || b.startsWith(a))) return false;
-    const fa = norm(first(t.a)), xs = String(x.a).split(/;\s*/).map(norm); return xs.some(y => y === fa || y.startsWith(fa) || fa.startsWith(y)); };
+  const base = t => (C ? C.baseTitle(t) || norm(t) : norm(String(t || "").replace(/\s*[\(\[].*?[\)\]]\s*/g, " ")));
+  const ver = t => (C ? C.versionTags(t).join() : "");
+  /* the same recording, not just a similar title: the same title once brackets, " - …" tails and "feat." are set aside ("Stay" isn't
+     "Stay With Me"), the same version (a remix, live or sped-up cut is another song), an artist in common by exact name, an explicit
+     song never matched to a clean one or the other way round, and the length within 6 seconds whenever both are known */
+  const same = (t, x) => { const a = base(t.t), b = base(x.t); if (!a || a !== b || ver(t.t) !== ver(x.t)) return false;
+    const ta = new Set([first(t.a), ...String(t.a || "").split(/;\s*/)].map(norm).filter(Boolean)); if (!String(x.a || "").split(/;\s*/).map(norm).some(y => ta.has(y))) return false;
+    if ((t.exp === "clean" && x.spx === 1) || (t.exp === "explicit" && x.spx === 0)) return false;
+    return !(t.dur && x.dur && Math.abs(t.dur - x.dur) > 6); };
   /* Spotify's "explicit" is a yes or no: yes fills MIXER's Explicit label; no is kept apart (spx 0), since it doesn't mean a clean edit */
-  const apply = (t, m) => { t.spid = m[0]; t.spl = "https://open.spotify.com/track/" + m[0]; if (!t.isrc && m[1]) t.isrc = m[1]; if (m[2] != null) { t.spx = m[2]; if (!t.exp && m[2] === 1) t.exp = "explicit"; } return t; };
+  const apply = (t, m) => { t.spid = m[0]; t.spv = 2; t.spl = "https://open.spotify.com/track/" + m[0]; if (!t.isrc && m[1]) t.isrc = m[1]; if (m[2] != null) { t.spx = m[2]; if (!t.exp && m[2] === 1) t.exp = "explicit"; } return t; };
   /* one song → its Spotify match (by ISRC when known, else title and artist, with the length within a few seconds), or null */
   async function match(t) {
-    if (!t || !t.t) return null; if (t.spid) return t; const k = t.id || norm(t.t) + "|" + norm(first(t.a)); const c = mget(k); if (c === 0) return null; if (c) return apply(t, c);
-    let hit = null; const rb = t.f && t.f.sp && /track\/([A-Za-z0-9]{22})/.exec(t.f.sp); /* ReccoBeats already named the Spotify song */
-    if (rb) hit = await api(`/tracks/${rb[1]}`).then(x => x && x.id ? parse(x) : null).catch(e => { if (e.code === "NOAUTH") throw e; return null; });
-    if (!hit && t.isrc) hit = (await searchTracks(`isrc:${t.isrc}`, 1).catch(() => []))[0] || null;
-    if (!hit) { const r = await searchTracks(`track:${String(t.t).replace(/"/g, "")} artist:${first(t.a).replace(/"/g, "")}`, 5).catch(e => { if (e.code === "NOAUTH") throw e; return []; });
-      hit = r.find(x => same(t, x) && (!t.dur || !x.dur || Math.abs(t.dur - x.dur) <= 6)) || r.find(x => same(t, x)) || null; }
-    if (!hit) { mset(k, 0); return null; } const m = [hit.sp, hit.isrc, hit.spx]; mset(k, m); return apply(t, m);
+    if (!t || !t.t) return null; if (t.spid && t.spv === 2) return t; /* a link from the older, looser matching is checked again */
+    const k = t.id || norm(t.t) + "|" + norm(first(t.a)); const c = mget(k); if (c === 0) { delete t.spid; delete t.spl; return null; } if (c) return apply(t, c);
+    let hit = null, failed = false; const miss = e => { if (e.code === "NOAUTH") throw e; failed = true; return null; };
+    const rb = t.f && t.f.sp && /track\/([A-Za-z0-9]{22})/.exec(t.f.sp); /* ReccoBeats already named the Spotify song (by ISRC) */
+    if (rb) hit = await api(`/tracks/${rb[1]}`).then(x => x && x.id ? parse(x) : null).catch(miss);
+    if (!hit && t.isrc) hit = ((await searchTracks(`isrc:${t.isrc}`, 1).catch(miss)) || [])[0] || null; /* the same ISRC is the same recording */
+    if (!hit) { const r = (await searchTracks(`track:${String(t.t).replace(/"/g, "")} artist:${first(t.a).replace(/"/g, "")}`, 5).catch(miss)) || [];
+      hit = r.filter(x => same(t, x)).sort((x, y) => Math.abs((t.dur || 0) - (x.dur || 0)) - Math.abs((t.dur || 0) - (y.dur || 0)))[0] || null; }
+    /* "not on Spotify" is remembered only when Spotify answered every request; after a failure it's asked again next time */
+    if (!hit) { delete t.spid; delete t.spl; if (!failed) mset(k, 0); return null; } const m = [hit.sp, hit.isrc, hit.spx]; mset(k, m); return apply(t, m);
   }
-  async function matchAll(tracks, { onProgress, max = Infinity } = {}) { const todo = tracks.filter(t => t && !t.spid).slice(0, max); let i = 0, done = 0;
+  async function matchAll(tracks, { onProgress, max = Infinity } = {}) { const todo = tracks.filter(t => t && !(t.spid && t.spv === 2)).slice(0, max); let i = 0, done = 0;
     const worker = async () => { while (i < todo.length) { const t = todo[i++]; try { await match(t); } catch (e) { if (e.code === "NOAUTH") return; } done++; onProgress && onProgress(done, todo.length); } };
     await Promise.all([worker(), worker(), worker()]); return tracks; }
   /* an artist's genres on Spotify ("trap latino", "corrido tumbado"), by exact name, or null */
@@ -113,14 +125,17 @@
   /* save a playlist to the user's Spotify: a new private playlist, or the one saved before with its songs replaced */
   async function savePlaylist({ name, description, tracks, id }, onProgress) {
     await matchAll(tracks, { onProgress: (d, n) => onProgress && onProgress(`Finding the songs on Spotify… ${d}/${n}`) });
-    const uris = tracks.filter(t => t.spid).map(t => "spotify:track:" + t.spid), missing = tracks.filter(t => !t.spid);
-    let pid = id, url = null;
-    if (pid) { try { await api(`/playlists/${pid}/items`, { method: "PUT", body: { uris: uris.slice(0, 100) } }); } catch (e) { if (e.status === 404 || e.status === 403) pid = null; else throw e; } }
-    if (!pid) { const p = await api("/me/playlists", { method: "POST", body: { name: String(name).slice(0, 100), description: String(description || "").slice(0, 300), public: false } }); pid = p.id; url = p.external_urls && p.external_urls.spotify;
-      if (uris.length) await api(`/playlists/${pid}/items`, { method: "POST", body: { uris: uris.slice(0, 100) } }); }
-    for (let i = 100; i < uris.length; i += 100) { onProgress && onProgress(`Adding songs… ${Math.min(uris.length, i + 100)}/${uris.length}`); await api(`/playlists/${pid}/items`, { method: "POST", body: { uris: uris.slice(i, i + 100) } }); }
+    const ok = tracks.filter(t => t.spid && t.spv === 2), uris = ok.map(t => "spotify:track:" + t.spid), missing = tracks.filter(t => !ok.includes(t));
+    let pid = id, url = null, done = 0;
+    /* if Spotify stops answering halfway, the error says which playlist and how many songs it has, so it's saved once and finished by updating it */
+    try {
+      if (pid) { try { await api(`/playlists/${pid}/items`, { method: "PUT", body: { uris: uris.slice(0, 100) } }); done = Math.min(100, uris.length); } catch (e) { if (e.status === 404 || e.status === 403) pid = null; else throw e; } }
+      if (!pid) { const p = await api("/me/playlists", { method: "POST", body: { name: String(name).slice(0, 100), description: String(description || "").slice(0, 300), public: false } }); pid = p.id; url = p.external_urls && p.external_urls.spotify;
+        if (uris.length) { await api(`/playlists/${pid}/items`, { method: "POST", body: { uris: uris.slice(0, 100) } }); done = Math.min(100, uris.length); } }
+      for (let i = 100; i < uris.length; i += 100) { onProgress && onProgress(`Adding songs… ${Math.min(uris.length, i + 100)}/${uris.length}`); await api(`/playlists/${pid}/items`, { method: "POST", body: { uris: uris.slice(i, i + 100) } }); done = Math.min(uris.length, i + 100); }
+    } catch (e) { if (pid) Object.assign(e, { pid, url: url || "https://open.spotify.com/playlist/" + pid, added: done, total: uris.length }); throw e; }
     return { id: pid, url: url || "https://open.spotify.com/playlist/" + pid, added: uris.length, missing };
   }
-  const SpotifyAPI = { configure, ready, connect, finish, disconnect, redirectUri, me, searchTracks, match, matchAll, artistGenres, top, saved, recent, savePlaylist, parse, SCOPES };
+  const SpotifyAPI = { same, configure, ready, connect, finish, disconnect, redirectUri, me, searchTracks, match, matchAll, artistGenres, top, saved, recent, savePlaylist, parse, SCOPES };
   if (typeof module !== "undefined") module.exports = SpotifyAPI; else G.Spotify = SpotifyAPI;
 })(typeof window !== "undefined" ? window : globalThis);

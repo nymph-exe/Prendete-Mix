@@ -34,6 +34,8 @@ const nn = Core.nameKey;
 const fitRange = (x, r, soft = .12) => { if (x == null || !r) return null; if (x >= r[0] && x <= r[1]) return 1; const d = x < r[0] ? r[0] - x : x - r[1]; return Math.exp(-((d / soft) ** 2)); };
 const bpmOf = b => (b == null ? null : b > 165 ? b / 2 : b < 68 ? b * 2 : b);
 const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+/* a fair shuffle (Fisher–Yates), in place. Sorting with a random comparator isn't one: the first of 12 items came first 17% of the time, not 8% */
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const primary = t => Core.norm(Core.firstArtist(t.a));
 /* written rejection feedback counts like the matching preset reason (REC-004) */
 const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|needs? more (?:energy|punch)|punch|aburrid|suave|tranquil|apagad)/i, "Too mellow"], [/\b(too slow|slow|lent[oa])\b/i, "Too slow"],
@@ -41,6 +43,9 @@ const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|n
   [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* songs|repetitiv|repeat)/i, "Excessive artist repetition"]];
 /* a description written in Spanish ("canciones para el gym", "tipo Bad Bunny") */
 const inSpanish = text => /\b(canciones|musica|música|de los|para|del|años|que|con|sin|como|tipo|pa)\b/i.test(text || "");
+/* a song removed from the playlist with no reason, or rejected for a neutral one ("Prefer another song"), stays excluded but says nothing
+   about its artist, genre or sound (ruleset FB-007); a pending song rejected without a reason still counts against its artist, as before */
+const neutralRej = r => { const rs = r.reasons || reasonsOf(r); return rs.length ? rs.every(k => NEUTRAL.has(k)) : r.from === "APPROVED"; };
 const reasonsOf = r => { const out = r.reason ? [r.reason] : []; if (r.text) for (const [re, k] of TEXT_REASONS) if (re.test(r.text) && !out.includes(k)) out.push(k); return out; };
 
 /* ---------- shared eligibility (hard requirements) ---------- */
@@ -54,6 +59,8 @@ function rules(pl, never) {
 }
 /* "Never suggest": IDs decide; exact full names only where there's no ID to compare (see artists.js) */
 function blocked(t, R) { return Arts.banned(t, R.block); }
+/* checked again when a run's results are saved: an artist banned or a song excluded while the run was going is left out */
+function allowedNow(t, pl, never, getTrack) { const R = rules(pl, never); return !!t && !blocked(t, R) && !R.exSongs.some(id => { const x = getTrack(id); return id === t.id || (x && Core.sameRecording(x, t)); }); }
 /* language: decided from the lyrics when LRCLIB has them; instrumentals pass; unknown songs are kept but ranked lower */
 /* where an artist comes from (MusicBrainz area, via ListenBrainz) hints at the language they sing in: used only when a
    song's lyrics aren't on file. A hint alone ranks a song lower; a hint that agrees with the title's language rules it out. */
@@ -123,13 +130,15 @@ function eligible(t, R, getTrack, opts = {}) {
 /* audio features: ReccoBeats when it knows the song; otherwise Listen estimates them from the 30-second preview */
 const lsLimit = (() => { let n = 0; const q = []; const next = () => { if (n >= 3 || !q.length) return; n++; const [fn, res] = q.shift(); fn().then(res, () => res(null)).finally(() => { n--; next(); }); }; return fn => new Promise(res => { q.push([fn, res]); next(); }); })();
 async function featuresFor(tracks, save) {
-  const need = tracks.filter(t => t && t.isrc && !t.f);
+  const need = tracks.filter(t => t && t.isrc && (!t.f || (t.f.none && !t.f.tmp && !(t.f.at > Date.now() - 30 * 864e5))));
   if (need.length) {
     let m = new Map(); try { m = await ReccoBeats.features(need.map(t => t.isrc)); } catch {}
-    const upd = []; for (const t of need) { const f = m.get(t.isrc); t.f = f || { none: 1 }; upd.push(t); }
+    /* "none" only for a song ReccoBeats was asked about and doesn't know (asked again after 30 days); after a failed request it stays unknown */
+    const upd = []; for (const t of need) { const f = m.get(t.isrc); if (f) t.f = f; else if (m.checked && !m.checked.has(t.isrc)) { t.f = { none: 1, tmp: 1 }; continue; } else t.f = { none: 1, at: Date.now() }; upd.push(t); }
     const L = G.Listen || (typeof require !== "undefined" ? (() => { try { return require("./listen.js"); } catch { return null; } })() : null);
     const deaf = need.filter(t => t.f.none && t.prev && L); /* previews expire after a while: only fresh ones */
-    await Promise.all(deaf.filter(t => !t.prevAt || Date.now() - t.prevAt < 30 * 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) t.f = Object.assign({ sp: t.f.sp }, f); }).catch(() => {})));
+    await Promise.all(deaf.filter(t => !t.prevAt || Date.now() - t.prevAt < 30 * 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp }, f); } }).catch(() => {})));
+    for (const t of need) if (t.f && t.f.tmp) delete t.f; /* unknown after a failed request: not saved, asked again next time */
     if (save && upd.length) save(upd);
   }
 }
@@ -138,7 +147,8 @@ async function featuresFor(tracks, save) {
 async function songTagsFor(tracks, { lastfm = 0 } = {}) {
   const need = tracks.filter(t => t && t.tg === undefined && t.t && t.a); if (!need.length) return;
   try { const m = await Cat.LB.lookup(need); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
-    for (const t of need) { const v = m.get(t.id), T = v && tg.get(v.rec); const tot = T ? Object.values(T).reduce((a, b) => a + b, 0) : 0; t.tg = tot >= 2 ? vecOf(T) || [] : []; } } catch {}
+    for (const t of need) { const v = m.get(t.id); if ((m.failed && m.failed.has(t.id)) || (v && tg.failed && tg.failed.has(v.rec))) continue; /* couldn't check: ask again later */
+      const T = v && tg.get(v.rec); const tot = T ? Object.values(T).reduce((a, b) => a + b, 0) : 0; t.tg = tot >= 2 ? vecOf(T) || [] : []; } } catch {}
   const LF = Cat.LastFm; if (lastfm && LF && LF.key()) await Promise.all(need.filter(t => !(t.tg || []).length).slice(0, lastfm).map(async t => {
     try { const T = await LF.trackTags(t.t, Core.firstArtist(t.a)); if (T) t.tg = vecOf(T) || []; } catch {} }));
 }
@@ -169,7 +179,7 @@ async function buildProfile(ctx, say) {
   // rejection patterns (QUAL-007/008): an artist is avoided only after 2+ musical rejections outweighing approvals
   const rejBy = new Map(), apBy = new Map(), reasons = {};
   for (const t of ev.manual) apBy.set(primary(t), (apBy.get(primary(t)) || 0) + 1);
-  for (const r of ev.rejected) { const rs = reasonsOf(r); rs.forEach(k => (reasons[k] = (reasons[k] || 0) + 1)); r.reasons = rs; if (rs.length && rs.every(k => NEUTRAL.has(k))) continue; rejBy.set(primary(r.t), (rejBy.get(primary(r.t)) || 0) + 1); }
+  for (const r of ev.rejected) { const rs = reasonsOf(r); rs.forEach(k => (reasons[k] = (reasons[k] || 0) + 1)); r.reasons = rs; r.neutral = neutralRej(r); if (r.neutral) continue; rejBy.set(primary(r.t), (rejBy.get(primary(r.t)) || 0) + 1); }
   const avoid = new Set([...rejBy].filter(([a, n]) => n >= 2 && n > (apBy.get(a) || 0)).map(([a]) => a));
   const doubt = new Set([...rejBy].filter(([a]) => !apBy.get(a)).map(([a]) => a)); /* rejected here and never approved: ranked lower */
   /* their Deezer IDs, most-rejected first: their neighbourhoods count against candidates */
@@ -239,7 +249,7 @@ async function buildProfile(ctx, say) {
   const seenPool = new Set(); for (let i = pool.length - 1; i >= 0; i--) { const t = pool[i]; if (seenPool.has(t.id) || avoid.has(primary(t)) || blocked(t, R)) pool.splice(i, 1); else seenPool.add(t.id); }
   // audio-feature profile from manual approvals and references (delegated picks excluded: QUAL-012)
   say && say("Measuring energy, tempo and mood…");
-  const sample = ev.manual.concat(refs).filter(t => t.isrc); const pick = sample.length > 120 ? sample.sort(() => Math.random() - .5).slice(0, 120) : sample;
+  const sample = ev.manual.concat(refs).filter(t => t.isrc); const pick = sample.length > 120 ? shuffle(sample).slice(0, 120) : sample;
   const reasoned = ev.rejected.filter(r => r.reasons.some(k => !NEUTRAL.has(k))).map(r => r.t);
   await featuresFor(pick.concat(reasoned), ctx.saveTracks);
   const fl = pick.map(t => t.f).filter(x => x && !x.none);
@@ -299,7 +309,7 @@ async function buildProfile(ctx, say) {
   const seedRanks = ev.manual.length <= 12 ? ev.manual.concat(refs).map(t => t.rank || 0).filter(r => r > 0).sort((a, b) => a - b) : [];
   const medR = seedRanks.length ? seedRanks[Math.floor(seedRanks.length / 2)] : 0;
   const niche = medR && medR < 300000 && !R.crowd && !R.preferHits && !R.avoidHits ? Math.max(400000, 2 * medR) : 0;
-  return { fails, pl, R, ev, refs, W, avoid, doubt, negIds, hints, niche, pool: pool.sort(() => Math.random() - .5).slice(0, 400), prof, anchors, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, yr, home, epoch: pl.epoch };
+  return { fails, pl, R, ev, refs, W, avoid, doubt, negIds, hints, niche, pool: shuffle(pool).slice(0, 400), prof, anchors, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, yr, home, epoch: pl.epoch };
 }
 /* ---------- song closeness: a candidate against the starting songs ---------- */
 /* playlist searches for a lyric theme, by the lyrics' language (no search for swearing alone) */
@@ -726,7 +736,7 @@ function scenesFor(P, S) {
   /* approvals (not auto-filled): a playlist's history places it in scenes; rejections in a scene pull it down */
   if (!S.want.length) { const ap = new Map(), rj = new Map(); let n = 0;
     for (const t of P.ev.manual) { const m = kbOf((t.aid || [])[0]); if (!m.length) continue; n++; m.forEach(({ key, tier }) => ap.set(key, (ap.get(key) || 0) + (tier === "wide" || tier === "auto" ? .4 : 1) / m.length)); }
-    for (const r of P.ev.rejected) kbOf((r.t.aid || [])[0]).forEach(({ key, tier }) => rj.set(key, (rj.get(key) || 0) + (tier === "wide" || tier === "auto" ? .4 : 1)));
+    for (const r of P.ev.rejected) if (!r.neutral) kbOf((r.t.aid || [])[0]).forEach(({ key, tier }) => rj.set(key, (rj.get(key) || 0) + (tier === "wide" || tier === "auto" ? .4 : 1)));
     if (n >= 8) for (const [k, v] of ap) { const share = v / n; if (share >= .05 && v >= 2) add(k, Math.min(1, share * 4) * (v + 1) / (v + 1 + .5 * (rj.get(k) || 0))); }
     /* a few hand-picked songs are like named songs: their artists' scenes */
     else if (n >= 1) { const mx2 = Math.max(...ap.values()); for (const [k, v] of ap) if (v >= mx2 * .5) add(k, 1.1 * v / mx2 / (1 + .5 * (rj.get(k) || 0))); } }
@@ -746,7 +756,7 @@ async function styleProfile(P, ctx, say) {
   const S = { want, broad, notS, taste: [], ref: .3, strict: want.length > 0, fusion, parts };
   // taste: the tags of reference artists and of artists the user approved here (delegated picks excluded: QUAL-012)
   const seeds = []; const seenA = new Set(); const push = (t, w) => { const id = (t.aid || [])[0]; if (!id || seenA.has(id)) return; seenA.add(id); seeds.push([t, w]); };
-  P.refs.forEach(t => push(t, 2)); P.ev.manual.slice().sort(() => Math.random() - .5).forEach(t => push(t, 1)); P.ev.mandatory.forEach(t => push(t, 1));
+  P.refs.forEach(t => push(t, 2)); shuffle(P.ev.manual.slice()).forEach(t => push(t, 1)); P.ev.mandatory.forEach(t => push(t, 1));
   const dirA = (P.R.dir.artists || []).filter(a => a.id && !seenA.has(a.id)).slice(0, 6);
   const tops = await Promise.all(dirA.map(a => Deezer.top(a.id, 1).then(r => r[0]).catch(() => null)));
   tops.forEach(t => t && push(t, 2));
@@ -926,11 +936,11 @@ async function classicRun(ctx, opt) {
       t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
   const tableJob = (async () => {
-    const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 12); if (!songs.length || stop()) return;
+    const songs = [...P.refs, shuffle(...P.ev.manual.slice())].slice(0, 12); if (!songs.length || stop()) return;
     await Promise.all(songs.map(async t => { const r = await Cat.SongTable.of(t.t, t.a).catch(() => null); if (r && r.similar.length) noteList(r.similar, t, "table", 40); }));
   })().catch(() => {});
   const recJob = (async () => {
-    const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 6); if (!songs.length || stop()) return;
+    const songs = [...P.refs, shuffle(...P.ev.manual.slice())].slice(0, 6); if (!songs.length || stop()) return;
     const m = await Cat.LB.lookup(songs); const agg = new Map();
     await Promise.all(songs.map(async t => { const v = m.get(t.id); if (!v) return; const sim = await Cat.LB.similar(v.rec, Cat.LB.ALG[1]);
       noteList(sim, t, "lb");
@@ -942,7 +952,7 @@ async function classicRun(ctx, opt) {
   const lfmJob = (async () => { const LF = Cat.LastFm; if (!LF || !LF.key() || stop()) return;
     await Promise.all(seeds.slice(0, seeds.length >= 16 ? 8 : 5).map(async (s, i) => { if (stop()) return; const sim = await LF.similarArtists(s.name, i < 4 ? 15 : 8).catch(() => []); const max = Math.max(...sim.map(x => x.score), 1e-6);
       await Promise.all(sim.map(async x => { if (stop() || P.avoid.has(Core.norm(x.name))) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .7 * (x.score / max), s.name, "lfm", seedSF(s), null, a.fans); } catch {} })); }));
-    const songs = [...P.refs, ...P.ev.manual.slice().sort(() => Math.random() - .5)].slice(0, 4); const agg = new Map();
+    const songs = [...P.refs, shuffle(...P.ev.manual.slice())].slice(0, 4); const agg = new Map();
     await Promise.all(songs.map(async t => { if (stop()) return; const sim = await LF.similarTracks(t.t, Core.firstArtist(t.a), 30).catch(() => []);
       noteList(sim, t, "lfm");
       sim.forEach((x, i) => { const n = firstName(x.a); if (!n || nameOk(n, Core.firstArtist(t.a))) return; const g = agg.get(n) || { n, s: 0, from: t }; g.s += (x.score || .5) / (1 + i * .05); agg.set(n, g); }); }));
@@ -971,7 +981,7 @@ async function classicRun(ctx, opt) {
     const kbLong = !S.strict && P.ev.manual.length >= 50; /* a long approval history outranks the map */
     for (const [key, w] of S.scenes) { const sc = SC.SCENES[key]; if (!sc) continue;
       const tiers = [["core", sc.core, gemsK ? .35 : P.R.avoidHits ? .85 : 1.1, 14], ["next", sc.next, gemsK ? 1.1 : .85, 14], ["wide", sc.wide || [], gemsK ? .9 : P.R.avoidHits ? .7 : .5, 10]];
-      for (const [tier, list, tw, k] of tiers) for (const x of list.slice().sort(() => Math.random() - .5).slice(0, k)) { const e = Array.isArray(x) ? x : SIDS[x], n = Array.isArray(x) ? x[2] : x; if (!e || seenK.has(e[0])) continue; seenK.add(e[0]); noteName(e[0], n);
+      for (const [tier, list, tw, k] of tiers) for (const x of shuffle(list.slice()).slice(0, k)) { const e = Array.isArray(x) ? x : SIDS[x], n = Array.isArray(x) ? x[2] : x; if (!e || seenK.has(e[0])) continue; seenK.add(e[0]); noteName(e[0], n);
         addC(e[0], n, base * w * tw * (kbLong ? .45 : 1), sc.name, "kb", 1, null, e[1]); const c = cand.get(e[0]); if (c) { c.via = c.via === "ref" ? "ref" : "kb"; c.kb = c.kb || { scene: sc.name, tier }; } } }
   })();
   const radio = [];
@@ -1008,7 +1018,7 @@ async function classicRun(ctx, opt) {
   /* the artists the user named go first, so each of them is represented */
   for (let i = order.length - 1, moved = 0; i >= 0 && moved < 8; i--) if (order[i].via === "ref") { const [c] = order.splice(i, 1); order.unshift(c); moved++; }
   /* songs listeners play with yours, then the artists' radios, go first; the rest of the pool is shuffled */
-  const rpool = pool.filter(t => t._lead), opool = pool.filter(t => !t._lead).sort(() => Math.random() - .5);
+  const rpool = pool.filter(t => t._lead), opool = shuffle(pool.filter(t => !t._lead));
   const pg = []; for (let i = 0; i < rpool.length; i += 12) pg.push({ pool: true, tracks: rpool.slice(i, i + 12) }); for (let i = 0; i < Math.min(opool.length, 240); i += 12) pg.push({ pool: true, tracks: opool.slice(i, i + 12) });
   pg.forEach((g, i) => order.splice(Math.min(order.length, i * 3 + (i ? 1 : 0)), 0, g));
   const maxScore = Math.max(1, ...fresh.map(c => c.score), ...known.map(c => c.score));
@@ -1340,7 +1350,7 @@ function stateBlock(pl, get, { pendingIdx } = {}) {
   if (ev.mandatory.length) L.push("Must-include songs (already on the playlist):\n" + ev.mandatory.map(line).join("\n"));
   const man = ev.manual.filter(t => !ev.mandatory.includes(t)); if (man.length) L.push(`Songs the user approved (${man.length}):\n` + cap(man, 260).map(line).join("\n"));
   if (ev.delegated.length) L.push(`Songs added by an earlier random fill (weaker evidence; the user hasn't confirmed them):\n` + cap(ev.delegated, 80).map(line).join("\n"));
-  if (ev.rejected.length) L.push(`Songs the user rejected (never suggest these again)${ev.rejected.some(r => r.reason) ? "; reasons are in brackets" : ""}:\n` + cap(ev.rejected, 300).map(r => line(r.t) + (r.reason || r.text ? ` [${[r.reason, r.text].filter(Boolean).join(": ")}]` : "")).join("\n"));
+  if (ev.rejected.length) L.push(`Songs the user rejected (never suggest these again)${ev.rejected.some(r => r.reason) ? "; reasons are in brackets" : ""}:\n` + cap(ev.rejected, 300).map(r => line(r.t) + (r.reason || r.text ? ` [${[r.reason, r.text].filter(Boolean).join(": ")}]` : r.from === "APPROVED" ? " [removed from the playlist, no reason given; not a judgment of its sound]" : "")).join("\n"));
   if (pendingIdx) L.push(`Recommendations waiting for review (numbered):\n` + pendingIdx.map((t, i) => `${i + 1}. ${line(t)}`).join("\n"));
   else if (ev.pending.length) L.push(`Already recommended and waiting for review (don't repeat):\n` + cap(ev.pending, 200).map(line).join("\n"));
   return L.join("\n\n");
@@ -1440,7 +1450,7 @@ function cleanReading(j) {
    Every song and artist is looked up in the catalog first; anything that can't be found is reported, never invented. */
 /* a pasted line with no clear title/artist split: the catalog's best match, kept only when its title or an artist's name is in the line */
 async function freeFind(line) {
-  const clean = x => Core.norm(x).replace(/[^a-z0-9$ ]+/g, " ").replace(/\s+/g, " ").trim(), loose = x => clean(x).replace(/(.)\1+/g, "$1");
+  const clean = x => Core.norm(x).replace(/[^\p{L}\p{N}\p{M}$ ]+/gu, " ").replace(/\s+/g, " ").trim(), loose = x => clean(x).replace(/(.)\1+/g, "$1");
   const L = " " + clean(line) + " ", LL = " " + loose(line) + " ";
   const inL = x => { const k = clean(x); return k.length >= 3 && L.includes(" " + k + " "); }, nearL = x => { const k = loose(x); return k.length >= 4 && LL.includes(" " + k + " "); };
   const ok = x => inL(Core.baseTitle(x.t) || x.t) && String(x.a || "").split(/;\s*/).some(a => inL(a) || nearL(a));
@@ -1505,7 +1515,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, shuffle, neutralRej, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

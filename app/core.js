@@ -35,9 +35,12 @@ const expOf = ex => (ex === 1 || ex === 4 ? "explicit" : ex === 3 ? "clean" : ""
    Same recording = same song (single / album / remaster / deluxe merge).
    Clean and explicit are separate songs and labelled.
    Remix, live, acoustic, sped-up and similar versions are separate songs. */
+/* lower case with Latin accents folded ("Despechá" = "despecha", "Bjørk" = "bjork"); every other script keeps its letters, so
+   "夜に駆ける", "사랑해" and "Москва" stay themselves instead of becoming empty (which made all of them one song and one artist) */
+const FOLD = { "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i" };
+function fold(s) { return String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[øßæœłđðþı]/g, c => FOLD[c]); }
 function norm(s) {
-  return String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
-    .replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+  return fold(s).replace(/&/g, " and ").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
 }
 function firstArtist(a) { return String(a || "").split(/;|,|&| x | feat\.? | ft\.? /i)[0].trim(); }
 const VTAGS = [
@@ -47,8 +50,10 @@ const VTAGS = [
   ["8d", /\b8d\b/], ["edit", /\b(tiktok|clean) edit\b/]
 ];
 function versionTags(t) { const s = String(t || "").toLowerCase(); return VTAGS.filter(([, re]) => re.test(s)).map(([n]) => n).sort(); }
+/* the title without bracketed parts, a " - …" tail or a bare "feat." credit. A bare "with" stays: it's part of titles like "Stay With Me"
+   (a credit "with" comes in brackets, which are removed anyway). The built-in song table still keys titles the older way (catalog.songBase) */
 function baseTitle(t) {
-  return norm(String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft|with)\.?\s.*$/i, ""));
+  return norm(String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }
 function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clean") ? m.exp : ""; }
 function sameRecording(a, b) {
@@ -264,7 +269,7 @@ function evidence(pl, getTrack) {
   return e;
 }
 
-const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
+const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
   createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, restore, confirmKeep, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
