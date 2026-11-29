@@ -28,9 +28,10 @@ ok("tempo and key are never named", !JSON.stringify(E.directionWords(D)).match(/
 // tones come only from listeners' tags
 ok("a tone listeners tagged counts", E.tonesOf({ tg: [["sad", 1], ["indie", .5]] }).sad === 1);
 ok("lyrics alone don't decide a tone", E.tonesOf({ th: th({ sad: .9 }), trt: { graphic: 0, marks: { vulnerable: 2 }, you: 0, me: 5 } }) === null);
-// graphic level from the lyrics: everyday words that double as slang don't count
-const salsa = "a gozar a gozar que la vida es un carnaval vamos a venir a bailar ".repeat(8);
-ok("salsa about enjoying life isn't graphic", T.treatment(salsa, "es").graphic === 0, T.treatment(salsa, "es"));
-const flirt = "tu cuerpo en mi cama, tu piel caliente, pegadito hasta abajo, perreo toda la noche ".repeat(6);
-ok("bodies, beds and perreo read as suggestive", T.treatment(flirt, "es").graphic === 1, T.treatment(flirt, "es"));
+// graphic level from the word lists. These texts are synthetic word strings that exercise the counting rules; they don't imitate any
+// song or genre. Whether the lists read real songs correctly is measured separately, on real songs fetched at run time (not stored).
+const everyday = "gozar venir fiesta familia sol calle domingo amigos comida casa ".repeat(8);
+ok("everyday words that double as slang (gozar, venir) don't count as graphic", T.treatment(everyday, "es").graphic === 0, T.treatment(everyday, "es"));
+const bodies = "cuerpo cama piel caliente pegados perreo noche ".repeat(8);
+ok("body and bed words read as suggestive (level 1)", T.treatment(bodies, "es").graphic === 1, T.treatment(bodies, "es"));
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

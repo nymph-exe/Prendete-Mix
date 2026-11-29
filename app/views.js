@@ -5,12 +5,13 @@ function parseRoute() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
   if (p[0] === "new") return { v: "new" };
   if (p[0] === "settings") return { v: "settings" };
+  if (p[0] === "assess") { let id = p[1] || null; try { id = id && decodeURIComponent(id); } catch {} return { v: "assess", id }; }
   /* a mangled link (half an escape like %E0%A4%A) shouldn't stop the app: treat it as a playlist that isn't there */
   const dec = x => { try { return decodeURIComponent(x); } catch { return x; } };
   if (p[0] === "p" && p[1]) return { v: "pl", id: dec(p[1]), tab: ["playlist", "recs", "rejected", "settings"].includes(p[2]) ? p[2] : "playlist" };
   return { v: "home" };
 }
-const routeKey = r => (!r ? "" : r.v + (r.id ? ":" + r.id + ":" + r.tab : ""));
+const routeKey = r => (!r ? "" : r.v + (r.id ? ":" + r.id + ":" + (r.tab || "") : ""));
 function go(hash) { if (location.hash === hash) render(true); else location.hash = hash; }
 window.addEventListener("hashchange", () => { if (!S.route) return; /* still starting: it reads the address itself when ready */ S.ui.scroll[routeKey(S.route)] = scrollY; S.route = parseRoute(); render(true); });
 function render(nav) {
@@ -20,7 +21,7 @@ function render(nav) {
   if (r.v !== "home") S.ui.homeEdit = false;
   if (P.k && P.scope && scopeOf(r) !== P.scope) stopPlayer();
   v.replaceChildren();
-  if (r.v === "new") vNew(v); else if (r.v === "settings") vSettings(v); else if (r.v === "pl") vPlaylist(v, r); else vHome(v);
+  if (r.v === "new") vNew(v); else if (r.v === "settings") vSettings(v); else if (r.v === "assess") vAssess(v, r); else if (r.v === "pl") vPlaylist(v, r); else vHome(v);
   scrollTo(0, y); markRows();
 }
 function refresh(id) { const r = S.route; if (r.v === "home") return render(); if (r.v === "pl" && r.id === id) { if (r.tab === "settings") return updateHead(id); render(); } }

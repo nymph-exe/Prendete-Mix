@@ -102,6 +102,12 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   ok("a song only Apple Music has is added", sr.tracks.some(x => x.id === "it:21"));
   ok("a song only Spotify found is brought in from Deezer by its ISRC", sr.tracks.some(x => x.id === "dz:30" && x.spid === "only000000000000000000x"));
   ok("the answer says which catalogs replied", sr.from.deezer && sr.from.apple && sr.from.spotify);
+  /* resolving a named song: the Spotify link goes to the same recording Deezer found (here the explicit one), never to its clean edit */
+  globalThis.__hook = (u, o) => (u.pathname === "/v1/search" && /Edits Song/.test(u.searchParams.get("q") || "") ? reply(200, { tracks: { items: [T("cln0000000000000000000c", "Edits Song", "Edit Artist", "QZCLEAN00001", false), T("exp0000000000000000000e", "Edits Song", "Edit Artist", "QZEXPL000001", true)] } }) : null);
+  const realFind = C.Deezer.find; C.Deezer.find = async () => ({ id: "dz:4040", dz: 4040, t: "Edits Song", a: "Edit Artist", aid: [4], exp: "explicit", dur: 200, full: true });
+  const rv = await C.resolve("Edits Song", "Edit Artist");
+  ok("a resolved song gets the Spotify link of the same recording (explicit), not its clean edit", rv && rv.spid === "exp0000000000000000000e", rv && rv.spid);
+  C.Deezer.find = realFind; globalThis.__hook = null;
   C.Deezer.search = async () => { throw new Error("down"); }; C.ITunes.search = async () => { throw new Error("down"); }; SP.disconnect();
   let e = null; try { await C.searchAll("x"); } catch (x) { e = x; } ok("with every catalog down it says offline", e && e.code === "OFFLINE");
   /* another tab renewed the sign-in first: its newer token is used instead of signing out */

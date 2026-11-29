@@ -1,0 +1,59 @@
+# Browser runs, 2026-11-29, against the working copy (Chrome, Playwright; Deezer stubbed or blocked where noted in each file)
+
+## browser/stop-storage-restore.js
+```
+ok   after Stop, a batch that arrives late isn't saved
+ok   an artist banned while a run is going isn't added; others are
+ok   a Random fill stopped before it saves adds nothing
+  no page errors
+ok   without IndexedDB the app uses localStorage
+ok   a save that fails halfway leaves nothing changed (a, b back, c not written)
+  no page errors
+ok   restoring a backup with a song missing its details says so before replacing anything
+  no page errors
+```
+
+## browser/two-tabs.js
+```
+ok   20 simultaneous approvals from two tabs: none lost
+ok   an old Never-suggest list keeps every entry after the upgrade
+no errors
+```
+
+## browser/seeds-and-lock.js
+```
+ok   starting songs only: the song table is asked about both
+ok   no step failed with an error
+ok   Stop pressed while the batch waited for the lock: nothing saved
+  no page errors
+```
+
+## browser/shortfall.js
+```
+ok   with Deezer failing, the report says requests failed and songs may have been missed
+ok   with nothing failing, the report doesn't mention failures
+  no page errors
+```
+
+## browser/assessment.js
+```
+ok   a round is built from six sets
+ok   it holds songs from A, B, E, controls and probes
+ok   the first song's title is hidden until it's rated
+ok   which method found it isn't shown
+ok   after the fit answer the title shows
+ok   with three answers, Next appears
+ok   the three answers are saved for that song
+ok   before finishing, no results are shown
+ok   rating changed no playlist (songs, states, order, direction)
+ok   the round and its ratings survive a reload
+ok   results appear when complete, with the sources revealed
+ok   a complete round can't be re-rated, and backups carry it
+  no page errors
+```
+
+## The same checks on the code before each fix
+
+- `stop-storage-restore.js` on 1d3ef81 (before the Nov 2026 fixes): late batch saved, banned artist added, stopped fill added a song, half-failed save left half written, restore gave no warning (5 FAIL); localStorage in use (ok).
+- `seeds-and-lock.js` on 6a58c3c: the song table was asked about no starting song, and a batch waiting for the lock was saved after Stop (2 FAIL).
+- `shortfall.js` on 2023c9c: with Deezer blocked the report said "No new songs that fit turned up this time" (1 FAIL).
