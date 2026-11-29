@@ -11,7 +11,7 @@ const { launch, URL: B } = require("./lib.js");
     Catalog.Deezer.track = async () => null;
     Engines.featuresFor = async ts => { ts.forEach(t => { if (t) t.f = { e: (t.t.length % 10) / 10, d: .5, v: .5 }; }); };
   });
-  await stub();
+  if (!process.env.REAL) await stub(); /* REAL=1: real Deezer and sound lookups */
   const before = await page.evaluate(async () => {
     const names = []; for (let i = 0; names.length < 18; i += 7) { const n = await Catalog.SongTable.nameOf(i); if (n && (await Catalog.SongTable.of(n[0], n[1]))) names.push(n); }
     const sets = Array.from({ length: 6 }, (_, s) => ({ name: "Set " + (s + 1), intent: "Test intent " + (s + 1), seeds: names.slice(s * 3, s * 3 + 3).map(([t, a]) => ({ t, a, dz: null, inTable: true })) }));
@@ -25,6 +25,7 @@ const { launch, URL: B } = require("./lib.js");
   const r1 = await page.evaluate(() => { const id = location.hash.split("/")[2], round = AS.rounds.get(id), it = round.items[round.order[0]];
     return { id, n: round.order.length, sets: round.sets.length, title: it.t, body: $("#view").textContent, kinds: [...new Set(Object.values(round.items).flatMap(x => x.from))].sort() }; });
   say("a round is built from six sets", r1.sets === 6 && r1.n >= 6 * 10, { sets: r1.sets, n: r1.n });
+  out.push("  info: " + await page.evaluate(id => { const r = AS.rounds.get(id); return `${r.order.length} songs, built in ${Math.round(r.buildMs / 1000)} s; per set A/B/E, shared A-B, shared A-E, probes: ` + r.sets.map(x => `${x.n.A}/${x.n.B}/${x.n.E} ${x.n.AB} ${x.n.AE} ${x.probeNote || "2 probes"}`).join("; "); }, r1.id));
   say("it holds songs from A, B, E, controls and probes", ["A", "B", "E", "control", "probe"].every(k => r1.kinds.includes(k)), r1.kinds);
   const shot = async n => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/" + n + ".png", fullPage: true }); };
   await shot("1-rating-hidden");
@@ -40,7 +41,7 @@ const { launch, URL: B } = require("./lib.js");
   await page.evaluate(async id => { const round = AS.rounds.get(id); round.order.forEach((k, i) => { if (!Assess.rated(round, k)) Assess.rate(round, k, { fit: [2, 1, 0, -1, -2][i % 5], fam: i % 3 ? "new" : "song", like: (i % 3) - 1 }); }); await asSave(round); render(); }, r1.id);
   const mid = await page.evaluate(() => $("#view").textContent); say("before finishing, no results are shown", !/B − A/.test(mid));
   const after = await page.evaluate(() => JSON.stringify([...S.pls.values()].map(p => [p.id, p.order, Object.entries(p.rels).map(([k, r]) => k + ":" + r.state).sort(), Object.assign({}, p.direction, { exclude: null })]))); say("rating changed no playlist (songs, states, order, direction)", after === before);
-  await page.reload(); await page.waitForSelector(".pl, .empty, main", { timeout: 30000 }); await stub();
+  await page.reload(); await page.waitForSelector(".pl, .empty, main", { timeout: 30000 }); if (!process.env.REAL) await stub();
   await page.evaluate(id => { location.hash = "#/assess/" + id; }, r1.id); await page.waitForSelector("text=Finish and see the results", { timeout: 20000 });
   say("the round and its ratings survive a reload", true);
   await page.click("text=Finish and see the results"); await page.waitForSelector("text=Every song, and who found it", { timeout: 20000 });
