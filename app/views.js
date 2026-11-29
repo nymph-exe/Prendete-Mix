@@ -164,7 +164,7 @@ function defaultModel(p) { return "auto"; }
 function aiCtx(eng) { const p = eng && eng.provider; const a = (p && S.meta.ai[p]) || {}; return { provider: p, model: (eng && eng.model) || "auto", key: a.key || null, models: a.models || [], memo: a.memo || {}, onMemo: memo => { if (S.meta.ai[p]) { S.meta.ai[p].memo = memo; saveMeta().catch(() => {}); } } }; }
 function engineLabel(eng) { if (!eng || eng.mode !== "ai") return "Classic"; const p = Engines.PROVIDERS[eng.provider]; return `AI (${p ? p.label.replace(/ \(.*\)/, "") : "?"}, ${!eng.model || eng.model === "auto" ? "automatic model" : eng.model})`; }
 const CLASSIC_NOTE = "No AI and no key. It finds songs through music databases and what real listeners play together, and learns from every approval and rejection.";
-const CLASSIC_MORE = "It reads descriptions with built-in rules and knows over 2,000 genre names. It starts from a map of about 580 scenes and 11,000 artists, finds songs through Deezer and the listening habits of ListenBrainz users (similar artists for 98,000 artists come built in) and of Last.fm users if you add a Last.fm key in Settings, keeps to your genres with MusicBrainz, Wikidata and Discogs data, listens to song previews to tell the style of artists no database knows yet, checks energy, tempo and mood with ReccoBeats or the preview, and checks the language with LRCLIB lyrics.";
+const CLASSIC_MORE = "It reads descriptions with built-in rules and knows over 2,000 genre names. It starts from a map of about 580 scenes and 11,000 artists, finds songs through Deezer and the listening habits of ListenBrainz users (similar artists for 98,000 artists come built in) and of Last.fm users if you add a Last.fm key in Settings, keeps to your genres with MusicBrainz, Wikidata and Discogs data, listens to song previews to tell the style of artists no database knows yet, checks energy, tempo, key and mood with ReccoBeats or the preview, and checks the language with LRCLIB lyrics. When you give it songs, it compares every pick with them song by song: sound and key, what the lyrics are about, how listeners tag it, and whether it's explicit. Searches ask Deezer, Apple Music and Spotify (if you connect it in Settings) at once and merge what each knows.";
 function enginePicker(eng, onchange) {
   const box = h("div");
   const draw = () => {
@@ -374,13 +374,21 @@ function dirEditor(st, mode, o = {}) {
     };
     const inp = h("input", { type: "search", enterkeyhint: "search", autocomplete: "off", placeholder: "Search a song or an artist", "aria-label": "Search songs and artists", value: st._q || "" });
     const srch = async () => { const q = inp.value.trim(); st._q = q; if (!q) return; st._res = { msg: "Searching…" }; drawRes();
-      let tracks = [], artists = [], msg = "", dzDown = false; try { tracks = await Catalog.Deezer.search(q, 15); } catch { dzDown = true; }
+      /* Deezer, Apple Music and Spotify (when connected) at once, merged into one list of songs */
+      let tracks = [], artists = [], msg = "", down = false; try { tracks = (await Catalog.searchAll(q, 15)).tracks; } catch { down = true; }
       try { artists = await Artists.quick(q, tracks, 3); } catch {}
-      if (!tracks.length) { try { const it = await Catalog.ITunes.search(q, 15); if (it.length && dzDown) msg = "Deezer didn't answer, so these songs are from Apple Music."; tracks = it; } catch {} }
-      if (!tracks.length && !artists.length && dzDown) msg = "Couldn't reach Deezer or Apple Music. Check your connection and try again.";
+      if (!tracks.length && !artists.length && down) msg = "Couldn't reach any music catalog. Check your connection and try again.";
       tracks = Artists.songOrder(q, tracks); tracks.forEach(t => { if (!S.tr.has(t.id)) S.tmp.set(t.id, t); });
       st._res = { tracks, artists: artists.slice(0, 3), msg: msg || (!tracks.length && !artists.length ? "Nothing found. Try other words." : "") }; drawRes(); };
-    root.append(h("form", { class: "field", role: "search", onsubmit: e => { e.preventDefault(); srch(); } }, h("label", { text: mode === "A" ? "Find artists and songs" : "Add songs or artists" }), h("div", { class: "inl" }, inp, btn("Search", "", null, { type: "submit", ic: "search" }))), res, picks);
+    /* the user's own Spotify songs as a list to pick from, each found on Deezer by its ISRC (for its sample and catalog data) */
+    const mine = async (what, label) => { st._q = ""; inp.value = ""; st._res = { msg: `Loading your ${label} from Spotify…` }; drawRes();
+      let sp = []; try { sp = await Spotify[what](); } catch (e) { st._res = { msg: e.status === 403 ? "Spotify refused. Your account must be on the app's user list in the Spotify dashboard." : "Couldn't load them from Spotify. Try again, or connect again in Settings." }; return drawRes(); }
+      const got = await Promise.all(sp.map(async x => { const d = x.isrc ? await Catalog.Deezer.byIsrc(x.isrc) : null; if (!d) return null; d.spid = x.sp; d.spl = x.link; if (x.spx != null) d.spx = x.spx; if (!d.exp && x.exp) d.exp = x.exp; return d; }));
+      const tracks = got.filter(Boolean); tracks.forEach(t => { if (!S.tr.has(t.id)) S.tmp.set(t.id, t); }); const miss = sp.length - tracks.length;
+      st._res = { tracks, artists: [], msg: !sp.length ? "Nothing there yet on your Spotify." : `Your ${label} on Spotify` + (miss ? ` (${plural(miss, "song")} not on Deezer left out)` : "") + "." }; drawRes(); };
+    const spRow = Spotify.ready() ? h("div", { class: "chips wrapc spmine", role: "group", "aria-label": "Your Spotify songs" }, h("span", { class: "small", text: "From your Spotify:" }),
+      [["top", "top songs"], ["saved", "saved songs"], ["recent", "recently played"]].map(([k, l]) => h("button", { class: "chip", type: "button", text: l[0].toUpperCase() + l.slice(1), onclick: () => mine(k, l) }))) : null;
+    root.append(h("form", { class: "field", role: "search", onsubmit: e => { e.preventDefault(); srch(); } }, h("label", { text: mode === "A" ? "Find artists and songs" : "Add songs or artists" }), h("div", { class: "inl" }, inp, btn("Search", "", null, { type: "submit", ic: "search" }))), spRow || "", res, picks);
     const det = h("details", { class: "more" }, h("summary", { text: mode === "A" ? "Genres, mood, rhythm, years and languages (optional)" : "Genres, mood, rhythm, years and languages" }), formEditor(d.form), exBox);
     if (mode !== "A" || st._read) det.open = true; root.append(det);
     drawPicks(); drawRes();
@@ -461,7 +469,8 @@ function vPlaylist(v, r) {
     h("div", { class: "btns", style: "margin-top:2px" },
       pl.status === "COMPLETED" ? btn("Reopen curation", "ghost sm", () => act(() => mutate(pl.id, p => Core.setStatus(p, "IN_PROGRESS")), "Back to In progress. Nothing else changed."), { ic: "undo" })
         : btn("Mark as completed", "ghost sm", () => act(() => mutate(pl.id, p => Core.setStatus(p, "COMPLETED")), "Marked as completed. Everything stays editable."), { ic: "done" }),
-      btn("Export CSV", "ghost sm", () => exportCsv(pl), { ic: "dl" })));
+      btn("Export CSV", "ghost sm", () => exportCsv(pl), { ic: "dl" }),
+      Spotify.ready() ? btn(spSaved(pl.id) ? "Update on Spotify" : "Save to Spotify", "ghost sm", () => saveToSpotify(pl), { ic: "open", disabled: job ? true : null }) : null));
   const base = `#/p/${encodeURIComponent(pl.id)}/`;
   const tab = (k, label, n) => { const a = h("a", { class: "tab", role: "tab", href: base + k, "aria-selected": String(r.tab === k), "aria-label": n != null ? `${label}, ${n}` : label }); if (k === "settings") a.innerHTML = I("tune"); else a.append(h("b", { text: n }), h("span", { text: label })); return a; };
   m.append(h("div", { class: "tabsbar" }, h("div", { class: "tabs", role: "tablist", "aria-label": "Playlist sections" }, tab("playlist", "Playlist", c.approved), tab("recs", "Recommendations", c.pending), tab("rejected", "Rejected", c.rejected), tab("settings", "Playlist settings", null))));
@@ -603,5 +612,19 @@ async function fillFlow(id) {
   const pl = S.pls.get(id); const open = Core.counts(pl).available; if (open <= 0) return;
   const ok = await confirmSheet({ title: `Random fill: ${plural(open, "open spot")}?`, text: "Picks songs that fit this playlist and adds them straight to it, marked Auto-filled. It uses waiting recommendations first and finds new ones if needed. You can remove any of them.", ok: `Fill ${plural(open, "spot")}`, cls: "yel" });
   if (ok) startJob(id, "fill");
+}
+/* the playlist on the user's Spotify: made once (private), then its songs replaced on each update */
+const spSaved = id => ((S.meta.keys.spotify || {}).pls || {})[id] || null;
+async function saveToSpotify(pl) {
+  const list = pl.order.map(getTrack).filter(Boolean); if (!list.length) return toast("The playlist is empty.");
+  const prev = spSaved(pl.id); S.reports.set(pl.id, { text: "Finding the songs on Spotify…" }); render();
+  try {
+    const r = await Spotify.savePlaylist({ name: pl.name, description: "Made with MIXER", tracks: list, id: prev }, msg => { const e = S.reports.get(pl.id); if (e) { e.text = msg; const n = $(".note"); if (n && n.firstChild) n.firstChild.textContent = msg; } });
+    saveTracks(list.filter(t => t.spid));
+    const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: r.id }) }) }); await saveMeta().catch(() => {}); }
+    const miss = r.missing.length ? ` ${plural(r.missing.length, "song")} ${r.missing.length === 1 ? "isn't" : "aren't"} on Spotify: ${r.missing.slice(0, 5).map(t => `“${t.t}”`).join(", ")}${r.missing.length > 5 ? "…" : ""}.` : "";
+    S.reports.set(pl.id, { text: `${prev && r.id === prev ? "Updated" : "Saved"} on Spotify with ${plural(r.added, "song")}.${miss}`, action: h("a", { class: "lnk", href: r.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) });
+  } catch (e) { S.reports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" ? "Spotify signed you out. Connect again in Settings." : e.status === 403 ? "Spotify refused. In development mode your account must be on the app's user list in the Spotify dashboard, with Premium." : (e.message || "Couldn't save to Spotify.") }); }
+  render();
 }
 function exportCsv(pl) { const list = pl.order.map(getTrack).filter(Boolean); if (!list.length) return toast("The playlist is empty."); download((pl.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "playlist") + ".csv", toCsv(list), "text/csv;charset=utf-8"); toast("CSV saved. Import it with TuneMyMusic or Soundiiz."); }

@@ -35,7 +35,7 @@ const plural = (n, w, p) => `${n} ${n === 1 ? w : p || w + "s"}`;
 /* a song's reason for being suggested; older saves can hold "null" where a reason was missing */
 const whyText = w => String(w || "").replace(/^(null|undefined)(,\s*|$)/, "").trim() || null;
 const meta = t => [artistsOf(t.a), t.al, t.y].filter(Boolean).join(" · ");
-const spLink = t => (t.f && t.f.sp) || "https://open.spotify.com/search/" + encodeURIComponent((t.t + " " + Core.firstArtist(t.a)).trim());
+const spLink = t => t.spl || (t.f && t.f.sp) || "https://open.spotify.com/search/" + encodeURIComponent((t.t + " " + Core.firstArtist(t.a)).trim());
 let toastT = 0;
 function toast(msg, ms = 4200, action) {
   const t = $("#toast"); t.replaceChildren(h("span", { text: msg })); if (action) t.append(btn(action.label, "sm", () => { t.hidden = true; clearTimeout(toastT); action.fn(); }));
