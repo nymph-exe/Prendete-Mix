@@ -69,10 +69,10 @@ function vHome(v) {
   const list = all.filter(p => f === "all" || p.status === f);
   if (!list.length) m.append(h("p", { class: "empty", text: all.length ? "No playlists with this status." : "No playlists yet. Create one to start." }));
   const g = h("div", { class: "pls" + (editing ? " editing" : "") });
-  for (const pl of list) { const c = Core.counts(pl); const ds = dirSummary(pl);
+  for (const pl of list) { const c = Core.counts(pl);
     const edb = h("span", { class: "edb", "aria-hidden": "true" }); edb.innerHTML = I("edit");
     g.append(h("a", { class: "pl", href: "#/p/" + encodeURIComponent(pl.id), "data-id": pl.id, draggable: "false" }, h("div", { class: "jig" }, mosaic(pl), edb, h("div", { class: "nm", text: pl.name })), statusPill(pl), /* in edit mode only the cover and the name shake */
-      h("div", { class: "ct", text: `${plural(c.approved, "song")}${c.pending ? `, ${c.pending} waiting` : ""}` }), h("div", { class: "ct", text: ds.slice(0, 72) + (ds.length > 72 ? "…" : "") }))); }
+      h("div", { class: "ct", text: `${plural(c.approved, "song")}${c.pending ? `, ${c.pending} waiting` : ""}` }))); } /* the creative direction steers recommendations; it isn't the playlist's blurb, so the home card leaves it out */
   m.append(g);
   homeGestures(g, list.map(p => p.id), { createRow, editBar });
 }
@@ -326,12 +326,12 @@ function dirEditor(st, mode, o = {}) {
     const stat = h("p", { class: "status", "aria-live": "polite", text: st._msg || "" });
     const readBtn = btn(st._read ? "Read it again" : mode === "B" ? "Read my description" : "Read it", st._read || mode !== "B" ? "ghost" : "red", async () => {
       readBtn.disabled = true; try { const r = await readInto(st, o.engine && o.engine(), t => (stat.textContent = t)); st._read = r; st._msg = ""; } catch (e) { st._msg = e.message || "Couldn't read it. Try again."; } draw(); if (o.onchange) o.onchange(); }, { ic: "spark" });
-    const desc = h("div", {}, h("div", { class: "field" }, h("label", { text: mode === "B" ? "Describe the playlist" : "Description (optional)" }), ta), h("div", { class: "btns" }, readBtn), stat);
+    const desc = h("div", {}, h("div", { class: "field" }, h("label", { text: mode === "B" ? "Describe the playlist" : "Creative direction (optional)" }), ta), h("div", { class: "btns" }, readBtn), stat);
     if (st._read) desc.append(h("div", { class: "read" }, h("h3", { text: "How it was read" }), st._read.summary ? h("p", { text: st._read.summary }) : null,
       st._read.missing.length ? h("p", { class: "small", text: "Couldn't find these in the catalog, so they're left out: " + st._read.missing.join("; ") }) : null,
       (st._read.unchecked || []).length ? h("p", { class: "small", text: "Couldn't reach the catalog to check these, so they aren't added yet: " + st._read.unchecked.join("; ") + ". Check your connection and tap Read it again." }) : null,
       h("p", { class: "small", text: "Everything below was filled in from it. Change anything that's off." })));
-    if (mode === "A") root.append(h("details", { class: "more", open: d.text ? true : null }, h("summary", { text: "Add a description (optional)" }), desc)); else root.append(desc);
+    if (mode === "A") root.append(h("details", { class: "more", open: d.text ? true : null }, h("summary", { text: "Add a creative direction (optional)" }), desc)); else root.append(desc);
     if (mode === "B" && !st._read && !st._manual) { root.append(h("p", { class: "small" }, "Prefer picking things yourself? ", h("button", { class: "lnk", type: "button", text: "Use the form instead", onclick: () => { st._manual = true; draw(); } }))); return; }
     const picks = h("div"), res = h("div");
     /* the picks below and the ✓ marks on the search results show the same choices: every change redraws both */
