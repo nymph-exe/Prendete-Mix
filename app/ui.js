@@ -1,6 +1,6 @@
 /* MIXER (internally the Préndete app) — shared UI: icons, helpers, storage, the single mutation path, sheets, rows, player. */
 "use strict";
-const IC = {play:"M8 5v14l11-7z",pause:"M6 19h4V5H6v14zm8-14v14h4V5h-4z",next:"M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z",prev:"M6 6h2v12H6zm3.5 6l8.5 6V6z",
+const IC = {more:"M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z",play:"M8 5v14l11-7z",pause:"M6 19h4V5H6v14zm8-14v14h4V5h-4z",next:"M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z",prev:"M6 6h2v12H6zm3.5 6l8.5 6V6z",
 check:"M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",x:"M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
 plus:"M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",search:"M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
 back:"M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z",aup:"M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z",adn:"M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z",
@@ -129,6 +129,16 @@ function sheet({ title, cls = "", label, build, onClose }) {
   return api;
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape") { if (sheetStack.length) sheetStack[sheetStack.length - 1].close(null); else if (!$("#npw").hidden) closeNp(); } });
+/* one button for several actions: they open as a list (fewer buttons on screen; every action is still one tap away once open).
+   items: [label, fn, { ic, hint, danger, disabled }], null entries are skipped */
+function menuSheet(title, items) {
+  return sheet({ title, cls: "menu", build: close => [h("div", { class: "mlist", role: "menu" }, items.filter(Boolean).map(([label, fn, o = {}]) => {
+    const b = h("button", { class: "mi" + (o.danger ? " danger" : ""), type: "button", role: "menuitem", disabled: o.disabled ? true : null, onclick: () => { close(); fn(); } });
+    if (o.ic) b.innerHTML = I(o.ic); b.append(h("span", {}, h("b", { text: label }), o.hint ? h("small", { text: o.hint }) : "")); return b; }))] });
+}
+/* the "⋯" next to a song or setting: label is what a screen reader says, title heads the list */
+const moreBtn = (label, title, items) => ibtn("more", label, () => menuSheet(title, typeof items === "function" ? items() : items));
+const openSpotify = t => window.open(spLink(t), "_blank", "noopener,noreferrer");
 function confirmSheet({ title, text, ok = "OK", cls = "red", cancel = "Cancel", extra }) {
   return new Promise(res => sheet({ title, onClose: v => res(!!v), build: close => [
     text ? (typeof text === "string" ? h("p", { class: "lede", text }) : text) : null, extra || null,
@@ -155,17 +165,16 @@ const Q = {};
 /* a song's cover is its play button, everywhere a song is listed */
 function coverBtn(t, q, ctx) { const cv = h("button", { class: "cov", type: "button", "aria-label": "Play sample of " + t.t, onclick: () => togglePlay(t, q, ctx) }, coverEl(t));
   const ov = h("span", { class: "ov" }); ov.innerHTML = I("play", "pi") + '<span class="eq"><i></i><i></i><i></i></span>'; cv.append(ov); return cv; }
+const metaLine = t => [t.y ? String(t.y) : "", langName(t), t.exp === "explicit" ? "Explicit" : t.exp === "clean" ? "Clean" : ""].filter(Boolean).join(" · ");
 function trackRow(t, o = {}) {
   const row = h("div", { class: "row" + (o.sel ? " sel" : ""), "data-k": t.id });
   if (o.sel) { const cb = h("input", { type: "checkbox", class: "ckb", "aria-label": "Select " + t.t }); cb.checked = !!o.sel.checked; cb.onchange = () => o.sel.onchange(cb.checked); row.append(cb); }
   const cv = coverBtn(t, o.q, o.ctx);
-  const tx = h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) }));
+  const meta = metaLine(t), tx = h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) }), meta ? h("div", { class: "m m2", text: meta }) : "");
   if (whyText(o.why)) tx.append(h("div", { class: "why", text: whyText(o.why) }));
   if (o.fb) tx.append(h("div", { class: "fb", text: o.fb }));
-  const tags = h("div", { class: "tags" }); (o.tags || []).forEach(x => tags.append(x.nodeType ? x : h("span", { class: "tag " + (x.c || ""), text: x.t })));
-  if (t.y) tags.append(h("span", { class: "tag", text: String(t.y) })); const ln = langName(t); if (ln) tags.append(h("span", { class: "tag", text: ln }));
-  if (t.exp) tags.append(h("span", { class: "tag", text: t.exp === "explicit" ? "Explicit" : "Clean" }));
-  tags.append(h("a", { class: "lnk", href: spLink(t), target: "_blank", rel: "noopener noreferrer", text: "Spotify ↗" })); tx.append(tags);
+  /* year, language and explicit as one quiet line; chips only for a song's status on this playlist (Must include, Auto-filled…) */
+  if ((o.tags || []).length) { const tags = h("div", { class: "tags" }); o.tags.forEach(x => tags.append(x.nodeType ? x : h("span", { class: "tag " + (x.c || ""), text: x.t }))); tx.append(tags); }
   if (o.below) tx.append(h("div", { class: "btns", style: "margin:8px 0 0" }, o.below));
   row.append(cv, tx, h("div", { class: "acts" }, o.acts || []));
   if (P.k === t.id) { row.classList.add("cur"); if (!A.paused && !P.loading) row.classList.add("playing"); }

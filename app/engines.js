@@ -366,9 +366,9 @@ const FX = k => t => (t.f && !t.f.none && t.f[k] != null && !isNaN(t.f[k]) ? t.f
 const DIR_TRAITS = [
   { k: "e", w: .14, tol: .15, hi: "high energy", lo: "low energy", more: "more energy", less: "less energy", get: FX("e") },
   { k: "d", w: .1, tol: .15, hi: "danceable", lo: "not for dancing", more: "more danceable", less: "less danceable", get: FX("d") },
-  { k: "v", w: .12, tol: .2, hi: "upbeat", lo: "dark", more: "more upbeat", less: "darker", get: FX("v") },
+  { k: "v", w: .12, tol: .2, hi: "upbeat", lo: "moody", more: "more upbeat", less: "moodier", get: FX("v") },
   { k: "ac", w: .06, tol: .25, hi: "acoustic", lo: "produced", more: "more acoustic", less: "more produced", get: FX("ac") },
-  { k: "sc", w: .06, tol: .15, hi: "rapped", lo: "sung", more: "rapped", less: "sung", get: t => { const x = FX("sc")(t); return x == null ? null : Math.min(x, .6) / .6; } },
+  { k: "sc", w: .06, tol: .15, hi: "rapped", lo: "sung", more: "more rapped", less: "more sung", get: t => { const x = FX("sc")(t); return x == null ? null : Math.min(x, .6) / .6; } },
   { k: "bpm", w: .04, tol: .15, hi: "fast", lo: "slow", more: "faster", less: "slower", get: t => fold2(FX("bpm")(t)) },
   { k: "m", w: .03, tol: .5, hi: "major key", lo: "minor key", more: "major key", less: "minor key", get: FX("m") },
   ...Object.keys(TH_LABEL).map(k => ({ k: "th:" + k, w: .05, tol: .25, hi: TH_LABEL[k], lo: null, more: "more " + TH_LABEL[k].replace(/^about /, "about "), less: "less " + TH_LABEL[k], theme: true, get: t => (t.th ? t.th[k] || 0 : null) })),
@@ -1129,9 +1129,9 @@ async function classicRun(ctx, opt) {
     for (const x of okd) { if (keep.length >= room) break; const a = primary(x.t); if ((per.get(a) || 0) >= capOf(x.t) || (inPl.get(a) || 0) + (per.get(a) || 0) >= plCap) continue; per.set(a, (per.get(a) || 0) + 1); keep.push(x); }
     if (!keep.length) return;
     /* the reason: where the song was found, then what it continues of the starting songs and where it differs (from the stored comparison only) */
-    const dirWhy = t => { const d = t._dir; if (!d) return null; const a = d.cont.length ? "continues: " + d.cont.join(", ") : "", b = d.diff.length ? "differs: " + d.diff.join(", ") : "";
-      return [a, b].filter(Boolean).join("; ") || null; };
-    const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f); return { t: x.t, why: [x.why, dw || v].filter(Boolean).join(dw ? ". " : ", ").replace(/^c/, "C") || null }; })); /* a pick with no reason used to read "null" */
+    const dirWhy = t => { const d = t._dir; if (!d) return null;
+      return [d.cont.length ? `Shares: ${d.cont.join(", ")}.` : "", d.diff.length ? `Differs: ${d.diff.join(", ")}.` : ""].filter(Boolean).join(" ") || null; };
+    const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f); return { t: x.t, why: dw ? [x.why ? x.why.replace(/\.?$/, ".") : "", dw].filter(Boolean).join(" ") : [x.why, v].filter(Boolean).join(", ") || null }; })); /* a pick with no reason used to read "null" */
     found += r.added; keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { inPl.set(primary(x.t), (inPl.get(primary(x.t)) || 0) + 1); if (x.wi >= 0) WC[x.wi] = (WC[x.wi] || 0) + 1; } });
   };
   const deep = tr => (P.R.avoidHits ? tr.slice().sort((a, b) => Math.abs((a.rank || 0) - 300000) - Math.abs((b.rank || 0) - 300000)) : tr);
