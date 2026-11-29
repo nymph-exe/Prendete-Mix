@@ -11,6 +11,17 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ content: /audio-features/.test(u) ? [{ isrc: "I0", energy: .7 }] : [] }) }; };
   const isrcs = Array.from({ length: 45 }, (_, i) => "I" + i); const rb = await Cat.ReccoBeats.features(isrcs); globalThis.fetch = realFetch;
   ok("ReccoBeats: songs in the answered request are 'checked', the failed request's aren't", rb.checked.has("I0") && rb.checked.has("I39") && !rb.checked.has("I40") && rb.get("I0").e === .7, [...rb.checked].length);
+  /* the song-level sources (song table, ListenBrainz and Last.fm song similarity) start from every starting song, then the approvals.
+     The Nov 2026 shuffle fix wrote shuffle(...list): with no approvals it threw (and the error was swallowed, so those sources gave
+     nothing), with approvals it used only the first one */
+  { const r = i => ({ id: "r" + i }), m = i => ({ id: "m" + i }), P = (refs, manual) => ({ refs, ev: { manual } });
+    const a = E.seedSongs(P([r(1), r(2)], []), 12); ok("starting songs only: all of them are used", a.map(t => t.id).join() === "r1,r2", a);
+    const b = E.seedSongs(P([], [m(1), m(2), m(3)]), 12); ok("approvals only: all of them are used", b.map(t => t.id).sort().join() === "m1,m2,m3", b);
+    const c = E.seedSongs(P([r(1)], [m(1), m(2), m(3)]), 12); ok("both: starting songs first, then every approval", c.length === 4 && c[0].id === "r1" && c.slice(1).map(t => t.id).sort().join() === "m1,m2,m3", c);
+    const d = E.seedSongs(P([r(1), r(2)], Array.from({ length: 20 }, (_, i) => m(i))), 6); ok("the limit holds", d.length === 6 && d[0].id === "r1" && d[1].id === "r2", d.length);
+    const man = [m(1), m(2)], before = man.map(t => t.id).join(); E.seedSongs(P([], man), 12); ok("the playlist's own list isn't reordered", man.map(t => t.id).join() === before, man);
+    let firsts = new Map(); for (let i = 0; i < 4000; i++) { const x = E.seedSongs(P([], [m(0), m(1), m(2), m(3)]), 1)[0].id; firsts.set(x, (firsts.get(x) || 0) + 1); }
+    ok("with a limit, every approval gets its turn (each first about 25% of the time)", [...firsts.values()].every(v => v > 850 && v < 1150), [...firsts]); }
   /* audio features */
   let saved = []; const save = l => saved.push(...l.map(t => t.id));
   Cat.ReccoBeats.features = async () => { const m = new Map(); m.checked = new Set(); return m; }; /* every request failed */

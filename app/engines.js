@@ -36,6 +36,10 @@ const bpmOf = b => (b == null ? null : b > 165 ? b / 2 : b < 68 ? b * 2 : b);
 const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 /* a fair shuffle (Fisher–Yates), in place. Sorting with a random comparator isn't one: the first of 12 items came first 17% of the time, not 8% */
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+/* the songs the song-level sources start from: every starting song first, then approvals in random order */
+const seedSongs = (P, n) => [...P.refs, ...shuffle(P.ev.manual.slice())].slice(0, n);
+/* a step that fails says so in the console instead of vanishing (the run carries on without it) */
+const stepFailed = name => e => { try { console.warn("MIXER: the " + name + " step failed:", (e && e.message) || e); } catch {} };
 const primary = t => Core.norm(Core.firstArtist(t.a));
 /* written rejection feedback counts like the matching preset reason (REC-004) */
 const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|needs? more (?:energy|punch)|punch|aburrid|suave|tranquil|apagad)/i, "Too mellow"], [/\b(too slow|slow|lent[oa])\b/i, "Too slow"],
@@ -936,29 +940,29 @@ async function classicRun(ctx, opt) {
       t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
   const tableJob = (async () => {
-    const songs = [...P.refs, shuffle(...P.ev.manual.slice())].slice(0, 12); if (!songs.length || stop()) return;
+    const songs = seedSongs(P, 12); if (!songs.length || stop()) return;
     await Promise.all(songs.map(async t => { const r = await Cat.SongTable.of(t.t, t.a).catch(() => null); if (r && r.similar.length) noteList(r.similar, t, "table", 40); }));
-  })().catch(() => {});
+  })().catch(stepFailed("song table"));
   const recJob = (async () => {
-    const songs = [...P.refs, shuffle(...P.ev.manual.slice())].slice(0, 6); if (!songs.length || stop()) return;
+    const songs = seedSongs(P, 6); if (!songs.length || stop()) return;
     const m = await Cat.LB.lookup(songs); const agg = new Map();
     await Promise.all(songs.map(async t => { const v = m.get(t.id); if (!v) return; const sim = await Cat.LB.similar(v.rec, Cat.LB.ALG[1]);
       noteList(sim, t, "lb");
       sim.slice(0, 30).forEach((x, i) => { const n = firstName(x.a); if (!n || nameOk(n, Core.firstArtist(t.a))) return; const g = agg.get(n) || { n, s: 0, from: t }; g.s += 1 / (1 + i * .08); agg.set(n, g); }); }));
     const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 14);
     await Promise.all(top.map(async g => { if (stop()) return; try { const a = await idByName(g.n, 300); if (a) addC(a.id, a.name, base * .5 * g.s / top[0].s, Core.firstArtist(g.from.a), "lbrec", .45, g.from.t, a.fans); } catch {} }));
-  })().catch(() => {});
+  })().catch(stepFailed("ListenBrainz song"));
   /* Last.fm (only with the user's key): artists its listeners play alongside the starting artists, and alongside the starting songs */
   const lfmJob = (async () => { const LF = Cat.LastFm; if (!LF || !LF.key() || stop()) return;
     await Promise.all(seeds.slice(0, seeds.length >= 16 ? 8 : 5).map(async (s, i) => { if (stop()) return; const sim = await LF.similarArtists(s.name, i < 4 ? 15 : 8).catch(() => []); const max = Math.max(...sim.map(x => x.score), 1e-6);
       await Promise.all(sim.map(async x => { if (stop() || P.avoid.has(Core.norm(x.name))) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .7 * (x.score / max), s.name, "lfm", seedSF(s), null, a.fans); } catch {} })); }));
-    const songs = [...P.refs, shuffle(...P.ev.manual.slice())].slice(0, 4); const agg = new Map();
+    const songs = seedSongs(P, 4); const agg = new Map();
     await Promise.all(songs.map(async t => { if (stop()) return; const sim = await LF.similarTracks(t.t, Core.firstArtist(t.a), 30).catch(() => []);
       noteList(sim, t, "lfm");
       sim.forEach((x, i) => { const n = firstName(x.a); if (!n || nameOk(n, Core.firstArtist(t.a))) return; const g = agg.get(n) || { n, s: 0, from: t }; g.s += (x.score || .5) / (1 + i * .05); agg.set(n, g); }); }));
     const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 12);
     await Promise.all(top.map(async g => { if (stop()) return; try { const a = await idByName(g.n, 300); if (a) addC(a.id, a.name, base * .45 * g.s / top[0].s, Core.firstArtist(g.from.a), "lfmrec", .45, g.from.t, a.fans); } catch {} }));
-  })().catch(() => {});
+  })().catch(stepFailed("Last.fm"));
   // the style itself: songs carrying the requested genre tag on ListenBrainz → their artists (a deep-cuts window when hits are unwanted)
   /* no style named but a mood is: listeners' own mood tags on ListenBrainz ("sad", "melancholic") find songs that really have that mood */
   const MOOD_TAGS = { Sad: ["sad", "melancholic"], Chill: ["chill", "chillout"], Romantic: ["love songs", "ballad"], Dark: ["dark"], "Feel-good": ["happy", "feel good"], Hype: ["energetic"], Sensual: ["sensual", "sexy"], Workout: ["energetic"], Focus: ["instrumental", "study"] };
@@ -1515,7 +1519,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, shuffle, neutralRej, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, shuffle, seedSongs, neutralRej, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
