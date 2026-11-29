@@ -94,7 +94,8 @@ function saveDirection(id, st) {
       const j = S.jobs.get(id); if (j) j.stop = true;
       const r = await act(() => mutate(id, p => apply(p, true), { tracks }), "Curation reset. Tap Recalibrate when you want fresh recommendations.");
       if (r === undefined) { S.snaps.delete(id); DB.tx([{ store: "kv", key: "snap:" + id, del: true }]).catch(() => {}); } render();
-    }), btn("Keep curation and save", "red", () => { close(); act(() => mutate(id, p => apply(p, false), { tracks }), "Direction saved. Your curation is unchanged.").then(() => render()); }, { autofocus: true }))] });
+    }), btn("Keep curation and save", "red", () => { close(); const j = S.jobs.get(id); if (j) j.stop = true; /* a run in progress was using the old direction */
+      act(() => mutate(id, p => apply(p, false), { tracks }), j ? "Direction saved; the run in progress was stopped because it used the old direction. Tap Recalibrate to use the new one." : "Direction saved. Your curation is unchanged.").then(() => render()); }, { autofocus: true }))] });
 }
 async function undoReset(id) {
   const snap = S.snaps.get(id); if (!snap) return;
@@ -239,7 +240,11 @@ async function restoreBackup(file) {
   try { data.playlists.forEach(Core.checkShape); } catch (e) { return toast(`The backup is damaged: ${e.code === "SHAPE" ? e.message : String(e.message || e).replace(/\.$/, "").toLowerCase()}. Nothing changed.`); }
   if (new Set(data.playlists.map(p => p.id)).size !== data.playlists.length) return toast("The backup is damaged: two playlists in it share an ID. Nothing changed.");
   const when = Number.isFinite(new Date(data.at).getTime()) ? new Date(data.at).toLocaleString() : "an unknown date";
-  const ok = await confirmSheet({ title: "Restore this backup?", text: `Replaces everything in this browser with the backup from ${when}: ${plural(data.playlists.length, "playlist")}. Your AI keys stay.`, ok: "Replace with backup" }); if (!ok) return;
+  /* every song a playlist mentions should come with its details; ones that don't would be missing from the restored playlists */
+  const have = new Set((Array.isArray(data.tracks) ? data.tracks : []).map(t => t && t.id)), gone = new Set();
+  for (const p of data.playlists) for (const k of Object.keys(p.rels || {})) if (!have.has(k) && !S.tr.has(k)) gone.add(k);
+  const warn = gone.size ? ` ${plural(gone.size, "song")} in it ${gone.size === 1 ? "has" : "have"} no details saved and won't show up.` : "";
+  const ok = await confirmSheet({ title: "Restore this backup?", text: `Replaces everything in this browser with the backup from ${when}: ${plural(data.playlists.length, "playlist")}. Your AI keys stay.${warn}`, ok: "Replace with backup" }); if (!ok) return;
   for (const j of S.jobs.values()) j.stop = true;
   data.tracks = (Array.isArray(data.tracks) ? data.tracks : []).map(Core.checkTrack).filter(Boolean);
   data.snaps = (Array.isArray(data.snaps) ? data.snaps : []).filter(x => Array.isArray(x) && typeof x[0] === "string" && data.playlists.some(p => p.id === x[0])).filter(([, v]) => { try { Core.checkShape(v); return true; } catch { return false; } });
@@ -284,9 +289,11 @@ async function startJob(id, kind) {
       const slots = Core.counts(S.pls.get(id)).available;
       const r = await eng.impl.fill(ctx, slots, { onProgress: say, stopped: ctx.stopped });
       if (!S.pls.has(id)) return;
+      if (job.stop) { report(id, "Stopped. Nothing was added."); return; } /* Random fill approves songs: stopping it means none */
       const why = new Map(r.fresh.map(x => [x.t.id, x.why])); const fresh = new Map(r.fresh.map(x => [x.t.id, x.t]));
       const gt = x => getTrack(x) || fresh.get(x);
-      const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.concat(r.fresh.map(x => ({ id: x.t.id, isNew: true }))), gt); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
+      const ok = (p, x) => Engines.allowedNow(gt(x), p, S.meta.never, gt);
+      const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.filter(x => ok(p, x.id)).concat(r.fresh.filter(x => ok(p, x.t.id)).map(x => ({ id: x.t.id, isNew: true }))), gt); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
         { epoch: job.epoch, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true });
       const left = Core.counts(S.pls.get(id)).available;
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
@@ -296,8 +303,9 @@ async function startJob(id, kind) {
       const batchId = "b" + Date.now().toString(36); const target = targetFor(S.pls.get(id));
       const r = await eng.impl.generate(ctx, { target, onProgress: say, stopped: ctx.stopped,
         onBatch: async list => {
+          if (job.stop) return { added: 0, addedIds: [] }; /* after Stop, results still on their way aren't saved */
           const nt = new Map(list.map(x => [x.t.id, x])); const gt = x => getTrack(x) || (nt.get(x) && nt.get(x).t);
-          const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t), { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
+          const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.allowedNow(t, p, S.meta.never, gt)), { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
             { epoch: job.epoch, tracks: a => a.added.map(x => nt.get(x).t) });
           job.found += res.added.length; return { added: res.added.length, addedIds: res.added };
         } });
@@ -322,12 +330,11 @@ async function startJob(id, kind) {
 }
 
 /* ---------- quiet background job: language tags for songs already in playlists (lyrics via LRCLIB) ---------- */
-/* "Never suggest" lists from before artist IDs. Once: the Settings list keeps only DaBaby (asked for on
-   24 Nov 2026). Then plain names are linked to a real artist when one is the clear answer; the rest stay
-   plain (exact full-name match only) and the editor offers "Choose the artist". */
+/* "Never suggest" lists from before artist IDs: plain names are linked to a real artist when one is the clear answer; the rest stay
+   plain (exact full-name match only) and the editor offers "Choose the artist". Every entry is kept. */
 async function upgradeBans() {
   const key = e => Core.norm(Artists.nameOf(e)).replace(/\s+/g, "");
-  if (!S.meta.bansV2) { const keep = S.meta.never.filter(e => key(e) === "dababy"); S.meta.never.splice(0, S.meta.never.length, ...keep); S.meta.bansV2 = 1; await saveMeta().catch(() => {}); if (S.route && S.route.v === "settings" && !typing()) render(); }
+  if (!S.meta.bansV2) { S.meta.bansV2 = 1; await saveMeta().catch(() => {}); }
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   const tried = new Map(); const linkOf = async n => { const k = key(n); if (!tried.has(k)) tried.set(k, await Artists.link(Artists.nameOf(n)).catch(() => null)); return tried.get(k); };
   for (const n of (S.meta.never || []).filter(e => !Artists.isLinked(e))) { const e = await linkOf(n); if (!e) continue; const i = S.meta.never.indexOf(n); if (i >= 0) { S.meta.never[i] = e; await saveMeta().catch(() => {}); } }

@@ -403,7 +403,7 @@ function dirEditor(st, mode, o = {}) {
     /* the user's own Spotify songs as a list to pick from, each found on Deezer by its ISRC (for its sample and catalog data) */
     const mine = async (what, label) => { st._q = ""; inp.value = ""; st._res = { msg: `Loading your ${label} from Spotify…` }; drawRes();
       let sp = []; try { sp = await Spotify[what](); } catch (e) { st._res = { msg: e.status === 403 ? "Spotify refused. Your account must be on the app's user list in the Spotify dashboard." : "Couldn't load them from Spotify. Try again, or connect again in Settings." }; return drawRes(); }
-      const got = await Promise.all(sp.map(async x => { const d = x.isrc ? await Catalog.Deezer.byIsrc(x.isrc) : null; if (!d) return null; d.spid = x.sp; d.spl = x.link; if (x.spx != null) d.spx = x.spx; if (!d.exp && x.exp) d.exp = x.exp; return d; }));
+      const got = await Promise.all(sp.map(async x => { const d = x.isrc ? await Catalog.Deezer.byIsrc(x.isrc) : null; if (!d) return null; d.spid = x.sp; d.spl = x.link; d.spv = 2; /* found by ISRC: the same recording */ if (x.spx != null) d.spx = x.spx; if (!d.exp && x.exp) d.exp = x.exp; return d; }));
       const tracks = got.filter(Boolean); tracks.forEach(t => { if (!S.tr.has(t.id)) S.tmp.set(t.id, t); }); const miss = sp.length - tracks.length;
       st._res = { tracks, artists: [], msg: !sp.length ? "Nothing there yet on your Spotify." : `Your ${label} on Spotify` + (miss ? ` (${plural(miss, "song")} not on Deezer left out)` : "") + "." }; drawRes(); };
     const spRow = Spotify.ready() ? h("div", { class: "chips wrapc spmine", role: "group", "aria-label": "Your Spotify songs" }, h("span", { class: "small", text: "From your Spotify:" }),
@@ -648,7 +648,11 @@ async function saveToSpotify(pl) {
     const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: r.id }) }) }); await saveMeta().catch(() => {}); }
     const miss = r.missing.length ? ` ${plural(r.missing.length, "song")} ${r.missing.length === 1 ? "isn't" : "aren't"} on Spotify: ${r.missing.slice(0, 5).map(t => `“${t.t}”`).join(", ")}${r.missing.length > 5 ? "…" : ""}.` : "";
     S.reports.set(pl.id, { text: `${prev && r.id === prev ? "Updated" : "Saved"} on Spotify with ${plural(r.added, "song")}.${miss}`, action: h("a", { class: "lnk", href: r.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) });
-  } catch (e) { S.reports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" ? "Spotify signed you out. Connect again in Settings." : e.status === 403 ? "Spotify refused. In development mode your account must be on the app's user list in the Spotify dashboard, with Premium." : (e.message || "Couldn't save to Spotify.") }); }
+  } catch (e) {
+    /* it stopped after making or changing the playlist: remember which one, so trying again updates it instead of making another */
+    if (e.pid) { const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: e.pid }) }) }); await saveMeta().catch(() => {}); }
+      S.reports.set(pl.id, { err: true, text: `Spotify stopped answering after ${plural(e.added, "song")} of ${e.total}, so the playlist there is incomplete. Tap Update on Spotify to finish it.`, action: h("a", { class: "lnk", href: e.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) }); render(); return; }
+    S.reports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" ? "Spotify signed you out. Connect again in Settings." : e.status === 403 ? "Spotify refused. In development mode your account must be on the app's user list in the Spotify dashboard, with Premium." : (e.message || "Couldn't save to Spotify.") }); }
   render();
 }
 function exportCsv(pl) { const list = pl.order.map(getTrack).filter(Boolean); if (!list.length) return toast("The playlist is empty."); download((pl.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "playlist") + ".csv", toCsv(list), "text/csv;charset=utf-8"); toast("CSV saved. Import it with TuneMyMusic or Soundiiz."); }

@@ -35,7 +35,7 @@ async function getJSON(url, opt = {}, timeout = 15000) {
 const SETTINGS = { country: "us" };
 
 /* ---------- matching ---------- */
-const mnorm = s => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\((feat|ft|with)[^)]*\)|\[[^\]]*\]/g, " ").replace(/\s(feat|ft)\.?\s.*$/, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+const mnorm = s => Core.fold(s).replace(/\((feat|ft|with)[^)]*\)|\[[^\]]*\]/g, " ").replace(/\s(feat|ft)\.?\s.*$/, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim(); /* any script, as Core.norm */
 function lev(a, b) { if (Math.abs(a.length - b.length) > 2) return 9; const d = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } } return d[b.length]; }
 /* Same song: title equal after normalizing (spacing/punctuation ignored), or a one-letter typo (two for long titles)
@@ -217,18 +217,19 @@ const LB = {
   /* tracks → Map(track.id → {rec, artists}) ; tries the first artist, then the full credit */
   async lookup(tracks) {
     for (const t of tracks) if (t && !t.mbid && t.id) { const c = MBIDS.get(t.id); if (c) { t.mbid = c[0]; t.ambids = c[1] || []; } }
-    const out = new Map(); const todo = tracks.filter(t => t && t.t && t.a && !t.mbid);
+    const out = new Map(); const todo = tracks.filter(t => t && t.t && t.a && !t.mbid); out.failed = new Set(); /* ids whose request failed */
     for (const t of tracks) if (t && t.mbid) out.set(t.id, { rec: t.mbid, artists: t.ambids || [] });
     const title = t => String(t.t).replace(/\s*[\(\[](feat|ft|with)\.?\s[^\)\]]*[\)\]]/ig, "").trim();
     for (const pass of [t => Core.firstArtist(t.a), t => String(t.a).split(/;\s*/).join(" & ")]) {
       const left = todo.filter(t => !out.has(t.id)); if (!left.length) break;
       for (let i = 0; i < left.length; i += 40) {
         const chunk = left.slice(i, i + 40);
-        let res = []; try { res = await lbxLimit(() => postJSON(`${LBX}/acr-lookup/json`, chunk.map(t => ({ artist_credit_name: pass(t), recording_name: title(t) })))); } catch { continue; }
+        let res = []; try { res = await lbxLimit(() => postJSON(`${LBX}/acr-lookup/json`, chunk.map(t => ({ artist_credit_name: pass(t), recording_name: title(t) })))); } catch { chunk.forEach(t => out.failed.add(t.id)); continue; }
         for (const r of res || []) { const t = chunk[r.index]; if (t && r.recording_mbid) { out.set(t.id, { rec: r.recording_mbid, artists: r.artist_mbids || [] }); t.mbid = r.recording_mbid; t.ambids = r.artist_mbids || []; if (t.id) MBIDS.set(t.id, [t.mbid, t.ambids]); } }
       }
       if (pass === undefined) break;
     }
+    for (const id of out.failed) if (out.has(id)) out.failed.delete(id);
     return out;
   },
   /* one seed recording → similar recordings [{rec, t, a, score}] */
@@ -238,12 +239,12 @@ const LB = {
   },
   /* recordings → Map(rec → {tag: weight}) ; weights mix recording-, release- and artist-level tags */
   async tags(recs, { own = false } = {}) {
-    const out = new Map(); const list = [...new Set(recs.filter(Boolean))];
+    const out = new Map(); const list = [...new Set(recs.filter(Boolean))]; out.failed = new Set();
     for (let i = 0; i < list.length; i += 50) {
-      let res = []; try { res = await lbxLimit(() => postJSON(`${LBX}/bulk-tag-lookup/json`, list.slice(i, i + 50).map(r => ({ recording_mbid: r })))); } catch { continue; }
+      let res = []; try { res = await lbxLimit(() => postJSON(`${LBX}/bulk-tag-lookup/json`, list.slice(i, i + 50).map(r => ({ recording_mbid: r })))); } catch { list.slice(i, i + 50).forEach(r => out.failed.add(r)); continue; }
       for (const r of res || []) { if (own && r.source === "artist") continue; const m = out.get(r.recording_mbid) || {}; const w = (r.source === "recording" ? 1.5 : r.source === "release-group" ? 1.2 : 1) * Math.log2(1 + (r.tag_count || 1)); const tg = String(r.tag || "").toLowerCase().trim(); if (tg) m[tg] = (m[tg] || 0) + w; out.set(r.recording_mbid, m); }
     }
-    for (const r of list) if (!out.has(r)) out.set(r, {});
+    for (const r of list) if (!out.has(r) && !out.failed.has(r)) out.set(r, {});
     return out;
   },
   /* songs carrying a tag; popularity percentile window controls hits vs deep cuts */
@@ -346,12 +347,13 @@ const Wikidata = {
 const rbLimit = pacer(4);
 const ReccoBeats = {
   async features(isrcs) {
-    const out = new Map(); const list = [...new Set(isrcs.filter(Boolean))];
+    const out = new Map(); const list = [...new Set(isrcs.filter(Boolean))]; out.checked = new Set(); /* ISRCs whose request answered */
     for (let i = 0; i < list.length; i += 40) {
       const ids = list.slice(i, i + 40).join(",");
       const [f, t] = await Promise.all([
         rbLimit(() => getJSON(`https://api.reccobeats.com/v1/audio-features?ids=${ids}`)).catch(() => null),
         rbLimit(() => getJSON(`https://api.reccobeats.com/v1/track?ids=${ids}`)).catch(() => null)]);
+      if (f) list.slice(i, i + 40).forEach(x => out.checked.add(x));
       for (const x of (f && f.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { e: x.energy, d: x.danceability, v: x.valence, bpm: x.tempo, ac: x.acousticness, ins: x.instrumentalness, sc: x.speechiness, k: x.key, m: x.mode, ld: x.loudness, sp: https(x.href) }));
       for (const x of (t && t.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { pop: x.popularity, sp: https(x.href) || (out.get(x.isrc) || {}).sp }));
     }
@@ -365,16 +367,22 @@ const ReccoBeats = {
    explicit flags, and songs only Spotify found are looked up on Deezer by ISRC. One song = same title and lead artist (and version). */
 const SP = () => G.Spotify || null;
 const songKey = t => Core.norm(Core.baseTitle ? Core.baseTitle(t.t) || t.t : t.t) + "|" + Core.norm(Core.firstArtist(t.a)) + "|" + Core.versionTags(t.t).join(",");
+/* same title, artist and version can still be two recordings: an explicit and a clean edit, or two cuts minutes apart. Those stay apart,
+   so a clean edit's Spotify link or ISRC never ends up on the explicit song */
+const clash = (a, b) => { const ea = Core.explicitClass(a) || (a.spx === 1 ? "explicit" : ""), eb = Core.explicitClass(b) || (b.spx === 1 ? "explicit" : "");
+  if (ea && eb && ea !== eb) return true; if ((ea === "clean" && b.spx === 1) || (eb === "clean" && a.spx === 1)) return true;
+  return !!(a.dur && b.dur && Math.abs(a.dur - b.dur) > 6) || !!(a.isrc && b.isrc && a.isrc !== b.isrc && a.dur && b.dur && Math.abs(a.dur - b.dur) > 2); };
 function mergeInto(base, x) { if (!base.isrc && x.isrc) base.isrc = x.isrc; if (!base.exp && x.exp) base.exp = x.exp; if (x.spx != null && base.spx == null) base.spx = x.spx; if (!base.prev && x.prev) { base.prev = x.prev; base.prevAt = Date.now(); }
-  if (!base.cov && x.cov) base.cov = x.cov; if (x.it && !base.it) { base.it = x.it; base.am = x.link; } if (x.sp && !base.spid) { base.spid = x.sp; base.spl = x.link; } return base; }
+  if (!base.cov && x.cov) base.cov = x.cov; if (x.it && !base.it) { base.it = x.it; base.am = x.link; } if (x.sp && !base.spid) { base.spid = x.sp; base.spl = x.link; base.spv = 2; } return base; } /* spv 2: matched under the exact rules */
 async function searchAll(q, limit = 15) {
   const sp = SP(); const [dzr, itr, spr] = await Promise.all([Deezer.search(q, limit).catch(() => null), ITunes.search(q, limit).catch(() => null), sp && sp.ready() ? sp.searchTracks(q, 10).catch(() => null) : null]);
   if (dzr === null && itr === null && !spr) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; }
-  const out = [], by = new Map(); const put = t => { const k = songKey(t); const have = by.get(k); if (have) return mergeInto(have, t); by.set(k, t); out.push(t); return t; };
+  const out = [], by = new Map(); const twin = t => (by.get(songKey(t)) || []).find(x => !clash(x, t)) || null;
+  const put = t => { const have = twin(t); if (have) return mergeInto(have, t); const k = songKey(t); by.set(k, (by.get(k) || []).concat([t])); out.push(t); return t; };
   (dzr || []).forEach(put);
   let extra = dzr && dzr.length ? 5 : limit; /* songs Deezer doesn't carry: a few, after Deezer's, so Apple's versions don't crowd the list */
-  (itr || []).forEach(t => { const k = songKey(t); if (by.has(k)) mergeInto(by.get(k), t); else if (extra-- > 0) put(t); });
-  const spOnly = []; (spr || []).forEach(t => { const k = songKey(t); if (by.has(k)) mergeInto(by.get(k), t); else spOnly.push(t); });
+  (itr || []).forEach(t => { const have = twin(t); if (have) mergeInto(have, t); else if (extra-- > 0) put(t); });
+  const spOnly = []; (spr || []).forEach(t => { const have = twin(t); if (have) mergeInto(have, t); else spOnly.push(t); });
   /* songs only Spotify found: the same recording on Deezer by its ISRC, so it can be played and saved like any other */
   await Promise.all(spOnly.slice(0, 5).map(async x => { if (!x.isrc) return; const d = await Deezer.byIsrc(x.isrc); if (d) put(mergeInto(d, x)); }));
   return { tracks: out, from: { deezer: dzr !== null, apple: itr !== null, spotify: !!spr } };
@@ -518,7 +526,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { SongTable, searchAll, songKey, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

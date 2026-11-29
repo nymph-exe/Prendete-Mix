@@ -11,7 +11,7 @@ const ID = "0123456789abcdef0123456789abcdef";
 const calls = []; let tokN = 0, rotateBad = false, refuse429 = 1;
 const reply = (status, body, hdr = {}) => ({ ok: status < 400, status, headers: { get: k => hdr[k] || null }, json: async () => body });
 const T = (id, name, artist, isrc, explicit, ms = 200000) => ({ id, name, artists: [{ id: "a" + id, name: artist }], external_ids: { isrc }, explicit, duration_ms: ms, album: { name: "Al", release_date: "2019-02-08", images: [{ url: "https://i/" + id }] }, external_urls: { spotify: "https://open.spotify.com/track/" + id } });
-globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({ u, o });
+globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({ u, o }); if (globalThis.__hook) { const h = globalThis.__hook(u, o); if (h) return h; }
   if (u.pathname === "/api/token") { const b = new URLSearchParams(o.body);
     if (b.get("grant_type") === "authorization_code") return b.get("code_verifier") && b.get("code") === "C1" ? reply(200, { access_token: "AT" + ++tokN, refresh_token: "RT1", expires_in: 3600 }) : reply(400, { error: "invalid_grant" });
     if (b.get("grant_type") === "refresh_token") return rotateBad ? reply(400, { error: "invalid_grant", error_description: "Refresh token revoked" }) : reply(200, { access_token: "AT" + ++tokN, refresh_token: "RT" + (tokN + 1), expires_in: 3600 });
@@ -59,10 +59,30 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   const rb = { id: "dz:4", t: "Linked", a: "Ana", f: { sp: "https://open.spotify.com/track/rb0000000000000000000z" } }; await SP.match(rb);
   ok("ReccoBeats' Spotify link is used directly", rb.spid === "rb0000000000000000000z" && rb.spx === 0 && !rb.exp, rb);
   ok("Spotify's 'not explicit' isn't shown as a clean edit", rb.exp === undefined || rb.exp === "");
+  /* exact matching: a similar title, another version, the other explicit/clean edit or a different length is not the same recording */
+  const only = items => ({ tracks: { items } });
+  globalThis.__hook = (u, o) => { if (u.pathname !== "/v1/search") return null; const q = u.searchParams.get("q") || "";
+    if (/track:Stay artist/.test(q)) return reply(200, only([T("stay000000000000000000a", "Stay With Me", "Rihanna", "S1", false)]));
+    if (/track:34\+35/.test(q)) return reply(200, only([T("ari0000000000000000000r", "34+35 (Remix)", "Ariana Grande", "R1", true, 200000)]));
+    if (/track:Kept/.test(q)) return reply(200, only([T("kept000000000000000000c", "Kept", "Edit Band", "K1", false, 200000)]));
+    if (/track:Long/.test(q)) return reply(200, only([T("long000000000000000000l", "Long", "Len", "L1", false, 260000)]));
+    if (/track:夜に駆ける/.test(q)) return reply(200, only([T("yoru000000000000000000j", "夜に駆ける", "YOASOBI", "J1", false, 261000)]));
+    if (/track:Flaky/.test(q)) return reply(500, { error: { message: "busy" } });
+    return null; };
+  const stay = { id: "dz:40", t: "Stay", a: "Rihanna" }; await SP.match(stay); ok("'Stay' is not matched to 'Stay With Me'", !stay.spid, stay);
+  const ari = { id: "dz:41", t: "34+35", a: "Ariana Grande", dur: 173 }; await SP.match(ari); ok("an original is not matched to its remix", !ari.spid, ari);
+  const kept = { id: "dz:42", t: "Kept", a: "Edit Band", exp: "explicit", dur: 200 }; await SP.match(kept); ok("an explicit song is not matched to a non-explicit one", !kept.spid, kept);
+  const lng = { id: "dz:43", t: "Long", a: "Len", dur: 200 }; await SP.match(lng); ok("a cut a minute longer is not the same recording", !lng.spid, lng);
+  const jp = { id: "dz:44", t: "夜に駆ける", a: "YOASOBI", dur: 261 }; await SP.match(jp); ok("a Japanese title matches exactly", jp.spid === "yoru000000000000000000j", jp);
+  const fl = { id: "dz:45", t: "Flaky", a: "Net" }; await SP.match(fl); const nf = calls.length; await SP.match({ id: "dz:45", t: "Flaky", a: "Net" });
+  ok("a failed search isn't remembered as 'not on Spotify'", !fl.spid && calls.length > nf);
+  const old = { id: "dz:46", t: "Stay", a: "Rihanna", spid: "stay000000000000000000a" }; await SP.match(old);
+  ok("a link from the older, looser matching is checked again and dropped when it isn't the same recording", !old.spid, old);
+  globalThis.__hook = null;
   ok("artist genres by exact name", JSON.stringify(await SP.artistGenres("Young Miko")) === JSON.stringify(["trap latino", "reggaeton"]));
   ok("artist genres: a different name gives nothing", (await SP.artistGenres("Young M")) === null);
   refuse429 = 1; const sl = await SP.searchTracks("slow 429"); ok("a busy answer (429) waits and tries again", sl.length === 1);
-  const list = [t7, may, none, ...Array.from({ length: 150 }, (_, i) => ({ id: "x" + i, t: "Filler " + i, a: "Someone", spid: "f" + String(i).padStart(21, "0") }))];
+  const list = [t7, may, none, ...Array.from({ length: 150 }, (_, i) => ({ id: "x" + i, t: "Filler " + i, a: "Someone", spid: "f" + String(i).padStart(21, "0"), spv: 2 }))];
   const res = await SP.savePlaylist({ name: "Préndete 🔥", tracks: list });
   const posts = calls.filter(c => /playlists\/PL1\/items/.test(c.u.pathname)).map(c => JSON.parse(c.o.body).uris.length);
   ok("saving makes a private playlist and adds songs 100 at a time", res.id === "PL1" && JSON.stringify(posts) === "[100,52]" && JSON.parse(calls.find(c => c.u.pathname === "/v1/me/playlists").o.body).public === false, posts);
@@ -98,5 +118,12 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   SP.configure({ id: ID, tok: null, timeout: 15000 }); await SP.connect("#/settings"); const st2 = new URL(assigned).searchParams.get("state"); sessionStorage.m.clear();
   href = `https://nymph-exe.github.io/Prendete-Mix/?code=C1&state=${st2}`; const r2 = await SP.finish();
   ok("coming back in a new tab still signs in", r2 && r2.ok && SP.ready() && !localStorage.getItem("mixer-sp-pkce"), r2);
+  /* Spotify stops answering halfway through a save: the error says which playlist and how far it got, so it's finished by updating */
+  SP.configure({ id: ID, tok: { at: "ATP", rt: "R", exp: Date.now() + 3e6 }, timeout: 15000 }); let posts2 = 0;
+  globalThis.__hook = (u, o) => (/\/v1\/playlists\/PL1\/items/.test(u.pathname) && o.method === "POST" && ++posts2 === 2 ? reply(500, { error: { message: "Spotify broke" } }) : null);
+  const big = Array.from({ length: 250 }, (_, i) => ({ id: "y" + i, t: "Y " + i, a: "Someone", spid: "g" + String(i).padStart(21, "0"), spv: 2 }));
+  const pe = await SP.savePlaylist({ name: "Half", tracks: big }).catch(x => x);
+  ok("a save that breaks halfway reports the playlist and how many songs it has", pe instanceof Error && pe.pid === "PL1" && pe.added === 100 && pe.total === 250, pe && { pid: pe.pid, added: pe.added, total: pe.total });
+  globalThis.__hook = null;
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

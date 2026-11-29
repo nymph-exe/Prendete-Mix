@@ -66,7 +66,9 @@ const DB = (() => {
   }
   function tx(ops) {
     if (!ops.length) return Promise.resolve();
-    if (mode === "ls") { try { for (const o of ops) { const k = LP + o.store + ":" + (o.key != null ? o.key : o.value.id); if (o.del) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(o.value)); } return Promise.resolve(); } catch (e) { return Promise.reject(new Core.OpError("SAVE", "This browser is out of space, so the change wasn't saved. Save a backup in Settings and free some space.")); } }
+    if (mode === "ls") { const undo = []; try { for (const o of ops) { const k = LP + o.store + ":" + (o.key != null ? o.key : o.value.id); undo.push([k, localStorage.getItem(k)]); if (o.del) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(o.value)); } return Promise.resolve(); } catch (e) {
+      /* all or nothing, as with IndexedDB: put back what this save had already changed */
+      for (const [k, v] of undo.reverse()) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} } return Promise.reject(new Core.OpError("SAVE", "This browser is out of space, so the change wasn't saved. Save a backup in Settings and free some space.")); } }
     return new Promise((res, rej) => {
       let t; try { if (!db) throw new Error("closed"); t = db.transaction(["kv", "tracks"], "readwrite"); } catch (e) { return rej(new Core.OpError("SAVE", "Couldn't save. Reload the page and try again.")); }
       for (const o of ops) { const st = t.objectStore(o.store); if (o.del) st.delete(o.key); else if (o.store === "tracks") st.put(o.value); else st.put(o.value, o.key); }
@@ -110,7 +112,10 @@ function mutate(id, fn, opt = {}) {
     if (!opt.quiet) refresh(id);
     return result;
   };
-  const p = chain.then(run); chain = p.catch(() => {}); return p;
+  /* across tabs too: the browser's Web Locks hold other tabs' changes to this playlist until this one has read, applied and saved
+     (without it, two tabs approving at the same moment could each save over the other's change) */
+  const locked = () => (typeof navigator !== "undefined" && navigator.locks && navigator.locks.request ? navigator.locks.request("mixer-pl-" + id, run) : run());
+  const p = chain.then(locked); chain = p.catch(() => {}); return p;
 }
 async function act(fn, okMsg) { try { const r = await fn(); if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg); return r === undefined ? true : r; } catch (e) { toast(e && e.message ? e.message : "Something went wrong. Nothing was changed."); return undefined; } }
 
