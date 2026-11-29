@@ -60,9 +60,7 @@ function vHome(v) {
   const editBar = h("div", { class: "editbar", hidden: editing ? null : true }, h("p", { text: "Drag to reorder. Tap a playlist to change its cover, rename it or delete it." }), btn("Done", "red sm", () => homeEditing(false)));
   m.append(createRow, editBar);
   if (S.meta.migrated && !S.meta.migrated.seen) {
-    const r = S.meta.migrated.report;
-    m.append(h("div", { class: "note" }, h("b", { text: "Préndete 🔥 moved into the new app. " }), `${plural(r.approved, "song")} on the playlist, ${r.rejected} rejected, ${plural(r.pending, "recommendation")}${r.lists ? `, plus ${plural(r.lists, "other playlist")}` : ""}. It's marked Completed; you can reopen it any time.`,
-      r.unsorted ? h("span", { text: ` ${plural(r.unsorted, "song")} from the old app had no clear playlist, so ${r.unsorted === 1 ? "it's" : "they're"} kept aside in Settings.` }) : null, " ",
+    m.append(h("div", { class: "note" }, h("b", { text: "MIXER" }), " is ready. Open a playlist to keep curating, or create a new one. ",
       h("button", { class: "lnk", type: "button", text: "Got it", onclick: () => { S.meta.migrated.seen = true; saveMeta().catch(() => {}); render(); } })));
   }
   const f = S.ui.homeF || "all";
@@ -150,8 +148,8 @@ function playlistActions(id) {
     const pos = S.meta.order.indexOf(id), last = S.meta.order.length - 1;
     const move = d => { close(); const o = S.meta.order.slice(), j = pos + d; if (j < 0 || j > last) return; [o[pos], o[j]] = [o[j], o[pos]]; S.meta.order = o; saveMeta().catch(() => {}); render(); };
     return [h("div", { class: "pledit" }, h("div", { class: "pecov" }, mosaic(pl)), h("div", { class: "btns" },
-        h("label", { class: "btn sm", tabindex: "0", onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } }, onclick: () => file.click() }, "Change cover"), file,
-        pl.artwork ? btn("Use song covers", "ghost sm", () => { close(); act(() => mutate(id, p => { p.artwork = null; Core.log(p, "artwork"); }), "Using song covers."); }) : null)),
+        /* one cover button: pick an image, or (with one set) go back to the song covers */
+        btn("Change cover", "sm", () => pl.artwork ? menuSheet("Cover", [["Choose an image", () => file.click(), { ic: "image" }], ["Use song covers", () => { close(); act(() => mutate(id, p => { p.artwork = null; Core.log(p, "artwork"); }), "Using song covers."); }, { ic: "undo" }]]) : file.click()), file)),
       h("div", { class: "field" }, h("label", { text: "Name" }), h("div", { class: "inl" }, nm, btn("Rename", "sm", saveName))),
       last > 0 ? h("div", { class: "btns" }, btn("Move earlier", "ghost sm", () => move(-1), { disabled: pos <= 0 ? true : null }), btn("Move later", "ghost sm", () => move(1), { disabled: pos >= last ? true : null })) : null,
       h("div", { class: "foot" }, btn("Delete playlist", "danger", () => { close(); deletePlaylist(id); }, { ic: "trash" }), btn("Close", "ghost", () => close()))];
@@ -273,8 +271,11 @@ function banEditor(list, o = {}) {
     list.forEach((e0, i) => { const e = Artists.entry(e0); if (!e) return; const src = Artists.sourcesOf(e);
       const sub = e.plain ? `Not matched to an artist yet, so only songs credited to exactly “${e.name}” are skipped.` : [e.about, src.length ? (src.length > 1 ? "Same artist on " : "On ") + andList(src) : ""].filter(Boolean).join(". ");
       box.append(h("div", { class: "res ban" + (e.plain ? " loose" : "") }, ava(e.pic, e.name, "b" + i + e.name), h("div", {}, h("div", { class: "t", text: e.name }), h("div", { class: "m", text: sub }),
-        h("div", { class: "pick" }, e.plain ? btn("Choose the artist", "", () => { replacing = e0; inp.value = e.name; go(); }) : null,
-          btn("Remove", "ghost", () => { const j = list.indexOf(e0); if (j >= 0) list.splice(j, 1); if (replacing === e0) replacing = null; msg = `${e.name} can be suggested again.`; save(); draw(); })))));
+        ), (() => {
+          const rm = () => { const j = list.indexOf(e0); if (j >= 0) list.splice(j, 1); if (replacing === e0) replacing = null; msg = `${e.name} can be suggested again.`; save(); draw(); };
+          /* one button: remove it, or (a name not matched to an artist yet) choose which artist is meant */
+          return e.plain ? moreBtn("Options for " + e.name, e.name, [["Choose the artist", () => { replacing = e0; inp.value = e.name; go(); }, { ic: "search", hint: "So only that artist is skipped" }], ["Remove", rm, { ic: "x", danger: true }]])
+            : ibtn("x", "Remove " + e.name, rm); })()));
     });
     if (!list.length) box.append(h("p", { class: "small", text: o.empty || "No artists yet." }));
     inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
@@ -339,12 +340,15 @@ function dirEditor(st, mode, o = {}) {
     const drawPicks = () => {
       picks.replaceChildren();
       const sec = (title, ids, acts, empty) => { if (!ids.length && !empty) return; picks.append(h("h3", { class: "sub2", text: `${title} (${ids.length})` })); if (!ids.length) picks.append(h("p", { class: "small", text: empty }));
-        const box = h("div"); rowsInto(box, ids.map(getTrack).filter(Boolean), "pick:" + title, t => ({ below: acts(t) })); picks.append(box); };
-      sec("Sounds like", d.refs, t => [btn("Must include", "ghost sm", () => { drop(t.id); st.must.push(t.id); sync(); }), ibtn("x", "Remove " + t.t, () => { drop(t.id); sync(); })], mode === "A" ? "Songs that show the sound you want. They only go on the playlist if you approve them later." : null);
-      sec("Must include", st.must, t => [btn("Just a reference", "ghost sm", () => { drop(t.id); d.refs.push(t.id); sync(); }), ibtn("x", "Remove " + t.t, () => { drop(t.id); sync(); })], mode === "A" ? "Songs that go straight onto the playlist." : null);
-      if ((st.mustLocked || []).length) sec("Already must-include", st.mustLocked, t => [btn("Unmark", "ghost sm", () => { st.mustLocked = st.mustLocked.filter(x => x !== t.id); (st.unmust = st.unmust || []).push(t.id); sync(); })], null);
+        const box = h("div"); rowsInto(box, ids.map(getTrack).filter(Boolean), "pick:" + title, t => ({ acts: acts(t) })); picks.append(box); };
+      const off = t => ["Take it off", () => { drop(t.id); sync(); }, { ic: "x", danger: true }];
+      sec("Sounds like", d.refs, t => [moreBtn("Options for " + t.t, t.t, [["Must include instead", () => { drop(t.id); st.must.push(t.id); sync(); }, { ic: "check", hint: "Goes straight onto the playlist" }], off(t)])],
+        mode === "A" ? "Songs that show the sound you want. They only go on the playlist if you approve them later." : null);
+      sec("Must include", st.must, t => [moreBtn("Options for " + t.t, t.t, [["Just a reference instead", () => { drop(t.id); d.refs.push(t.id); sync(); }, { ic: "spark", hint: "Shows the sound; goes on the playlist only if you approve it" }], off(t)])],
+        mode === "A" ? "Songs that go straight onto the playlist." : null);
+      if ((st.mustLocked || []).length) sec("Already must-include", st.mustLocked, t => [ibtn("x", "Unmark " + t.t + " as must-include", () => { st.mustLocked = st.mustLocked.filter(x => x !== t.id); (st.unmust = st.unmust || []).push(t.id); sync(); })], null);
       if (d.artists.length) { picks.append(h("h3", { class: "sub2", text: `Artists it should sound like (${d.artists.length})` })); picks.append(h("div", { class: "chips wrapc" }, d.artists.map(a => { const c = h("button", { class: "chip", type: "button", "aria-label": "Remove " + a.name, onclick: () => { d.artists = d.artists.filter(x => x !== a); sync(); } }, a.name); const x = h("span", { class: "x" }); x.innerHTML = I("x"); c.append(x); return c; }))); }
-      sec("Never include", d.exclude.songs, t => [ibtn("x", "Remove " + t.t, () => { drop(t.id); sync(); })], null);
+      sec("Never include", d.exclude.songs, t => [ibtn("x", "Take " + t.t + " off Never include", () => { drop(t.id); sync(); })], null);
       if (o.onchange) o.onchange();
     };
     const exBox = banEditor(d.exclude.artists, { label: "Never suggest these artists here", empty: "None. Artists in Settings → Never suggest are left out of every playlist.", onchange: () => drawRes() });
@@ -352,14 +356,19 @@ function dirEditor(st, mode, o = {}) {
       res.replaceChildren(); const r = st._res; if (!r) return;
       if (r.msg) res.append(h("p", { class: "small", text: r.msg }));
       (r.artists || []).forEach(a => { const on = d.artists.some(x => x.id === a.id); const exE = { name: a.name, dz: [a.id], pic: a.pic }; const ex = d.exclude.artists.some(x => Artists.isLinked(x) && Artists.same(x, exE));
-        res.append(h("div", { class: "res" }, h("div", { class: "ava" }, a.pic ? h("img", { src: a.pic, alt: "", referrerpolicy: "no-referrer" }) : placeholder({ id: "a" + a.id, t: a.name })),
-          h("div", {}, h("div", { class: "t", text: a.name }), h("div", { class: "m", text: "Artist" + (a.fans ? ` · ${Artists.fmtFans(a.fans)} fans` : "") }), h("div", { class: "pick" },
-            btn(on ? "✓ Sounds like" : "Sounds like", on ? "sm on" : "ghost sm", () => { if (on) d.artists = d.artists.filter(x => x.id !== a.id); else d.artists.push({ id: a.id, name: a.name }); drawPicks(); drawRes(); }),
-            btn(ex ? "✓ Never suggest" : "Never suggest", ex ? "sm on" : "ghost sm", () => { const L = d.exclude.artists;
-              if (ex) { const j = L.findIndex(x => Artists.same(x, exE)); if (j >= 0) L.splice(j, 1); }
-              else { Artists.add(L, exE); /* add this artist's Apple Music and MusicBrainz IDs, and duplicate Deezer profiles, in the background */
-                Artists.complete(exE).then(full => { const j = L.findIndex(x => Artists.same(x, exE)); if (j >= 0 && full && typeof full === "object") { L[j] = full; exBox.redraw(); } }).catch(() => {}); }
-              exBox.redraw(); drawRes(); }))))); });
+        res.append(h("div", { class: "res pickrow" }, h("div", { class: "ava" }, a.pic ? h("img", { src: a.pic, alt: "", referrerpolicy: "no-referrer" }) : placeholder({ id: "a" + a.id, t: a.name })),
+          h("div", {}, h("div", { class: "t", text: a.name }), h("div", { class: "m", text: "Artist" + (a.fans ? ` · ${Artists.fmtFans(a.fans)} fans` : "") }))));
+        const like = () => { if (on) d.artists = d.artists.filter(x => x.id !== a.id); else d.artists.push({ id: a.id, name: a.name }); drawPicks(); drawRes(); };
+        const never = () => { const L = d.exclude.artists;
+          if (ex) { const j = L.findIndex(x => Artists.same(x, exE)); if (j >= 0) L.splice(j, 1); }
+          else { Artists.add(L, exE); /* add this artist's Apple Music and MusicBrainz IDs, and duplicate Deezer profiles, in the background */
+            Artists.complete(exE).then(full => { const j = L.findIndex(x => Artists.same(x, exE)); if (j >= 0 && full && typeof full === "object") { L[j] = full; exBox.redraw(); } }).catch(() => {}); }
+          exBox.redraw(); drawRes(); };
+        /* one button: what to do with this artist */
+        res.lastChild.append(h("div", {}, btn(on ? "✓ Sounds like" : ex ? "✓ Never suggest" : "Add", on || ex ? "sm on" : "ghost sm", () => menuSheet(a.name, [
+          [on ? "Don't use as a reference" : "Sounds like", like, { ic: on ? "x" : "spark", hint: on ? null : "Songs should sound like this artist" }],
+          [ex ? "Allow again" : "Never suggest", never, { ic: ex ? "undo" : "x", hint: ex ? null : "Not in this playlist, as lead or featured", danger: !ex }]]), on || ex ? {} : { ic: "plus" })));
+      });
       Q["search"] = (r.tracks || []).map(t => t.id);
       (r.tracks || []).forEach(t => { const cur = d.refs.includes(t.id) ? "ref" : st.must.includes(t.id) || (st.mustLocked || []).includes(t.id) ? "must" : d.exclude.songs.includes(t.id) ? "ex" : "";
         const set = k => async e => { const b = e && e.currentTarget; if (b && k !== cur && k !== "ex") { b.disabled = true; b.textContent = "Adding…"; } /* looking up the song's details takes a moment */
@@ -369,14 +378,24 @@ function dirEditor(st, mode, o = {}) {
           if (k !== cur) { if (k !== "ex") { try { const full = await Catalog.complete(t); S.tmp.set(full.id, full); } catch { /* the song is usable as is; its details fill in later */ } }
             drop(t.id); if (k === "must" && (st.unmust || []).includes(t.id)) { st.unmust = st.unmust.filter(x => x !== t.id); st.mustLocked.push(t.id); } /* it was must-include already: just keep it */
             else (k === "ref" ? d.refs : k === "must" ? st.must : d.exclude.songs).push(t.id); } sync(); };
-        const cv = coverBtn(t, "search");
-        res.append(h("div", { class: "res", "data-k": t.id }, cv, h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + (t.exp ? ` · ${t.exp === "explicit" ? "Explicit" : "Clean"}` : "") }),
-          h("div", { class: "pick" }, btn(cur === "ref" ? "✓ Sounds like" : "Sounds like", cur === "ref" ? "sm on" : "ghost sm", set("ref")), btn(cur === "must" ? "✓ Must include" : "Must include", cur === "must" ? "sm on" : "ghost sm", set("must")), btn(cur === "ex" ? "✓ Never include" : "Never include", cur === "ex" ? "sm on" : "ghost sm", set("ex")))))); });
+        const cv = coverBtn(t, "search"), LB = { ref: "Sounds like", must: "Must include", ex: "Never include" };
+        /* one button per song: what to do with it, chosen from a short list */
+        const one = btn(cur ? "✓ " + LB[cur] : "Add", cur ? "sm on" : "ghost sm", () => menuSheet(t.t, [
+          ["Sounds like", () => set("ref")({ currentTarget: one }), { ic: cur === "ref" ? "check" : "spark", hint: "Shows the sound you want; it goes on the playlist only if you approve it later" }],
+          ["Must include", () => set("must")({ currentTarget: one }), { ic: cur === "must" ? "check" : "plus", hint: "Goes straight onto the playlist" }],
+          ["Never include", () => set("ex")({ currentTarget: one }), { ic: cur === "ex" ? "check" : "x", hint: "Never suggested for this playlist" }],
+          cur ? ["Take it off", () => set(cur)({ currentTarget: one }), { ic: "undo", danger: true }] : null]), cur ? {} : { ic: "plus" });
+        res.append(h("div", { class: "res pickrow", "data-k": t.id }, cv, h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + (t.exp ? ` · ${t.exp === "explicit" ? "Explicit" : "Clean"}` : "") })), one)); });
     };
     const inp = h("input", { type: "search", enterkeyhint: "search", autocomplete: "off", placeholder: "Search a song or an artist", "aria-label": "Search songs and artists", value: st._q || "" });
     const srch = async () => { const q = inp.value.trim(); st._q = q; if (!q) return; st._res = { msg: "Searching…" }; drawRes();
       /* Deezer, Apple Music and Spotify (when connected) at once, merged into one list of songs */
       let tracks = [], artists = [], msg = "", down = false; try { tracks = (await Catalog.searchAll(q, 15)).tracks; } catch { down = true; }
+      /* karaoke, instrumental, sped-up and similar versions only when the search asks for one */
+      const want = Core.versionTags(q); tracks = tracks.filter(t => Core.versionTags(t.t).filter(v => /karaoke|instrumental|sped up|slowed|8d|extended|cover|a cappella/.test(v)).every(v => want.includes(v)));
+      /* and not the acts that only re-record other people's hits (karaoke makers, lullaby and 8-bit tributes), unless named */
+      const TRIB = /\b(karaoke|kar vogue|express groove|8-?bit|rockabye baby|twinkle twinkle|lullaby|lullabies|tribute|vitamin string quartet|piano covers?|instrumental (versions|hits)|the hit crew|party hit kings)\b/i;
+      if (!TRIB.test(q)) tracks = tracks.filter(t => !TRIB.test(t.a));
       try { artists = await Artists.quick(q, tracks, 3); } catch {}
       if (!tracks.length && !artists.length && down) msg = "Couldn't reach any music catalog. Check your connection and try again.";
       tracks = Artists.songOrder(q, tracks); tracks.forEach(t => { if (!S.tr.has(t.id)) S.tmp.set(t.id, t); });
@@ -461,17 +480,18 @@ function vPlaylist(v, r) {
   if (!pl) { setTop("Not found", null, "#/"); v.append(h("main", { class: "wrap" }, h("p", { class: "empty", text: "This playlist doesn't exist anymore." }), btn("Back to playlists", "", () => go("#/")))); return; }
   setTop(pl.name, headSub(pl), "#/");
   const m = h("main", { class: "wrap" }); v.append(m); const c = Core.counts(pl), job = S.jobs.get(pl.id), open = Math.max(0, c.available);
-  m.append(h("div", { class: "card" }, statsEl(pl), h("p", { class: "lede dirsum", text: dirSummary(pl) }), h("p", { class: "small", style: "margin:0" }, "Recommendations by " + engineLabel(pl.engine) + ". ", h("a", { class: "lnk", href: `#/p/${encodeURIComponent(pl.id)}/settings`, text: "Edit direction" }))));
+  /* the occasional ones (status, export, Spotify) tucked into one "⋯" in the summary's corner */
+  const moreB = ibtn("more", "More for this playlist", () => menuSheet(pl.name, [
+    pl.status === "COMPLETED" ? ["Reopen curation", () => act(() => mutate(pl.id, p => Core.setStatus(p, "IN_PROGRESS")), "Back to In progress. Nothing else changed."), { ic: "undo" }]
+      : ["Mark as completed", () => act(() => mutate(pl.id, p => Core.setStatus(p, "COMPLETED")), "Marked as completed. Everything stays editable."), { ic: "done" }],
+    Spotify.ready() ? [spSaved(pl.id) ? "Update on Spotify" : "Save to Spotify", () => saveToSpotify(pl), { ic: "open", disabled: !!job }] : null,
+    ["Export CSV", () => exportCsv(pl), { ic: "dl", hint: "A file with the songs in order" }]]), "cardmore");
+  m.append(h("div", { class: "card plsum" }, moreB, statsEl(pl), h("p", { class: "lede dirsum", text: dirSummary(pl) }), h("p", { class: "small", style: "margin:0" }, "Recommendations by " + engineLabel(pl.engine) + ". ", h("a", { class: "lnk", href: `#/p/${encodeURIComponent(pl.id)}/settings`, text: "Edit direction" }))));
   if (job) { const s = h("div", { class: "job", role: "status" }, h("span", { class: "spin", "aria-hidden": "true" }), h("p", { id: "jobmsg", text: job.msg })); s.append(btn("Stop", "sm", () => { job.stop = true; const e = $("#jobmsg"); if (e) e.textContent = "Stopping… songs already added stay."; })); m.append(s); }
   const rep = S.reports.get(pl.id); if (rep) m.append(h("div", { class: "note" + (rep.err ? " err" : "") }, rep.text, " ", rep.action || null, " ", h("button", { class: "lnk", type: "button", text: "Dismiss", onclick: () => { S.reports.delete(pl.id); render(); } })));
   m.append(h("div", { class: "btns" },
     btn("Recalibrate", "red", () => startJob(pl.id, "recal"), { ic: "spark", disabled: job ? true : null }),
-    btn(open ? `Fill ${plural(open, "open spot")}` : "Full, no open spots", "yel", () => fillFlow(pl.id), { ic: "shuffle", disabled: job || !open ? true : null })),
-    h("div", { class: "btns", style: "margin-top:2px" },
-      pl.status === "COMPLETED" ? btn("Reopen curation", "ghost sm", () => act(() => mutate(pl.id, p => Core.setStatus(p, "IN_PROGRESS")), "Back to In progress. Nothing else changed."), { ic: "undo" })
-        : btn("Mark as completed", "ghost sm", () => act(() => mutate(pl.id, p => Core.setStatus(p, "COMPLETED")), "Marked as completed. Everything stays editable."), { ic: "done" }),
-      btn("Export CSV", "ghost sm", () => exportCsv(pl), { ic: "dl" }),
-      Spotify.ready() ? btn(spSaved(pl.id) ? "Update on Spotify" : "Save to Spotify", "ghost sm", () => saveToSpotify(pl), { ic: "open", disabled: job ? true : null }) : null));
+    btn(open ? `Fill ${plural(open, "open spot")}` : "Full, no open spots", "yel", () => fillFlow(pl.id), { ic: "shuffle", disabled: job || !open ? true : null })));
   const base = `#/p/${encodeURIComponent(pl.id)}/`;
   const tab = (k, label, n) => { const a = h("a", { class: "tab", role: "tab", href: base + k, "aria-selected": String(r.tab === k), "aria-label": n != null ? `${label}, ${n}` : label }); if (k === "settings") a.innerHTML = I("tune"); else a.append(h("b", { text: n }), h("span", { text: label })); return a; };
   m.append(h("div", { class: "tabsbar" }, h("div", { class: "tabs", role: "tablist", "aria-label": "Playlist sections" }, tab("playlist", "Playlist", c.approved), tab("recs", "Recommendations", c.pending), tab("rejected", "Rejected", c.rejected), tab("settings", "Playlist settings", null))));
@@ -515,9 +535,11 @@ function tabPlaylist(box, pl) {
   rowsInto(rows, list, "pl:" + pl.id, (t, i) => {
     const r = pl.rels[t.id]; const tags = [];
     if (r.mandatory) tags.push({ t: "Must include", c: "r" });
-    if (r.origin === Core.ORIGIN.FILL) tags.push({ t: "Auto-filled", c: "y" }, h("button", { class: "lnk", type: "button", text: "Keep", "aria-label": "Keep " + t.t + " as your own pick", onclick: () => act(() => mutate(pl.id, p => Core.confirmKeep(p, t.id)), "Marked as your pick.") }));
+    if (r.origin === Core.ORIGIN.FILL) tags.push({ t: "Auto-filled", c: "y" });
     const a = arrange ? [ibtn("aup", "Move " + t.t + " up", () => move(t, -1), "", { disabled: i === 0 ? true : null }), ibtn("adn", "Move " + t.t + " down", () => move(t, 1), "", { disabled: i === list.length - 1 ? true : null })]
-      : [ibtn("x", "Remove " + t.t + " from the playlist", () => removeFlow(pl.id, [t.id]), "rj")];
+      : [moreBtn("Options for " + t.t, t.t, () => [["Open in Spotify", () => openSpotify(t), { ic: "open" }],
+          r.origin === Core.ORIGIN.FILL ? ["Keep as my pick", () => act(() => mutate(pl.id, p => Core.confirmKeep(p, t.id)), "Marked as your pick."), { ic: "check", hint: "It was auto-filled; this marks it as chosen by you" }] : null,
+          ["Remove from the playlist", () => removeFlow(pl.id, [t.id]), { ic: "x", danger: true }]])];
     return { tags, acts: a, ctx: pl.id, why: r.origin === Core.ORIGIN.FILL ? r.why : null, sel: arrange ? { checked: sel.has(t.id), onchange: on => { if (on) sel.add(t.id); else sel.delete(t.id); onSel(); } } : null };
   });
   if (arrange) { const b = batchBar(sel, acts()); if (b) box.append(b); }
@@ -533,9 +555,8 @@ function pendingSorted(pl, how, dir = how === "artist" ? "asc" : "desc") {
   return list.sort((a, b) => sign * (grp(a) - grp(b)) || at(a) - at(b));
 }
 function tagsFor(t, r) {
-  const out = h("div", { class: "tags" }); if (t.y) out.append(h("span", { class: "tag", text: String(t.y) })); const ln = langName(t); if (ln) out.append(h("span", { class: "tag", text: ln }));
-  if (t.exp) out.append(h("span", { class: "tag", text: t.exp === "explicit" ? "Explicit" : "Clean" })); if (r && r.restoredAt) out.append(h("span", { class: "tag", text: "Restored" }));
-  out.append(h("a", { class: "lnk", href: spLink(t), target: "_blank", rel: "noopener noreferrer", text: "Spotify ↗" })); return out;
+  const meta = [metaLine(t), r && r.restoredAt ? "Restored" : ""].filter(Boolean).join(" · ");
+  return meta ? h("div", { class: "m m2", text: meta }) : "";
 }
 function tabRecs(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "rec"), c = Core.counts(pl), full = c.available <= 0 || pl.legacyOver;
@@ -579,9 +600,11 @@ function tabRejected(box, pl) {
   if (!list.length) { box.append(h("p", { class: "empty", text: "Nothing rejected here." })); return; }
   box.append(h("div", { class: "tool" }, h("div", { class: "seg" }, h("button", { type: "button", "aria-pressed": String(u.rjSel), onclick: () => { u.rjSel = !u.rjSel; sel.clear(); render(); } }, "Select"))));
   const c = Core.counts(pl), full = c.available <= 0 || pl.legacyOver; const rows = h("div"); box.append(rows); const acts = () => rjBatch(pl, sel); const onSel = selHandler(box, sel, acts);
-  rowsInto(rows, list, "rj:" + pl.id, t => { const r = pl.rels[t.id]; const tags = []; if (r.from === "APPROVED") tags.push({ t: "Removed from playlist" }); if (r.migrated) tags.push({ t: "Earlier review" });
+  rowsInto(rows, list, "rj:" + pl.id, t => { const r = pl.rels[t.id]; const tags = []; if (r.from === "APPROVED") tags.push({ t: "Removed from playlist" });
     return { fb: [r.reason, r.text].filter(Boolean).join(": ") || null, tags, ctx: pl.id,
-      acts: u.rjSel ? [] : [ibtn("undo", "Restore " + t.t + " to recommendations", () => act(() => mutate(pl.id, p => Core.restore(p, t.id, "PENDING")), "Back in recommendations.")), ibtn("plus", "Restore " + t.t + " to the playlist", () => act(() => mutate(pl.id, p => Core.restore(p, t.id, "APPROVED")), "Back on the playlist."), "ap", { disabled: full ? true : null })],
+      acts: u.rjSel ? [] : [moreBtn("Options for " + t.t, t.t, () => [["Back to recommendations", () => act(() => mutate(pl.id, p => Core.restore(p, t.id, "PENDING")), "Back in recommendations."), { ic: "undo" }],
+        ["Add to the playlist", () => act(() => mutate(pl.id, p => Core.restore(p, t.id, "APPROVED")), "Back on the playlist."), { ic: "plus", disabled: full, hint: full ? "The playlist is full" : null }],
+        ["Open in Spotify", () => openSpotify(t), { ic: "open" }]])],
       sel: u.rjSel ? { checked: sel.has(t.id), onchange: on => { if (on) sel.add(t.id); else sel.delete(t.id); onSel(); } } : null }; });
   if (u.rjSel) { const b = batchBar(sel, acts()); if (b) box.append(b); }
 }

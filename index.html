@@ -117,6 +117,14 @@ button.lnk{border:0;background:none;padding:0;font:inherit;font-weight:600;color
 /* rows */
 .row{display:grid;grid-template-columns:54px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--hair)}
 .row.sel{grid-template-columns:20px 54px minmax(0,1fr) auto}
+.m.m2{font-size:13px;opacity:.85}
+/* one button for several actions opens this list */
+.sheet.menu .mlist{display:grid;gap:2px;margin-top:4px}
+.mi{display:flex;align-items:center;gap:14px;width:100%;min-height:52px;padding:10px 12px;border:0;border-radius:14px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.mi:hover,.mi:focus-visible{background:var(--glass2);outline:none}
+.mi svg{width:22px;height:22px;fill:currentColor;flex:none;opacity:.8}
+.mi span{display:grid;gap:2px}.mi b{font-weight:600}.mi small{color:var(--muted);font-size:13px;line-height:1.35}
+.mi.danger{color:var(--rose)}.mi[disabled]{opacity:.4;cursor:default}
 /* checkboxes in the app's own look: small frosted squares that fill with the violet gradient when ticked */
 .ckb,.chk input{appearance:none;-webkit-appearance:none;margin:0;flex:none;border:1.5px solid var(--line);border-radius:6px;background:var(--glass2);box-shadow:var(--sheen);display:inline-grid;place-items:center;cursor:pointer;transition:background .12s,border-color .12s}
 .ckb{width:18px;height:18px;border-radius:5px;justify-self:center}.chk input{width:20px;height:20px}
@@ -223,6 +231,7 @@ select option{background:var(--bg);color:var(--ink)}
 .res{border-bottom:1px solid var(--hair);padding:10px 0;display:grid;grid-template-columns:46px minmax(0,1fr);gap:12px;align-items:center}
 .res .cov{width:46px;height:46px}
 .res .pick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.res.pickrow{grid-template-columns:46px minmax(0,1fr) auto}.res.pickrow>.btn,.res.pickrow>div>.btn{min-height:34px;font-size:13px;padding:0 12px;white-space:nowrap}
 .res .pick .btn{min-height:34px;font-size:13px;padding:0 11px}
 /* a song's three choices use the full row, under the cover too, so they stay on one line on a phone */
 @media (max-width:699px){.res[data-k]{align-items:start}.res[data-k] .pick{margin-left:-58px;margin-top:10px}}
@@ -230,6 +239,7 @@ select option{background:var(--bg);color:var(--ink)}
 .ava img{width:100%;height:100%;object-fit:cover}
 .bans .res{padding:12px 0}
 .bans .res .m{white-space:normal}
+.bans .res.ban{grid-template-columns:46px minmax(0,1fr) auto}
 .bans .res .m+.m{margin-top:2px}
 .ava .ph{width:100%;height:100%;font-size:18px}
 .bans [role=status]:empty{margin:0}
@@ -275,6 +285,13 @@ details.more summary{min-height:52px;display:flex;align-items:center;font-weight
 .prov{display:grid;gap:6px;border-bottom:1px solid var(--hair);padding:14px 0}
 .prov:last-child{border-bottom:0}
 .prov .nm{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.prov .nm .ib,.hrow .ib{margin-left:auto}
+/* a card's title with its status and one "⋯" on the same line */
+.plsum{position:relative}.plsum .cardmore{position:absolute;top:10px;right:10px}
+.hrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}.hrow .sec{margin:0}
+.namecard{display:grid;grid-template-columns:96px minmax(0,1fr);gap:16px;align-items:center}
+.namecard .pecov{width:96px;aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;border-radius:18px;overflow:hidden}
+.namecard .pecov:focus-visible{outline:2px solid var(--orchid);outline-offset:3px}
 ol.steps{margin:8px 0 12px;padding-left:20px;display:grid;gap:6px}
 .urirow{display:flex;align-items:center;gap:8px;margin-top:6px}
 code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;background:var(--line);overflow-wrap:anywhere;user-select:all}
@@ -329,10 +346,10 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="data/scenes.auto.js?v=3.10.0"></script>
 <script src="app/listen.js?v=3.4.0"></script>
 <script src="app/sound.js?v=1.0.1"></script>
-<script src="app/engines.js?v=3.15.0"></script>
+<script src="app/engines.js?v=3.15.1"></script>
 <script src="app/migrate.js?v=3.6.1"></script>
-<script src="app/ui.js?v=3.7.2"></script>
-<script src="app/views.js?v=3.10.3"></script>
-<script src="app/main.js?v=3.9.2"></script>
+<script src="app/ui.js?v=3.8.0"></script>
+<script src="app/views.js?v=3.11.2"></script>
+<script src="app/main.js?v=3.10.1"></script>
 </body>
 </html>

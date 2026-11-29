@@ -6,17 +6,21 @@ S.snaps = new Map();
 /* ---------- playlist settings tab ---------- */
 function tabSettings(box, pl) {
   const id = pl.id;
-  const nm = h("input", { type: "text", maxlength: "100", value: pl.name, "aria-label": "Playlist name" });
-  box.append(h("div", { class: "card" }, h("h3", { class: "sub2", style: "margin-top:0", text: "Name" }), h("div", { class: "field" }, nm),
-    btn("Save name", "", () => act(() => mutate(id, p => { const v = nm.value.trim(); if (!v) throw new Core.OpError("NAME", "Give it a name."); p.name = v.slice(0, 100); Core.log(p, "rename"); }), "Renamed.").then(() => render()))));
-  const file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const url = await shrink(f); await act(() => mutate(id, p => { p.artwork = url; Core.log(p, "artwork"); }), "Artwork saved."); render(); } catch { toast("Couldn't read that image."); } } });
-  box.append(h("div", { class: "card" }, h("h3", { class: "sub2", style: "margin-top:0", text: "Artwork" }), h("div", { style: "width:120px" }, mosaic(pl)),
-    h("div", { class: "btns" }, h("label", { class: "btn ghost sm", tabindex: "0", onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } }, onclick: () => file.click() }, "Choose an image"), file,
-      pl.artwork ? btn("Use song covers", "ghost sm", () => act(() => mutate(id, p => { p.artwork = null; }), "Using song covers.").then(() => render())) : null)));
+  /* name and cover in one card: the name saves when you press Enter or leave the box; the cover is its own button */
+  const nm = h("input", { type: "text", maxlength: "100", value: pl.name, "aria-label": "Playlist name", enterkeyhint: "done" });
+  const saveName = () => { const v = nm.value.trim(); if (!v) { nm.value = pl.name; return toast("Give it a name."); } if (v === pl.name) return;
+    act(() => mutate(id, p => { p.name = v.slice(0, 100); Core.log(p, "rename"); }), "Renamed.").then(() => render()); };
+  nm.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); nm.blur(); } }); nm.addEventListener("change", saveName);
+  const file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; try { const url = await shrink(f); await act(() => mutate(id, p => { p.artwork = url; Core.log(p, "artwork"); }), "Cover changed."); render(); } catch { toast("Couldn't read that image."); } } });
+  const coverB = h("button", { class: "pecov sm", type: "button", "aria-label": "Change the cover", onclick: () => pl.artwork
+    ? menuSheet("Cover", [["Choose an image", () => file.click(), { ic: "image" }], ["Use song covers", () => act(() => mutate(id, p => { p.artwork = null; Core.log(p, "artwork"); }), "Using song covers.").then(() => render()), { ic: "undo" }]])
+    : file.click() }, mosaic(pl));
+  box.append(h("div", { class: "card namecard" }, coverB, file, h("div", { class: "field", style: "margin:0" }, h("label", { text: "Name" }), nm, h("p", { class: "small", style: "margin:6px 0 0", text: "Tap the cover to change it." }))));
   const c = Core.counts(pl);
-  const cap = h("select", { "aria-label": "Capacity" }); Core.capacityOptions().forEach(n => { const o = h("option", { value: n, text: `${n} songs` + (n < c.approved ? " (needs removals)" : "") }); if (n === pl.capacity) o.selected = true; cap.append(o); });
+  /* capacity applies as soon as it's picked (a lower one than the playlist holds asks which songs to remove first) */
+  const cap = h("select", { "aria-label": "Capacity", onchange: () => capacityFlow(id, +cap.value) }); Core.capacityOptions().forEach(n => { const o = h("option", { value: n, text: `${n} songs` + (n < c.approved ? " (needs removals)" : "") }); if (n === pl.capacity) o.selected = true; cap.append(o); });
   box.append(h("div", { class: "card" }, h("h3", { class: "sub2", style: "margin-top:0", text: "Capacity" }), h("p", { class: "small", text: `${c.approved} on the playlist now. Capacity is a ceiling; changing it never adds songs or changes the status.` }),
-    h("div", { class: "field inl" }, cap, btn("Apply", "", () => capacityFlow(id, +cap.value)))));
+    h("div", { class: "field" }, cap)));
   const eng = clone(pl.engine || { mode: "classic" });
   box.append(h("div", { class: "card" }, h("h3", { class: "sub2", style: "margin-top:0", text: "Recommendations by" }), h("p", { class: "small", text: "Only this playlist. Switching doesn't change any songs or run anything." }),
     enginePicker(eng, e => act(() => mutate(id, p => { p.engine = e.mode === "ai" ? { mode: "ai", provider: e.provider, model: e.model || defaultModel(e.provider) } : { mode: "classic" }; Core.log(p, "engine", { mode: e.mode }); }, { quiet: true })))));
@@ -32,7 +36,7 @@ function histText(e) {
   const n = e.ids ? e.ids.length : 0;
   return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
     capacity: `Capacity ${e.from} → ${e.to}`, status: e.status === "COMPLETED" ? "Marked as completed" : "Reopened curation", direction: "Direction edited", reset: "Curation reset", rename: "Renamed", engine: `Recommendations by ${e.mode === "ai" ? "AI" : "Classic"}`,
-    confirm: "Kept an auto-filled song", migrated: "Moved from the old app", artwork: "Artwork changed", "undo-reset": "Reset undone" })[e.type] || e.type;
+    confirm: "Kept an auto-filled song", migrated: "Set up", artwork: "Artwork changed", "undo-reset": "Reset undone" })[e.type] || e.type;
 }
 function dirDetails(pl) {
   const d = pl.direction || {}, f = d.form || {}, ex = d.exclude || {}, lines = [];
@@ -59,7 +63,7 @@ function capacityFlow(id, cap) {
   if (cap === pl.capacity && !pl.legacyOver) return toast("That's already the capacity.");
   if (cap >= c.approved) return act(() => mutate(id, p => Core.setCapacity(p, cap)), `Capacity set to ${cap}.`).then(() => render());
   const excess = c.approved - cap, pick = new Set(); let reason = "";
-  sheet({ title: `Remove ${excess} to fit ${cap}`, cls: "tall", build: close => {
+  sheet({ title: `Remove ${excess} to fit ${cap}`, cls: "tall", onClose: () => render(), build: close => { /* closing without removing puts the picker back */
     const go = btn("", "red", () => { close(); act(() => mutate(id, p => Core.setCapacity(p, cap, [...pick], { reason: reason || null })), `Capacity set to ${cap}. ${pick.size} moved to Rejected.`).then(() => render()); });
     const upd = () => { go.textContent = pick.size >= excess ? `Remove ${pick.size} and set capacity to ${cap}` : `Pick ${excess - pick.size} more`; go.disabled = pick.size < excess; };
     const rs = h("select", { "aria-label": "Reason (optional)", onchange: e => (reason = e.target.value) }, h("option", { value: "", text: "No reason" }), Core.REASONS.flatMap(([g, l]) => l).map(r => h("option", { value: r, text: r })));
@@ -114,76 +118,80 @@ async function deletePlaylist(id) {
 function vSettings(v) {
   setTop("Settings", h("span", { text: "Everything is saved in this browser" }), "#/");
   const m = h("main", { class: "wrap" }); v.append(m);
-  const ai = h("div", { class: "card" }, h("h2", { class: "sec", text: "AI connections" }), h("p", { class: "lede", text: "Keys stay in this browser and are only sent to that service. Each playlist chooses Classic or AI in its own Settings." }));
+  const ai = h("div", { class: "card" }, h("h2", { class: "sec", text: "AI connections" }), h("p", { class: "lede", text: "Keys stay in this browser and are only sent to that service. Each playlist chooses Classic or AI in its own settings." })), wip = [];
   for (const [k, p] of Object.entries(Engines.PROVIDERS)) {
-    if (p.wip) { ai.append(h("div", { class: "prov" }, h("div", { class: "nm" }, p.label, h("span", { class: "tag y", text: "Work in progress" })), h("p", { class: "small", text: `Coming next: your own ${k === "claude" ? "Claude" : "ChatGPT"} subscription, with no API key and no extra cost, through a connector in the ${k === "claude" ? "Claude" : "ChatGPT"} app.` }))); continue; }
+    if (p.wip) { wip.push(k === "claude" ? "Claude" : "ChatGPT"); continue; }
     const a = S.meta.ai[k] || {}; const key = h("input", { type: "password", autocomplete: "off", placeholder: a.key ? "Key saved · paste a new one to replace it" : "Paste your key", "aria-label": p.label + " key" });
     const stat = h("p", { class: "small", "aria-live": "polite", text: a.key ? `Connected. ${plural((a.models || []).length, "model")} available${a.memo && a.memo.model ? `; answering lately: ${a.memo.model}` : ""}.` : "Not set up" });
     if (a.key && p.quota) p.quota(a.key).then(q => { if (q && document.contains(stat)) stat.textContent += ` ${q.remaining} of ${q.limit} free requests left today.`; });
     const save = async () => { const v2 = key.value.trim() || a.key; if (!v2) return toast("Paste a key first."); stat.textContent = "Checking the key…";
       try { const models = await p.models(v2); if (!models.length) throw new Core.OpError("AI", "That key works but no usable models came back.");
         S.meta.ai[k] = { key: v2, models, model: "auto", memo: {} }; await saveMeta(); stat.textContent = `Key works. Checking which of your ${models.length} models are answering…`;
-        if (p.noProbe) { const q = p.quota ? await p.quota(v2) : null; S.meta.ai[k].quota = q ? Object.assign(q, { at: Date.now() }) : null; await saveMeta(); toast(`${p.label.replace(/ \(.*\)/, "")} connected.${q ? ` ${q.remaining} of ${q.limit} free requests left today.` : ""}`, 6000); render(); return; }
-        const ctx = aiCtx({ provider: k, model: "auto" }); const m = await Engines.workingModel(ctx, p); toast(`${p.label.replace(/ \(.*\)/, "")} connected. Answering now: ${m}.`, 6000); render(); }
+        if (p.noProbe) { const q = p.quota ? await p.quota(v2) : null; S.meta.ai[k].quota = q ? Object.assign(q, { at: Date.now() }) : null; await saveMeta(); S.ui.keyEdit = null; toast(`${p.label.replace(/ \(.*\)/, "")} connected.${q ? ` ${q.remaining} of ${q.limit} free requests left today.` : ""}`, 6000); render(); return; }
+        const ctx = aiCtx({ provider: k, model: "auto" }); const m = await Engines.workingModel(ctx, p); S.ui.keyEdit = null; toast(`${p.label.replace(/ \(.*\)/, "")} connected. Answering now: ${m}.`, 6000); render(); }
       catch (e) { stat.textContent = e.message || "The key didn't work."; if (S.meta.ai[k] && S.meta.ai[k].key) render(); } };
-    ai.append(h("div", { class: "prov" }, h("div", { class: "nm" }, p.label, a.key ? h("span", { class: "tag", text: "Connected" }) : null), h("p", { class: "small" }, p.note + " · ", h("a", { class: "lnk", href: p.keyUrl, target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })),
-      h("div", { class: "inl" }, key, btn(a.key ? "Check again" : "Save key", "sm", save), a.key ? btn("Remove", "ghost sm", async () => { delete S.meta.ai[k]; await saveMeta().catch(() => {}); toast("Key removed."); render(); }) : null), stat));
+    /* connected: its status and one "⋯" (check, replace, remove); not set up: where to get a key, the box and one button */
+    const editing = !a.key || S.ui.keyEdit === k;
+    ai.append(h("div", { class: "prov" }, h("div", { class: "nm" }, p.label, a.key ? h("span", { class: "tag", text: "Connected" }) : null,
+        a.key ? moreBtn(p.label + " options", p.label, [["Check the key again", save, { ic: "undo" }], ["Replace the key", () => { S.ui.keyEdit = k; render(); }, { ic: "edit" }],
+          ["Remove the key", async () => { delete S.meta.ai[k]; await saveMeta().catch(() => {}); toast("Key removed."); render(); }, { ic: "trash", danger: true }]]) : null),
+      editing ? h("p", { class: "small" }, p.note + " · ", h("a", { class: "lnk", href: p.keyUrl, target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })) : null,
+      editing ? h("div", { class: "inl" }, key, btn(a.key ? "Replace" : "Save key", "sm", save)) : null, a.key || stat.textContent !== "Not set up" ? stat : null));
   }
+  if (wip.length) ai.append(h("p", { class: "small", text: `Using your ${wip.join(" or ")} subscription instead of a key is coming later.` }));
   m.append(ai);
   /* Last.fm: optional, with the user's own free key, kept in this browser like the AI keys */
-  const lf = (S.meta.keys || {}).lastfm || null;
-  const lkey = h("input", { type: "password", autocomplete: "off", placeholder: lf ? "Key saved · paste a new one to replace it" : "Paste your API key", "aria-label": "Last.fm API key" });
-  const lstat = h("p", { class: "small", "aria-live": "polite", text: lf ? "Connected. Classic also uses Last.fm listeners' similar artists, similar songs and tags." : "Not set up" });
+  const lf = (S.meta.keys || {}).lastfm || null, lfEdit = !lf || S.ui.keyEdit === "lastfm";
+  const lkey = h("input", { type: "password", autocomplete: "off", placeholder: lf ? "Paste the new key" : "Paste your API key", "aria-label": "Last.fm API key" });
+  const lstat = h("p", { class: "small", "aria-live": "polite", text: lf ? "Classic also uses what Last.fm listeners play together and how they tag songs." : "" });
   const lsave = async () => { const v = lkey.value.trim() || lf; if (!v) return toast("Paste a key first."); lstat.textContent = "Checking the key…";
-    try { if (!(await Catalog.LastFm.check(v))) throw new Error("Last.fm didn't answer with that key."); S.meta.keys = Object.assign({}, S.meta.keys, { lastfm: v }); Catalog.SETTINGS.lastfm = v; await saveMeta(); toast("Last.fm connected."); render(); }
+    try { if (!(await Catalog.LastFm.check(v))) throw new Error("Last.fm didn't answer with that key."); S.meta.keys = Object.assign({}, S.meta.keys, { lastfm: v }); Catalog.SETTINGS.lastfm = v; S.ui.keyEdit = null; await saveMeta(); toast("Last.fm connected."); render(); }
     catch (e) { lstat.textContent = e.code === 10 || e.code === 26 ? "That key wasn't accepted. Copy the API key (not the shared secret) from your Last.fm API account page." : (e.message || "Couldn't reach Last.fm. Try again."); } };
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Last.fm" }),
-    h("p", { class: "lede", text: "Optional. With your own free key, Classic also uses what Last.fm listeners play together and how they tag artists, which helps most with smaller and regional artists. The key stays in this browser." }),
-    h("div", { class: "prov" }, h("div", { class: "nm" }, "Last.fm API key", lf ? h("span", { class: "tag", text: "Connected" }) : null),
-      h("p", { class: "small" }, "Free from your Last.fm account (non-commercial use) · ", h("a", { class: "lnk", href: "https://www.last.fm/api/account/create", target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })),
-      h("div", { class: "inl" }, lkey, btn(lf ? "Check again" : "Save key", "sm", lsave), lf ? btn("Remove", "ghost sm", async () => { const k = Object.assign({}, S.meta.keys); delete k.lastfm; S.meta.keys = k; Catalog.SETTINGS.lastfm = null; await saveMeta().catch(() => {}); toast("Key removed."); render(); }) : null), lstat)));
+  m.append(h("div", { class: "card" }, h("div", { class: "hrow" }, h("h2", { class: "sec", text: "Last.fm" }), lf ? h("span", { class: "tag", text: "Connected" }) : null,
+      lf ? moreBtn("Last.fm options", "Last.fm", [["Check the key again", lsave, { ic: "undo" }], ["Replace the key", () => { S.ui.keyEdit = "lastfm"; render(); }, { ic: "edit" }],
+        ["Remove the key", async () => { const k = Object.assign({}, S.meta.keys); delete k.lastfm; S.meta.keys = k; Catalog.SETTINGS.lastfm = null; await saveMeta().catch(() => {}); toast("Key removed."); render(); }, { ic: "trash", danger: true }]]) : null),
+    lfEdit ? h("p", { class: "lede", text: "Optional. With your own free key, Classic also uses what Last.fm listeners play together and how they tag songs and artists. The key stays in this browser." }) : null,
+    lfEdit ? h("p", { class: "small" }, "Free from your Last.fm account (non-commercial use) · ", h("a", { class: "lnk", href: "https://www.last.fm/api/account/create", target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })) : null,
+    lfEdit ? h("div", { class: "inl" }, lkey, btn(lf ? "Replace" : "Save key", "sm", lsave)) : null, lstat));
   m.append(spotifyCard());
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Never suggest" }), h("p", { class: "lede", text: "Artists no playlist should ever suggest, as lead or featured. Search and pick the artist you mean: they're matched by their IDs on Deezer, MusicBrainz and Apple Music, so other artists who share the name stay allowed. Changes save right away." }),
+  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Never suggest" }), h("p", { class: "lede", text: "Artists no playlist should ever suggest, as lead or featured. Pick the artist you mean: other artists with the same name stay allowed." }),
     banEditor(S.meta.never, { label: "Artists", onchange: () => act(() => saveMeta(), "Saved.") })));
   const cc = h("select", { "aria-label": "Apple Music store", onchange: e => { S.meta.country = e.target.value; Catalog.SETTINGS.country = e.target.value; saveMeta().catch(() => {}); toast("Saved."); } });
   [["us", "United States"], ["mx", "México"], ["es", "España"], ["co", "Colombia"], ["pr", "Puerto Rico"], ["ar", "Argentina"], ["br", "Brasil"], ["gb", "United Kingdom"]].forEach(([k, l]) => { const o = h("option", { value: k, text: l }); if (k === S.meta.country) o.selected = true; cc.append(o); });
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Search and samples" }), h("div", { class: "field" }, h("label", { text: "Apple Music store (for songs Deezer doesn't carry and their samples)" }), cc)));
   const inp = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: e => { const f = e.target.files[0]; if (f) restoreBackup(f); e.target.value = ""; } });
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. AI, Last.fm and Spotify keys and sign-ins aren't included." }),
-    h("div", { class: "btns" }, btn("Save backup", "", saveBackup, { ic: "dl" }), h("label", { class: "btn ghost", tabindex: "0", onclick: () => inp.click(), onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inp.click(); } } }, "Restore backup"), inp)));
-  const old = h("div", { class: "card" }, h("h2", { class: "sec", text: "From the old app" }));
-  const un = (S.meta.unsorted || []).filter(id => getTrack(id));
-  if (un.length) { const pid = S.meta.migrated && S.meta.migrated.prendete; old.append(h("p", { class: "lede", text: `${plural(un.length, "song")} from the old app weren't liked, disliked or in a playlist, so they weren't put anywhere.` }));
-    const box = h("div"); rowsInto(box, un.map(getTrack), "unsorted", () => ({})); old.append(box);
-    old.append(h("div", { class: "btns" }, S.pls.has(pid) ? btn("Add them to Préndete 🔥's recommendations", "", () => act(() => mutate(pid, p => Core.appendCandidates(p, un.map(getTrack), { batchId: "legacy", source: "migrated" }, getTrack)), r => `Added ${r.added.length}.`).then(async r => { if (r) { S.meta.unsorted = []; await saveMeta().catch(() => {}); render(); } })) : null,
-      btn("Leave them out", "ghost", async () => { S.meta.unsorted = []; await saveMeta().catch(() => {}); render(); }))); }
-  else old.append(h("p", { class: "lede", text: S.meta.migrated ? `Moved on ${new Date(S.meta.migrated.at).toLocaleDateString()}: everything went to a playlist.` : "Nothing to move." }));
-  if (S.hasLegacy) old.append(h("div", { class: "btns" }, btn("Download the old app's data", "ghost", async () => { const kv = await DB.all("kv"); const x = kv.find(([k]) => k === "legacy-backup"); if (x) download("prendete-old-app-data.json", JSON.stringify(x[1]), "application/json"); }, { ic: "dl" })));
-  m.append(old);
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Start over" }), h("p", { class: "lede", text: "Erases every playlist, decision and key in this browser. Préndete 🔥 is set up again from its saved copy." + (DB.mode === "ls" ? " (This browser is using simpler storage.)" : "") }),
-    btn("Erase everything in this browser", "danger", eraseAll, { ic: "trash" })));
+  /* one button: save a copy or bring one back */
+  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. Keys and sign-ins aren't included." }),
+    h("div", { class: "btns" }, btn("Backup", "", () => menuSheet("Backup", [["Save a backup", saveBackup, { ic: "dl", hint: "Downloads a file with every playlist" }],
+      ["Restore from a backup", () => inp.click(), { ic: "undo", hint: "Replaces what's in this browser with the file's playlists" }]]), { ic: "dl" }), inp)));
+  const sm = h("p", { class: "lede" }, "Erases every playlist, decision and key in this browser and sets ", h("b", { text: "MIXER" }), " up fresh." + (DB.mode === "ls" ? " (This browser is using simpler storage.)" : ""));
+  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Start over" }), sm, btn("Erase everything in this browser", "danger", eraseAll, { ic: "trash" })));
   m.append(h("p", { class: "small", style: "margin-top:20px" }, "Songs and samples from Deezer and Apple Music" + (Spotify.ready() ? ", song matching from Spotify" : "") + ". Music data from MusicBrainz, ListenBrainz, Discogs, Wikidata, ReccoBeats and LRCLIB", S.meta.keys.lastfm ? h("span", {}, ", and ", h("a", { class: "lnk", href: "https://www.last.fm", target: "_blank", rel: "noopener noreferrer", text: "Last.fm" })) : null, "."));
 }
 /* Spotify: optional, with the user's own developer app. Only the Client ID (public by design) and the sign-in are kept, in this browser */
 function spotifyCard() {
-  const sp = S.meta.keys.spotify || null, on = Spotify.ready(), uri = Spotify.redirectUri();
-  const idIn = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: sp ? "Saved · paste a new one" : "Paste your Client ID", "aria-label": "Spotify Client ID" });
-  const stat = h("p", { class: "small", "aria-live": "polite", text: S.ui.spBusy ? "Finishing the Spotify sign-in…" : on ? `Connected${sp.name ? " as " + sp.name : ""}.` : sp ? "Client ID saved. Connect to sign in with Spotify." : "Not set up" });
-  const saveId = async () => { const v = idIn.value.trim(); if (!/^[0-9a-f]{32}$/i.test(v)) return (stat.textContent = "A Client ID is 32 letters and numbers, from your app's page in the Spotify dashboard. Use the Client ID, not the Client secret.");
-    S.meta.keys = Object.assign({}, S.meta.keys, { spotify: { id: v.toLowerCase() } }); Spotify.configure({ id: v.toLowerCase(), tok: null }); await saveMeta().catch(() => {}); toast("Client ID saved."); render(); };
+  const sp = S.meta.keys.spotify || null, on = Spotify.ready(), uri = Spotify.redirectUri(), editing = !on && (!sp || S.ui.keyEdit === "spotify");
+  const idIn = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: sp ? "Client ID saved · paste a new one to replace it" : "Paste your Client ID", "aria-label": "Spotify Client ID" });
+  const stat = h("p", { class: "small", "aria-live": "polite", text: S.ui.spBusy ? "Finishing the Spotify sign-in…" : on ? `Connected${sp.name ? " as " + sp.name : ""}.` : "" });
+  /* one button saves the Client ID (a new one, or the one already saved) and goes to Spotify's sign-in */
+  const connect = async () => { const v = idIn.value.trim().toLowerCase() || (sp && sp.id) || "";
+    if (!/^[0-9a-f]{32}$/.test(v)) return (stat.textContent = "A Client ID is 32 letters and numbers, from your app's page in the Spotify dashboard. Use the Client ID, not the Client secret.");
+    if (!sp || sp.id !== v) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: { id: v } }); Spotify.configure({ id: v, tok: null }); await saveMeta().catch(() => {}); }
+    stat.textContent = "Opening Spotify…"; try { await Spotify.connect("#/settings"); } catch (e) { stat.textContent = e.message; } };
+  const remove = async () => { const k = Object.assign({}, S.meta.keys); delete k.spotify; S.meta.keys = k; Spotify.configure({ id: null, tok: null }); S.ui.keyEdit = null; await saveMeta().catch(() => {}); toast("Spotify removed."); render(); };
   const copy = btn("Copy", "ghost sm", async () => { try { await navigator.clipboard.writeText(uri); toast("Copied."); } catch { toast("Couldn't copy. Select the address and copy it."); } });
-  const card = h("div", { class: "card" }, h("h2", { class: "sec", text: "Spotify" }),
-    h("p", { class: "lede", text: "Optional. With your own free Spotify app, MIXER finds each song on Spotify exactly, Classic also uses Spotify's explicit flags and artists' genres, you can start a playlist from your top, saved or recent Spotify songs, and save playlists to your Spotify. Your Client ID and sign-in stay in this browser." }),
-    h("p", { class: "small", text: "Spotify only lets apps in development mode work with Premium accounts, for up to 5 people you add in the dashboard." }));
-  if (!on) card.append(h("ol", { class: "small steps" },
-    h("li", {}, "Create an app in the ", h("a", { class: "lnk", href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", text: "Spotify developer dashboard ↗" }), " and tick Web API."),
-    h("li", {}, "Add this Redirect URI exactly:", h("span", { class: "urirow" }, h("code", { class: "uri", text: uri }), copy)),
-    h("li", { text: "Paste the app's Client ID here (not the Client secret), then connect." })));
-  card.append(h("div", { class: "prov" }, h("div", { class: "nm" }, on ? "Your Spotify" : "Client ID", on ? h("span", { class: "tag", text: "Connected" }) : null),
-    on ? null : h("div", { class: "inl" }, idIn, btn(sp ? "Replace ID" : "Save ID", "sm", saveId)),
-    h("div", { class: "btns" }, on || S.ui.spBusy ? null : sp ? btn("Connect Spotify", "", async () => { stat.textContent = "Opening Spotify…"; try { await Spotify.connect("#/settings"); } catch (e) { stat.textContent = e.message; } }) : null,
-      on ? btn("Disconnect", "ghost sm", async () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }) : null,
-      sp ? btn("Remove", "ghost sm", async () => { const k = Object.assign({}, S.meta.keys); delete k.spotify; S.meta.keys = k; Spotify.configure({ id: null, tok: null }); await saveMeta().catch(() => {}); toast("Spotify removed."); render(); }) : null), stat));
+  /* once set up, the rest sits in one "⋯" */
+  const menu = sp ? moreBtn("Spotify options", "Spotify", [on ? ["Disconnect", () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }, { ic: "x", hint: "Signs out; the Client ID stays" }] : null,
+    !on && !editing ? ["Use another Client ID", () => { S.ui.keyEdit = "spotify"; render(); }, { ic: "edit" }] : null, ["Remove Spotify", remove, { ic: "trash", danger: true, hint: "Forgets the Client ID and the sign-in" }]]) : null;
+  const card = h("div", { class: "card" }, h("div", { class: "hrow" }, h("h2", { class: "sec", text: "Spotify" }), on ? h("span", { class: "tag", text: "Connected" }) : null, menu));
+  if (editing) card.append(h("p", { class: "lede", text: "Optional. With your own free Spotify app, MIXER finds each song on Spotify exactly, you can start a playlist from your Spotify songs, and save playlists to your Spotify. Spotify allows this for Premium accounts, up to 5 people you add in its dashboard." }),
+    h("ol", { class: "small steps" },
+      h("li", {}, "Create an app in the ", h("a", { class: "lnk", href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", text: "Spotify developer dashboard ↗" }), " and tick Web API."),
+      h("li", {}, "Add this Redirect URI exactly:", h("span", { class: "urirow" }, h("code", { class: "uri", text: uri }), copy)),
+      h("li", { text: "Paste the app's Client ID here (not the Client secret) and connect." })),
+    h("div", { class: "inl" }, idIn, btn("Connect", "sm", connect)));
+  else if (!on && !S.ui.spBusy) card.append(h("div", { class: "btns" }, btn("Connect Spotify", "", connect)));
+  card.append(stat);
   return card;
 }
 function spotifySetup() {
@@ -212,7 +220,7 @@ function saveBackup() {
 }
 /* settings from outside this session (a backup, an old save): keep the right types so no screen trips on them */
 function fixMeta(m, defaults = {}) {
-  const o = Object.assign({ v: 3, order: [], never: [], country: "us", ai: {}, unsorted: [] }, defaults, m && typeof m === "object" && !Array.isArray(m) ? m : {});
+  const o = Object.assign({ v: 3, order: [], never: [], country: "us", ai: {} }, defaults, m && typeof m === "object" && !Array.isArray(m) ? m : {});
   o.order = Array.isArray(o.order) ? o.order.filter(x => typeof x === "string") : [];
   o.never = Array.isArray(o.never) ? o.never : typeof o.never === "string" ? [o.never] : [];
   o.never = o.never.filter(e => (typeof e === "string" && e.trim()) || (e && typeof e === "object" && typeof e.name === "string" && e.name.trim()));
@@ -222,7 +230,7 @@ function fixMeta(m, defaults = {}) {
   if (!o.keys || typeof o.keys !== "object" || Array.isArray(o.keys)) o.keys = {}; if (typeof o.keys.lastfm !== "string") delete o.keys.lastfm;
   const sp = o.keys.spotify; if (!sp || typeof sp !== "object" || typeof sp.id !== "string" || !/^[0-9a-f]{32}$/.test(sp.id)) delete o.keys.spotify;
   else if (sp.tok && (typeof sp.tok !== "object" || typeof sp.tok.rt !== "string")) delete sp.tok;
-  o.unsorted = Array.isArray(o.unsorted) ? o.unsorted.filter(x => typeof x === "string") : [];
+  delete o.unsorted; /* songs the old app left unsorted: that screen is gone */
   return o;
 }
 async function restoreBackup(file) {
@@ -337,17 +345,14 @@ async function backfillLanguages() {
   }
 }
 
-/* ---------- first run: migrate Préndete (Section 19) ---------- */
+/* ---------- first run: the starting playlist from its saved copy (data/seed.json) ---------- */
 async function firstRun() {
   const seed = await fetch("data/seed.json", { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error("seed " + r.status); return r.json(); });
-  let legacy = null; try { legacy = JSON.parse(localStorage.getItem("prendete-standalone-v1") || "null"); } catch {}
-  const out = Migrate.build(seed, legacy);
-  const meta = { v: 3, created: Date.now(), order: out.playlists.map(p => p.id), never: out.never, country: out.prefs.country || "us", ai: {}, unsorted: out.unsorted,
+  const out = Migrate.build(seed, null);
+  const meta = { v: 3, created: Date.now(), order: out.playlists.map(p => p.id), never: out.never, country: out.prefs.country || "us", ai: {},
     migrated: { at: Date.now(), report: out.report, prendete: out.playlists[0].id, seen: false } };
-  const ops = [...out.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), ...out.tracks.map(t => ({ store: "tracks", value: t })), { store: "kv", key: "meta", value: meta }];
-  if (legacy) ops.push({ store: "kv", key: "legacy-backup", value: legacy });
-  await DB.tx(ops);
-  S.meta = meta; out.playlists.forEach(p => S.pls.set(p.id, p)); out.tracks.forEach(t => S.tr.set(t.id, t)); S.hasLegacy = !!legacy;
+  await DB.tx([...out.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), ...out.tracks.map(t => ({ store: "tracks", value: t })), { store: "kv", key: "meta", value: meta }]);
+  S.meta = meta; out.playlists.forEach(p => S.pls.set(p.id, p)); out.tracks.forEach(t => S.tr.set(t.id, t));
 }
 /* changes saved in another tab of the app: load them here. Screens re-draw unless you're typing in one. */
 function typing() { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest("#view, .sheet"); }
@@ -384,7 +389,7 @@ async function boot() {
   try {
     const [kv, tr] = await Promise.all([DB.all("kv"), DB.all("tracks")]);
     /* a damaged saved record is skipped (and left in storage) instead of stopping the whole app */
-    for (const [k, v] of kv) { try { if (k === "meta") S.meta = v; else if (k.startsWith("pl:")) { Core.checkShape(v); if (v.id !== k.slice(3)) throw new Error("key"); S.pls.set(v.id, v); } else if (k.startsWith("snap:")) S.snaps.set(k.slice(5), Core.checkShape(v)); else if (k === "legacy-backup") S.hasLegacy = true; } catch { if (k.startsWith("pl:")) S.damaged = (S.damaged || 0) + 1; } }
+    for (const [k, v] of kv) { try { if (k === "meta") S.meta = v; else if (k.startsWith("pl:")) { Core.checkShape(v); if (v.id !== k.slice(3)) throw new Error("key"); S.pls.set(v.id, v); } else if (k.startsWith("snap:")) S.snaps.set(k.slice(5), Core.checkShape(v)); } catch { if (k.startsWith("pl:")) S.damaged = (S.damaged || 0) + 1; } }
     for (const [, t] of tr) { const ok = Core.checkTrack(t); if (ok) S.tr.set(ok.id, ok); }
     if (!S.meta) await firstRun();
   } catch (e) {
