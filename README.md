@@ -4,7 +4,7 @@ A playlist maker that runs entirely in the browser: https://nymph-exe.github.io/
 
 Internally it's still the Préndete app, named after the playlist that started it (Préndete 🔥).
 
-On the home screen, hold a playlist until they all shake: keep holding and drag to reorder, or let go and tap one to change its cover, rename or delete it. Each playlist has its own direction, capacity, recommendations, rejections and status. Nothing is shared between playlists. Data lives in this browser (IndexedDB); Settings → Save backup keeps a copy or moves it to another device.
+On the home screen, hold a playlist until they all shake: keep holding and drag to reorder, or let go and tap one to change its cover, rename or delete it. Each playlist has its own direction, capacity, recommendations, rejections and status. Nothing is shared between playlists. Data lives in this browser (IndexedDB), and a new browser starts empty: Settings → Backup keeps a copy or moves your playlists to another device.
 
 ## Recommendations
 
@@ -53,7 +53,6 @@ GitHub Pages publishes `index.html`, `app/`, `data/` and `vendor/`. `dev/` stays
 | `app/engines.js` | Classic and AI recommendation engines |
 | `app/listen.js` | Listen: energy, danceability, mood and tempo estimated from a song's preview |
 | `app/sound.js` | Styles heard from a song's preview: Discogs-EffNet on ONNX Runtime Web, loaded only when needed |
-| `app/migrate.js` | Moves Préndete 🔥 from the old single-playlist app |
 | `app/ui.js`, `app/views.js`, `app/main.js` | Interface, storage, jobs |
 | `data/genres.js` | MusicBrainz genre list (CC0) |
 | `data/genretree.js` | MusicBrainz genre family tree: subgenres, fusions, other spellings (CC0) |
@@ -61,7 +60,6 @@ GitHub Pages publishes `index.html`, `app/`, `data/` and `vendor/`. `dev/` stays
 | `data/songs/` | The song table: for about 229,000 songs, the songs by other artists their listeners love too, from ListenBrainz listening data (CC0) |
 | `data/emb/` | A song embedding from the same data (CC0), 16 MB, loaded only by the opt-in blind assessment (Settings → Research) |
 | `data/scenes*.js` | The scene map: curated core, Deezer IDs, wide tier, auto tier |
-| `data/seed.json` | Préndete 🔥's saved songs, used once on first run |
 | `vendor/meyda.min.js` | Meyda 5.6.3 audio features (MIT) |
 | `vendor/franc.min.js` | franc 6.2.0 language detection (MIT) |
 | `vendor/ort/` | ONNX Runtime Web 1.31.1, single-threaded WebAssembly build (MIT) |

@@ -4,7 +4,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
 (async () => {
   const out = []; const say = (n, c, x) => out.push((c ? "ok   " : "FAIL ") + n + (c ? "" : "  " + JSON.stringify(x)));
   /* (1) stopping */
-  { const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl", { timeout: 30000 });
+  { const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
     const r = await page.evaluate(async () => {
       const pl = Core.createPlaylist({ name: "Stop test", method: "ARTISTS_AND_SONGS", direction: emptyDir(), capacity: 50, engine: { mode: "classic" } });
       await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }]); S.pls.set(pl.id, pl); S.meta.order.push(pl.id); await saveMeta();
@@ -36,7 +36,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     out.push(errs.length ? "  errors: " + errs.slice(0, 3).join(" | ") : "  no page errors"); await browser.close(); }
   /* (2) the localStorage fallback (a browser without IndexedDB) */
   { const { browser, ctx, errs } = await launch(); await ctx.addInitScript(() => { try { Object.defineProperty(window, "indexedDB", { value: undefined, configurable: true }); } catch {} });
-    const page = await ctx.newPage(); await page.goto(B); await page.waitForSelector(".pl", { timeout: 30000 });
+    const page = await ctx.newPage(); await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
     const r = await page.evaluate(async () => {
       const mode = DB.mode; await DB.tx([{ store: "kv", key: "a", value: 1 }, { store: "kv", key: "b", value: 2 }]);
       const orig = Storage.prototype.setItem; let n = 0;
@@ -49,7 +49,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     say("a save that fails halfway leaves nothing changed (a, b back, c not written)", r.err === "SAVE" && r.a === 1 && r.b === 2 && r.c === false, r);
     out.push(errs.length ? "  errors: " + errs.slice(0, 3).join(" | ") : "  no page errors"); await browser.close(); }
   /* (3) restoring a backup whose songs lack details */
-  { const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl", { timeout: 30000 });
+  { const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
     const text = await page.evaluate(async () => {
       const pl = Core.createPlaylist({ name: "Backup test", method: "ARTISTS_AND_SONGS", direction: emptyDir(), capacity: 50, engine: { mode: "classic" } });
       Core.appendCandidates(pl, [{ id: "dz:700001", t: "Has details", a: "A", dur: 200 }, { id: "dz:700002", t: "No details", a: "B", dur: 200 }], { batchId: "b" }, () => null);

@@ -366,14 +366,10 @@ async function backfillLanguages() {
   }
 }
 
-/* ---------- first run: the starting playlist from its saved copy (data/seed.json) ---------- */
+/* ---------- first run: an empty MIXER. Nobody's playlists or bans are preloaded; to bring your own to a new browser, restore a backup ---------- */
 async function firstRun() {
-  const seed = await fetch("data/seed.json", { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error("seed " + r.status); return r.json(); });
-  const out = Migrate.build(seed, null);
-  const meta = { v: 3, created: Date.now(), order: out.playlists.map(p => p.id), never: out.never, country: out.prefs.country || "us", ai: {},
-    migrated: { at: Date.now(), report: out.report, prendete: out.playlists[0].id, seen: false } };
-  await DB.tx([...out.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), ...out.tracks.map(t => ({ store: "tracks", value: t })), { store: "kv", key: "meta", value: meta }]);
-  S.meta = meta; out.playlists.forEach(p => S.pls.set(p.id, p)); out.tracks.forEach(t => S.tr.set(t.id, t));
+  const meta = { v: 3, created: Date.now(), order: [], never: [], country: "us", ai: {} };
+  await DB.tx([{ store: "kv", key: "meta", value: meta }]); S.meta = meta;
 }
 /* changes saved in another tab of the app: load them here. Screens re-draw unless you're typing in one. */
 function typing() { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !!a.closest("#view, .sheet"); }
