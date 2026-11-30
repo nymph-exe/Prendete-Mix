@@ -4,7 +4,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
 (async () => {
   const out = []; const say = (n, c, x) => out.push((c ? "ok   " : "FAIL ") + n + (c ? "" : "  " + JSON.stringify(x)));
   const { browser, page, errs } = await launch(); const warns = []; page.on("console", m => { if (m.type() === "warning") warns.push(m.text()); });
-  await page.goto(B); await page.waitForSelector(".pl", { timeout: 30000 });
+  await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
   const r1 = await page.evaluate(async () => {
     const T = [{ id: "dz:900001", t: "Seed One", a: "Seed Artist A", aid: [91001], dur: 200 }, { id: "dz:900002", t: "Seed Two", a: "Seed Artist B", aid: [91002], dur: 210 }];
     await saveTracks(T); const d = emptyDir(); d.refs = T.map(t => t.id);

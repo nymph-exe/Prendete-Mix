@@ -2,7 +2,7 @@
 const { launch, URL: B } = require("./lib.js");
 (async () => {
   const out = []; const say = (n, c, x) => out.push((c ? "ok   " : "FAIL ") + n + (c ? "" : "  " + JSON.stringify(x)));
-  const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl", { timeout: 30000 });
+  const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
   const run = async blockDeezer => {
     if (blockDeezer) await page.route("https://api.deezer.com/**", r => r.abort()); else await page.unroute("https://api.deezer.com/**").catch(() => {});
     return page.evaluate(async () => {

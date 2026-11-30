@@ -1,7 +1,6 @@
 /* Regression tests from the D.A.T.A. C.H.E.C.K. (24 Nov 2026): junk input, damaged data, untrusted AI answers. Offline. */
 const APP = __dirname + "/../../app", DATA = __dirname + "/../../data";
-const Core = require(APP + "/core.js"), R = require(APP + "/reader.js"), E = require(APP + "/engines.js"), M = require(APP + "/migrate.js");
-const seed = require(DATA + "/seed.json");
+const Core = require(APP + "/core.js"), R = require(APP + "/reader.js"), E = require(APP + "/engines.js");
 let pass = 0, fail = 0;
 const ok = (name, c, info) => { if (c) pass++; else { fail++; console.log("FAIL", name, info === undefined ? "" : JSON.stringify(info)); } };
 const throwsShape = f => { try { f(); return false; } catch (e) { return e.code === "SHAPE" || e.code === "INVARIANT"; } };
@@ -54,13 +53,6 @@ const fixed = Core.checkShape(Object.assign(good(), { history: null, batches: 7,
 ok("shape: fixable fields are repaired", Array.isArray(fixed.history) && Array.isArray(fixed.batches) && Array.isArray(fixed.direction.refs) && fixed.engine.mode === "classic" && fixed.artwork === null);
 ok("shape: bad bans and songs inside a direction are dropped", Core.checkShape(Object.assign(good(), { direction: { exclude: { artists: [null, 5, "DaBaby", { name: "Feid" }], songs: "x" } } })).direction.exclude.artists.length === 2);
 ok("songs: one without a title is refused", Core.checkTrack({ id: "dz:1" }) === null && Core.checkTrack(null) === null && Core.checkTrack({ id: "dz:2", t: "T", a: 5 }).a === "5");
-
-/* the old app's data, partly damaged: the app still starts and Préndete keeps its seeded songs */
-for (const [n, l] of Object.entries({ songsText: { songs: "x" }, nullSong: { songs: { a: null } }, listsText: { songs: { "dz:1": { k: "dz:1", t: "T", a: "A" } }, lists: "x", ov: null }, badList: { songs: { "dz:1": { k: "dz:1", t: "T", a: "A" } }, lists: [null, { name: 5, songs: "q" }] } })) {
-  let out = null; try { out = M.build(seed, l); out.playlists.forEach(Core.checkShape); } catch (e) { out = e; }
-  ok(`migration: ${n} doesn't stop the app`, out && out.playlists, out && out.message);
-}
-ok("migration: junk old data falls back to the seed", Core.counts(M.build(seed, { songs: "x" }).playlists[0]).approved === 230);
 
 /* AI: unreadable answers don't lock the models out, and the reason is said */
 const P = E.PROVIDERS.gemini, chat0 = P.chat; let calls = 0;

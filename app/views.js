@@ -61,15 +61,11 @@ function vHome(v) {
   const createRow = h("div", { class: "btns", style: "margin-top:14px", hidden: editing ? true : null }, btn("Create a playlist", "red", () => { S.create = null; go("#/new"); }, { ic: "plus" }));
   const editBar = h("div", { class: "editbar", hidden: editing ? null : true }, h("p", { text: "Drag to reorder. Tap a playlist to change its cover, rename it or delete it." }), btn("Done", "red sm", () => homeEditing(false)));
   m.append(createRow, editBar);
-  if (S.meta.migrated && !S.meta.migrated.seen) {
-    m.append(h("div", { class: "note" }, h("b", { text: "MIXER" }), " is ready. Open a playlist to keep curating, or create a new one. ",
-      h("button", { class: "lnk", type: "button", text: "Got it", onclick: () => { S.meta.migrated.seen = true; saveMeta().catch(() => {}); render(); } })));
-  }
   const f = S.ui.homeF || "all";
   m.append(h("div", { class: "chips", role: "group", "aria-label": "Show" }, [["all", "All", all.length], ["IN_PROGRESS", "In progress", nIn], ["COMPLETED", "Completed", nDone]].map(([k, l, n]) =>
     h("button", { class: "chip", type: "button", "aria-pressed": String(f === k), onclick: () => { S.ui.homeF = k; render(); } }, l, h("span", { class: "n", text: n })))));
   const list = all.filter(p => f === "all" || p.status === f);
-  if (!list.length) m.append(h("p", { class: "empty", text: all.length ? "No playlists with this status." : "No playlists yet. Create one to start." }));
+  if (!list.length) m.append(h("p", { class: "empty", text: all.length ? "No playlists with this status." : "No playlists yet. Create one to start, or bring yours from another device with Settings → Backup → Restore." }));
   const g = h("div", { class: "pls" + (editing ? " editing" : "") });
   for (const pl of list) { const c = Core.counts(pl);
     const edb = h("span", { class: "edb", "aria-hidden": "true" }); edb.innerHTML = I("edit");
