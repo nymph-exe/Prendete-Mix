@@ -19,7 +19,7 @@ const MANUAL_ORIGINS = new Set([ORIGIN.MANDATORY, ORIGIN.MANUAL, ORIGIN.BATCH, O
 const REASONS = [
   ["Energy and rhythm", ["Too mellow", "Too energetic", "Too slow", "Too fast", "Incorrect rhythm", "Insufficient momentum"]],
   ["Musical compatibility", ["Incorrect mood", "Incorrect genre", "Incorrect atmosphere", "Unsuitable vocals", "Unsuitable production", "Doesn't match the playlist's identity"]],
-  ["Curation balance", ["Excessive artist repetition", "Too similar to existing songs", "Overplayed", "Excessively niche", "Redundant selection", "Prefer another song"]],
+  ["Curation balance", ["Excessive artist repetition", "Too similar to existing songs", "Overplayed", "Excessively niche", "Redundant selection", "Incorrect version", "Prefer another song"]],
   ["Other", ["Other reason"]]
 ];
 
@@ -126,6 +126,7 @@ function approve(pl, ids, origin = ORIGIN.MANUAL) {
   if (pend.length) log(pl, "approve", { ids: pend, origin });
   return pend;
 }
+/* fb.cut: removed to lower the capacity (setCapacity), which is never a judgment of the song */
 function reject(pl, ids, fb = {}) {
   ids = uniq(ids).filter(id => stateOf(pl, id) === S.P || stateOf(pl, id) === S.A);
   for (const id of ids) {
@@ -134,8 +135,9 @@ function reject(pl, ids, fb = {}) {
     r.state = S.R; r.from = was; r.mandatory = false; delete r.origin; r.changedAt = now();
     if (fb.reason) r.reason = fb.reason; else delete r.reason;
     if (fb.text) r.text = String(fb.text).slice(0, 1000); else delete r.text;
+    if (fb.cut) r.cut = true; else delete r.cut;
   }
-  if (ids.length) log(pl, "reject", { ids, reason: fb.reason || null, text: fb.text || null });
+  if (ids.length) log(pl, "reject", Object.assign({ ids, reason: fb.reason || null, text: fb.text || null }, fb.cut ? { cut: true } : {}));
   return ids;
 }
 function restore(pl, id, dest) {
@@ -146,7 +148,7 @@ function restore(pl, id, dest) {
     if (c.available < 1) throw new OpError("CAPACITY", "The playlist is full. Raise its capacity or remove a song first.", { needed: 1, available: 0 });
     r.state = S.A; r.origin = ORIGIN.RESTORE; pl.order.push(id);
   } else { r.state = S.P; r.restoredAt = now(); }
-  delete r.reason; delete r.text; delete r.from; r.changedAt = now();
+  delete r.reason; delete r.text; delete r.from; delete r.cut; r.changedAt = now();
   log(pl, "restore", { ids: [id], dest });
 }
 function confirmKeep(pl, id) { const r = pl.rels[id]; if (r && r.state === S.A && r.origin === ORIGIN.FILL) { r.origin = ORIGIN.CONFIRMED; r.changedAt = now(); log(pl, "confirm", { ids: [id] }); } }
@@ -182,15 +184,16 @@ function fillCommit(pl, picks, getTrack) {
 }
 function setCapacity(pl, cap, removeIds = [], fb = {}) {
   if (!capacityOptions().includes(cap)) throw new OpError("CAPACITY_VALUE", "Pick a capacity from the list.");
-  const c = counts(pl);
+  const c = counts(pl); let removed = 0;
   if (cap < c.approved) {
     const excess = c.approved - cap;
     const valid = uniq(removeIds).filter(id => stateOf(pl, id) === S.A);
     if (valid.length < excess) throw new OpError("EXCESS", `Remove at least ${excess} song${excess === 1 ? "" : "s"} to lower the capacity to ${cap}.`, { excess });
-    reject(pl, valid, fb);
+    reject(pl, valid, Object.assign({}, fb, { cut: true })); /* marked, so the reason picked here is kept but never read as a judgment */
+    removed = valid.length;
   }
   const old = pl.capacity; pl.capacity = cap; delete pl.legacyOver;
-  log(pl, "capacity", { from: old, to: cap });
+  log(pl, "capacity", { from: old, to: cap, removed }); /* "removed": this record marks its cuts itself (see cutIds) */
 }
 function setStatus(pl, status) {
   if (status !== "COMPLETED" && status !== "IN_PROGRESS") throw new OpError("STATUS", "Unknown status.");
@@ -263,15 +266,26 @@ function checkShape(pl) {
 function checkTrack(t) { if (!isObj(t) || typeof t.id !== "string" || !t.id || typeof t.t !== "string") return null; if (typeof t.a !== "string") t.a = String(t.a == null ? "" : t.a); if (!Array.isArray(t.aid)) t.aid = []; return t; }
 
 /* ---------- evidence for engines (Section 16.3) ---------- */
+/* songs removed to lower the capacity. Saves from before they were marked (a "capacity" entry with no "removed" count): setCapacity
+   logged its "reject" just before a lowering "capacity", within the same moment, and the song hasn't been restored or rejected again since */
+function cutIds(pl) {
+  const out = new Set(), H = pl.history || [], last = new Map();
+  H.forEach((h, i) => { if (h.type === "reject" || h.type === "restore") for (const id of h.ids || []) last.set(id, i); });
+  for (let i = 0; i + 1 < H.length; i++) { const a = H[i], b = H[i + 1];
+    if (a.type !== "reject" || b.type !== "capacity" || b.removed != null || !(b.to < b.from) || Math.abs((b.at || 0) - (a.at || 0)) > 1000) continue;
+    for (const id of a.ids || []) { const r = pl.rels[id]; if (r && r.state === S.R && r.from === S.A && last.get(id) === i) out.add(id); } }
+  for (const k in pl.rels) if (pl.rels[k].cut && pl.rels[k].state === S.R) out.add(k);
+  return out;
+}
 function evidence(pl, getTrack) {
-  const e = { manual: [], delegated: [], rejected: [], pending: [], mandatory: [] };
+  const e = { manual: [], delegated: [], rejected: [], pending: [], mandatory: [] }; const cut = cutIds(pl);
   for (const id of pl.order) { const r = pl.rels[id], t = getTrack(id); if (!t) continue; (MANUAL_ORIGINS.has(r.origin) ? e.manual : e.delegated).push(t); if (r.mandatory) e.mandatory.push(t); }
-  for (const k in pl.rels) { const r = pl.rels[k], t = getTrack(k); if (!t) continue; if (r.state === S.R) e.rejected.push({ t, reason: r.reason || null, text: r.text || null, from: r.from || null }); else if (r.state === S.P) e.pending.push(t); }
+  for (const k in pl.rels) { const r = pl.rels[k], t = getTrack(k); if (!t) continue; if (r.state === S.R) e.rejected.push({ t, reason: r.reason || null, text: r.text || null, from: r.from || null, cut: cut.has(k) }); else if (r.state === S.P) e.pending.push(t); }
   return e;
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, restore, confirmKeep, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, restore, confirmKeep, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

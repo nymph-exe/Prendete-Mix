@@ -60,7 +60,9 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("removed for a neutral reason: neutral", E.neutralRej({ from: "APPROVED", reason: "Prefer another song" }));
   ok("removed for a musical reason: counts", !E.neutralRej({ from: "APPROVED", reason: "Too mellow" }));
   ok("removed with written feedback naming a musical reason: counts", !E.neutralRej({ from: "APPROVED", text: "too slow for this" }));
-  ok("a recommendation rejected without a reason still counts", !E.neutralRej({ from: "PENDING" }));
+  /* this used to assert the opposite ("still counts"). The ruleset (FB-006) says an unexplained rejection is a binding exclusion with no
+     made-up explanation, so since Nov 2026 a recommendation turned down without a reason stays out of the playlist and says nothing more */
+  ok("a recommendation rejected without a reason is an exclusion only", E.neutralRej({ from: "PENDING" }));
   /* fair shuffle: each of 12 items comes first about 1/12 of the time */
   const first = Array(12).fill(0), N = 60000; for (let i = 0; i < N; i++) first[E.shuffle([...Array(12).keys()])[0]]++;
   const dev = Math.max(...first.map(x => Math.abs(x / N - 1 / 12))); ok("shuffle is fair (every item first ≈ 8.3%, within 1 point)", dev < .01, first.map(x => +(x / N).toFixed(3)));

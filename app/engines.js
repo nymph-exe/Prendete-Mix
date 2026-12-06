@@ -10,7 +10,17 @@ const Cat = G.Catalog || require("./catalog.js");
 const Arts = G.Artists || require("./artists.js");
 const { Deezer, ReccoBeats, ListenBrainz, MusicBrainz } = Cat;
 
-const NEUTRAL = new Set(["Prefer another song", "Redundant selection"]);
+/* what each rejection reason is about, in this playlist only (FB-005), so it's used only there and never against the song's artist, genre
+   or scene as a whole: tempo, energy, rhythm and momentum; mood, genre, atmosphere, vocals and production; "identity" (this recording doesn't
+   fit, cause unknown); "pop" (how well known it is); "repeat" (songs per artist); "similar" (too close to songs already here); "version"
+   (the wrong recording of a song that may be right). null, a reason that isn't listed ("Other reason") and no reason at all: the song stays
+   out of this playlist and nothing else is inferred (FB-006) */
+const ROUTE = new Map([["Too slow", "tempo"], ["Too fast", "tempo"], ["Too mellow", "energy"], ["Too energetic", "energy"], ["Incorrect rhythm", "rhythm"], ["Insufficient momentum", "momentum"],
+  ["Incorrect mood", "mood"], ["Incorrect genre", "genre"], ["Incorrect atmosphere", "atmosphere"], ["Unsuitable vocals", "vocals"], ["Unsuitable production", "production"],
+  ["Doesn't match the playlist's identity", "identity"], ["Excessive artist repetition", "repeat"], ["Too similar to existing songs", "similar"], ["Redundant selection", "similar"],
+  ["Overplayed", "pop"], ["Excessively niche", "pop"], ["Incorrect version", "version"], ["Prefer another song", null]]);
+/* the musical-compatibility reasons: two or more of one artist's songs rejected here for them, and none approved, rank that artist lower */
+const COMPAT = new Set(["mood", "genre", "atmosphere", "vocals", "production", "identity"]);
 const MOODS = {
   Party: { d: [.62, 1], e: [.5, 1] }, Hype: { e: [.75, 1] }, Danceable: { d: [.7, 1] }, "Feel-good": { v: [.55, 1] }, Chill: { e: [0, .55] },
   Romantic: { e: [0, .7], v: [.3, .85] }, Sad: { v: [0, .4], e: [0, .62] }, Dark: { v: [0, .38] }, Sensual: { d: [.6, 1], e: [.35, .8] },
@@ -44,13 +54,24 @@ const primary = t => Core.norm(Core.firstArtist(t.a));
 /* written rejection feedback counts like the matching preset reason (REC-004) */
 const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|needs? more (?:energy|punch)|punch|aburrid|suave|tranquil|apagad)/i, "Too mellow"], [/\b(too slow|slow|lent[oa])\b/i, "Too slow"],
   [/\b(too (?:hard|loud|aggressive|intense|much)|too energetic|agresiv|pesad)/i, "Too energetic"], [/\b(too fast|rapid[oa])\b/i, "Too fast"], [/\b(overplayed|overdone|heard (?:it )?too much|quemad|trillad|tiktok|viral)/i, "Overplayed"],
-  [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* songs|repetitiv|repeat)/i, "Excessive artist repetition"]];
+  [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* songs|repetitiv|repeat)/i, "Excessive artist repetition"],
+  [/\b(too similar|redundant|duplicate|muy parecid[oa]s?|redundante|repetid[oa]s?)\b/i, "Too similar to existing songs"],
+  /* the wrong version, like the preset "Incorrect version": only text that names one (live, remix, sped up, a clean or explicit edit, karaoke, a cover…) */
+  /* only text that names a version: "another one" or "a different take" asks for another song, "not the original feel" is about mood */
+  [/\b(wrong|other|another|different|original|album|studio|radio) (version|edit|recording|mix)\b|\b(clean|explicit|censored|uncensored|live|acoustic|remix(ed)?|sped[ -]?up|slowed|karaoke|instrumental|extended|cover) (version|edit|recording|one|mix|take)\b|\bre-?mix(e[sd])?\b|\bnightcore\b|\bkaraoke\b|\bslowed (\+|and|&) reverb\b|\b(un)?censored\b|\b(a|an|un|es un) cover\b|\b(not|isn'?t|want|prefer|rather( have)?) the original( (version|recording|song|one))?(?=\s*([.,;:!?)]|$))|\botra versi[oó]n\b|\bversi[oó]n (equivocada|incorrecta|distinta|original|en vivo|ac[uú]stica|acelerada|lenta|limpia|expl[ií]cita|censurada|de estudio|del [aá]lbum|instrumental|karaoke|remix)\b|\b(la|una) (versi[oó]n|grabaci[oó]n) (en|ao) vivo\b|\bcensurad[oa]\b|\bsin censura\b|\b(no es|quiero|prefiero) (la|el) original( (versi[oó]n|grabaci[oó]n|canci[oó]n))?(?=\s*([.,;:!?)]|$))|\b(la|el) de estudio\b|^\s*(sped[ -]?up|slowed|live|acoustic|remix|en vivo|ac[uú]stica|acelerada)\s*[.!]?\s*$/i, "Incorrect version"]];
 /* a description written in Spanish ("canciones para el gym", "tipo Bad Bunny") */
 const inSpanish = text => /\b(canciones|musica|música|de los|para|del|años|que|con|sin|como|tipo|pa)\b/i.test(text || "");
-/* a song removed from the playlist with no reason, or rejected for a neutral one ("Prefer another song"), stays excluded but says nothing
-   about its artist, genre or sound (ruleset FB-007); a pending song rejected without a reason still counts against its artist, as before */
-const neutralRej = r => { const rs = r.reasons || reasonsOf(r); return rs.length ? rs.every(k => NEUTRAL.has(k)) : r.from === "APPROVED"; };
-const reasonsOf = r => { const out = r.reason ? [r.reason] : []; if (r.text) for (const [re, k] of TEXT_REASONS) if (re.test(r.text) && !out.includes(k)) out.push(k); return out; };
+/* a rejection's reasons: its preset one and the ones its written feedback names. A song removed to lower the capacity gives none */
+const reasonsOf = r => { if (r.cut) return []; const out = r.reason ? [r.reason] : []; if (r.text) for (const [re, k] of TEXT_REASONS) if (re.test(r.text) && !out.includes(k)) out.push(k); return out; };
+/* what a rejection is evidence about (see ROUTE); empty: nothing but the exclusion */
+const routesOf = r => new Set((r.reasons || reasonsOf(r)).filter(k => ROUTE.has(k)).map(k => ROUTE.get(k)).filter(Boolean));
+/* a complaint about the version: the song and its artist may be right, so nothing else is read from it. A preset reason picked with it
+   (written text naming the version beside "Unsuitable vocals") still counts for what it names */
+const versionOnly = r => routesOf(r).has("version") && !(r.reason && ROUTE.get(r.reason) && ROUTE.get(r.reason) !== "version");
+/* a rejection for musical compatibility, toward the artist pattern above */
+const compatRej = r => [...routesOf(r)].some(k => COMPAT.has(k)) && !versionOnly(r);
+/* a rejection that says nothing (no reason, "Prefer another song", "Other reason" alone, a capacity cut): the song stays out, nothing is inferred */
+const neutralRej = r => !routesOf(r).size;
 
 /* ---------- shared eligibility (hard requirements) ---------- */
 function rules(pl, never) {
@@ -180,14 +201,13 @@ async function buildProfile(ctx, say) {
   for (const t of ev.mandatory) (t.aid || []).slice(0, 1).forEach(id => add(id, names(t)[0], 1, "pl"));
   for (const t of ev.delegated) (t.aid || []).slice(0, 1).forEach(id => add(id, names(t)[0], .3, "pl"));
   for (const c of W.values()) c.known = c.tags.has("pl");
-  // rejection patterns (QUAL-007/008): an artist is avoided only after 2+ musical rejections outweighing approvals
+  // rejection patterns (QUAL-007/008): each reason only where it belongs (see ROUTE), as soft ranking evidence weighed against approvals.
+  // No rejection removes an artist, a genre or a scene: an artist ranks lower only after 2+ of their songs were rejected here for musical
+  // compatibility and none approved. The "Never suggest" list is the only hard artist exclusion
   const rejBy = new Map(), apBy = new Map(), reasons = {};
   for (const t of ev.manual) apBy.set(primary(t), (apBy.get(primary(t)) || 0) + 1);
-  for (const r of ev.rejected) { const rs = reasonsOf(r); rs.forEach(k => (reasons[k] = (reasons[k] || 0) + 1)); r.reasons = rs; r.neutral = neutralRej(r); if (r.neutral) continue; rejBy.set(primary(r.t), (rejBy.get(primary(r.t)) || 0) + 1); }
-  const avoid = new Set([...rejBy].filter(([a, n]) => n >= 2 && n > (apBy.get(a) || 0)).map(([a]) => a));
-  const doubt = new Set([...rejBy].filter(([a]) => !apBy.get(a)).map(([a]) => a)); /* rejected here and never approved: ranked lower */
-  /* their Deezer IDs, most-rejected first: their neighbourhoods count against candidates */
-  const negIds = []; { const seenN = new Set(); for (const r of ev.rejected.slice().sort((a, b) => (rejBy.get(primary(b.t)) || 0) - (rejBy.get(primary(a.t)) || 0))) { const a = primary(r.t), id = (r.t.aid || [])[0]; if (!id || !doubt.has(a) || seenN.has(a) || (rejBy.get(a) || 0) < 2) continue; seenN.add(a); negIds.push(id); if (negIds.length >= 6) break; } }
+  for (const r of ev.rejected) { const rs = reasonsOf(r); rs.forEach(k => (reasons[k] = (reasons[k] || 0) + 1)); r.reasons = rs; if (!compatRej(r)) continue; rejBy.set(primary(r.t), (rejBy.get(primary(r.t)) || 0) + 1); }
+  const doubt = new Set([...rejBy].filter(([a, k]) => k >= 2 && !apBy.get(a)).map(([a]) => a));
   // seeds from the guided form: genre charts and Deezer's editorial playlists for each genre/mood
   const pool = []; let fails = 0; const f = R.form; const genres = (f.genres || []).filter(g => g.id); const moods = f.moods || [];
   /* a long approval history says more than charts and generic mood playlists: skip those unless genres or styles were named */
@@ -236,7 +256,7 @@ async function buildProfile(ctx, say) {
     } catch { fails++; return null; }
   }));
   for (const lists of found0) for (const { p, tr } of lists || []) tr.forEach(t => { (t.aid || []).slice(0, 1).forEach(id => add(id, names(t)[0], .25, "list")); pool.push(Object.assign(t, { _why: `From Deezer's “${p.title}” playlist` })); });
-  for (const c of [...W.values()]) if (avoid.has(Core.norm(c.name)) || blocked({ a: c.name || "", aid: [c.id], t: "" }, R)) W.delete(c.id);
+  for (const c of [...W.values()]) if (blocked({ a: c.name || "", aid: [c.id], t: "" }, R)) W.delete(c.id);
   /* a starting song by an artist no service knows (a handful of followers, no related artists, not in the map): their own
      other songs, and any artist the map knows who is named in their titles or credits ("Finished shoutout babyfaceray") */
   const hints = []; await Promise.all(ev.manual.concat(refs).slice(0, 8).map(async t => { const id = (t.aid || [])[0], name = names(t)[0]; if (!id || kbOf(id).length) return;
@@ -250,11 +270,12 @@ async function buildProfile(ctx, say) {
       if (SC) for (const [n0, m] of SC.BY_ARTIST) { if (!m.some(x => x.tier !== "wide")) continue; const k = n0.replace(/[^a-z0-9$]+/g, ""); if (k.length < 7 || !flat.includes(k)) continue;
         const e = sidOf(n0); if (!e || credits.has(e[0]) || hints.some(h => h.id === e[0])) continue;
         hints.push({ id: e[0], name: e[2], via: name }); add(e[0], e[2], .6, "ref"); } } catch {} }));
-  const seenPool = new Set(); for (let i = pool.length - 1; i >= 0; i--) { const t = pool[i]; if (seenPool.has(t.id) || avoid.has(primary(t)) || blocked(t, R)) pool.splice(i, 1); else seenPool.add(t.id); }
+  const seenPool = new Set(); for (let i = pool.length - 1; i >= 0; i--) { const t = pool[i]; if (seenPool.has(t.id) || blocked(t, R)) pool.splice(i, 1); else seenPool.add(t.id); }
   // audio-feature profile from manual approvals and references (delegated picks excluded: QUAL-012)
   say && say("Measuring energy, tempo and mood…");
   const sample = ev.manual.concat(refs).filter(t => t.isrc); const pick = sample.length > 120 ? shuffle(sample).slice(0, 120) : sample;
-  const reasoned = ev.rejected.filter(r => r.reasons.some(k => !NEUTRAL.has(k))).map(r => r.t);
+  /* rejected songs whose own sound a reason is about: the patterns below compare their energy, tempo and the rest */
+  const reasoned = ev.rejected.filter(r => [...routesOf(r)].some(k => LEAN.has(k) || DIMS[k])).map(r => r.t);
   await featuresFor(pick.concat(reasoned), ctx.saveTracks);
   const fl = pick.map(t => t.f).filter(x => x && !x.none);
   /* the starting songs themselves are the anchors: every candidate song is compared with the closest one, on sound and on what the
@@ -263,7 +284,9 @@ async function buildProfile(ctx, say) {
   if (anchorT.length) { if (Cat.Spotify && Cat.Spotify.ready()) await Promise.race([Cat.Spotify.matchAll(anchorT.slice(0, 12)), Core.sleep(5000)]).catch(() => null);
     await featuresFor(anchorT, ctx.saveTracks);
     if (Cat.themesOf) { say && say("Reading what your songs are about…"); await Promise.race([Promise.all(anchorT.slice(0, 8).map(t => Cat.themesOf(t, true).catch(() => null))), Core.sleep(7000)]); } }
-  if (anchorT.length) await Promise.race([songTagsFor(anchorT.slice(0, 12), { lastfm: 6 }), Core.sleep(6000)]);
+  /* listener tags of the starting songs, and of songs rejected for a part of them that tags describe (genre, atmosphere, identity) */
+  const tagRej = ev.rejected.filter(r => [...routesOf(r)].some(k => (DIMS[k] || []).includes("tg"))).map(r => r.t).slice(-8);
+  if (anchorT.length || tagRej.length) await Promise.race([songTagsFor(anchorT.slice(0, 12).concat(tagRej), { lastfm: 6 }), Core.sleep(6000)]);
   const anchors = anchorT.map(t => ({ id: t.id, f: t.f && !t.f.none ? t.f : null, th: t.th && strongTh(t.th) ? t.th : null, exp: xp(t) || null, tg: (t.tg || []).length ? t.tg : null }));
   /* what the starting songs share: starting songs weigh 70% together, recent approvals 30% (all of it when there's only one kind) */
   const nRef = anchorT.filter(t => refs.includes(t)).length, nAp = anchorT.length - nRef;
@@ -283,12 +306,20 @@ async function buildProfile(ctx, say) {
   const prof = {}; if (fl.length >= 5) for (const k of ["e", "d", "v"]) { const xs = fl.map(x => x[k]).filter(x => x != null); const m = avg(xs); const sd = Math.sqrt(avg(xs.map(x => (x - m) ** 2)) || 0); prof[k] = [m, Math.max(sd, .1)]; }
   const fx = (list, k) => list.map(r => r.t.f && !r.t.f.none ? (k === "bpm" ? bpmOf(r.t.f.bpm) : r.t.f[k]) : null).filter(x => x != null);
   const byReason = ks => ev.rejected.filter(r => r.reasons.some(k => ks.includes(k)));
+  const kinds = list => { const m = new Map(); list.forEach(t => kindsOf(t).forEach(k => m.set(k, (m.get(k) || 0) + 1))); return m; };
   const pat = {
-    mellow: fx(byReason(["Too mellow", "Insufficient momentum"]), "e"), slow: fx(byReason(["Too slow"]), "bpm"),
-    hot: fx(byReason(["Too energetic"]), "e"), fast: fx(byReason(["Too fast"]), "bpm"),
+    mellow: fx(byReason(["Too mellow"]), "e"), hot: fx(byReason(["Too energetic"]), "e"), slow: fx(byReason(["Too slow"]), "bpm"), fast: fx(byReason(["Too fast"]), "bpm"),
+    momentum: fx(byReason(["Insufficient momentum"]), "d"), /* the rhythm's drive: danceability */
+    /* reasons with no direction (rhythm, the compatibility reasons): the rejected songs themselves, compared on that part only. Not when
+       the complaint is the version: the song itself may be right */
+    misfit: Object.fromEntries(Object.keys(DIMS).map(k => [k, ev.rejected.filter(r => routesOf(r).has(k) && !versionOnly(r))
+      .map(r => ({ f: r.t.f && !r.t.f.none ? r.t.f : null, tg: (r.t.tg || []).length ? r.t.tg : null })).filter(x => x.f || x.tg).slice(-40)])), /* the latest 40 of each */
     overplayed: reasons["Overplayed"] || 0, niche: reasons["Excessively niche"] || 0,
+    kinds: kinds(ev.rejected.filter(r => routesOf(r).has("version")).map(r => r.t)), /* the kinds of version rejected as the wrong one */
     repetition: (reasons["Excessive artist repetition"] || 0) > 0, similar: (reasons["Too similar to existing songs"] || 0) + (reasons["Redundant selection"] || 0)
   };
+  /* what was approved here (and the starting songs), to weigh each pattern against */
+  const apT = ev.manual.concat(refs), ap = { f: fl, hit: apT.filter(t => hitness(t) >= .5).length, obs: apT.filter(t => obscurity(t) >= .5).length, kinds: kinds(apT) };
   const tgt = {};
   if (f.energy && ENERGY[f.energy]) tgt.e = ENERGY[f.energy];
   if (Array.isArray(f.bpm) && f.bpm[0]) tgt.bpm = f.bpm; else if (f.tempo && TEMPO[f.tempo]) tgt.bpm = TEMPO[f.tempo];
@@ -313,7 +344,7 @@ async function buildProfile(ctx, say) {
   const seedRanks = ev.manual.length <= 12 ? ev.manual.concat(refs).map(t => t.rank || 0).filter(r => r > 0).sort((a, b) => a - b) : [];
   const medR = seedRanks.length ? seedRanks[Math.floor(seedRanks.length / 2)] : 0;
   const niche = medR && medR < 300000 && !R.crowd && !R.preferHits && !R.avoidHits ? Math.max(400000, 2 * medR) : 0;
-  return { fails, pl, R, ev, refs, W, avoid, doubt, negIds, hints, niche, pool: shuffle(pool).slice(0, 400), prof, anchors, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, yr, home, epoch: pl.epoch };
+  return { fails, pl, R, ev, refs, W, doubt, hints, niche, pool: shuffle(pool).slice(0, 400), prof, anchors, ap, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, yr, home, epoch: pl.epoch };
 }
 /* ---------- song closeness: a candidate against the starting songs ---------- */
 /* playlist searches for a lyric theme, by the lyrics' language (no search for swearing alone) */
@@ -461,15 +492,67 @@ function fitOf(t, P) {
   /* estimated from the preview (Listen): less certain, so pulled toward neutral */
   return f.est ? { fit: .5 + .7 * (fit - .5), known: a != null || b != null, asked: a != null, est: true } : { fit, known: a != null || b != null, asked: a != null };
 }
-/* what the user's own rejections rule out: with 2+ "too mellow" rejections, nothing at or below their typical energy, and so on */
-const median = a => { if (!a.length) return null; const b = a.slice().sort((x, y) => x - y); return b[Math.floor((b.length - 1) / 2)]; };
-function learnedOut(t, P) {
-  const f = t.f && !t.f.none ? t.f : null; if (!f) return false; const b = bpmOf(f.bpm);
-  if (P.pat.mellow.length >= 2 && f.e != null && f.e <= median(P.pat.mellow)) return true;
-  if (P.pat.hot.length >= 2 && f.e != null && f.e >= median(P.pat.hot)) return true;
-  if (P.pat.slow.length >= 2 && b && b <= median(P.pat.slow)) return true;
-  if (P.pat.fast.length >= 2 && b && b >= median(P.pat.fast)) return true;
-  return false;
+/* ---------- what rejections say, as soft evidence (QUAL-007/008): proportional, weighed against approvals, never a boundary ---------- */
+/* a candidate's penalties: "pen" decides whether it can be picked, "rp" (rejections) only lowers its rank */
+const penalties = (t, P) => { const pen = penalty(t, P); return { pen, rp: rejPenalty(t, P), ok: pen < 1.2 }; };
+const clamp01 = x => Math.max(0, Math.min(1, x));
+/* energy, tempo and momentum: a song as far toward what was rejected (as mellow as a song rejected as too mellow, as slow as one too slow…)
+   ranks lower, the more the further it goes and the more such rejections there are, and the less the more songs that far toward it were
+   approved here. dir 1: lower is the rejected side; m: the margin. One rejection: at most a third of a full step at its own value */
+function lean(xs, y, dir, m, apv) {
+  if (!xs || !xs.length || y == null) return 0; let s = 0; for (const x of xs) s += clamp01((dir * (x - y) + m) / (3 * m)); if (!s) return 0;
+  const a = apv.filter(z => z != null && dir * (y - z) >= -m).length; return Math.min(3, s) * s / (s + a);
+}
+/* how much of a hit a song is, and how little known, 0–1 (Deezer's rank; the popularity score when known) */
+const popOf = t => (t.f && !t.f.none && t.f.pop != null ? t.f.pop : null);
+const hitness = t => Math.max(clamp01(((t.rank || 0) - 500000) / 400000), popOf(t) != null ? clamp01((popOf(t) - 65) / 20) : 0);
+const obscurity = t => clamp01((200000 - (t.rank || 0)) / 140000) * (popOf(t) != null ? clamp01((45 - popOf(t)) / 10) : 1);
+/* the kind of version a recording is (live, remix, sped up…; else clean or explicit) */
+const kindsOf = t => { const v = Core.versionTags(t.t); return v.length ? v : Core.explicitClass(t) ? [Core.explicitClass(t)] : []; };
+/* the part of a song each reason with no direction is about, compared song to song ("tg": listener tags) */
+const DIMS = { rhythm: ["bpm", "d"], mood: ["v", "e"], genre: ["tg"], atmosphere: ["ac", "v", "tg"], vocals: ["sc", "ins"], production: ["ac", "e"], identity: ["e", "d", "v", "ac", "sc", "bpm", "tg"] };
+/* energy, tempo and momentum have a direction (see lean) */
+const LEAN = new Set(["energy", "tempo", "momentum"]);
+const DSD = { e: .08, d: .08, v: .1, ac: .12, sc: .08, ins: .15 };
+/* how much two songs' listener tags overlap (the same tags, by weight), 0–1: quick, and enough to tell a very close song */
+const TGM = new WeakMap();
+const tagMap = A => { let m = TGM.get(A); if (!m) { m = new Map(); for (const [t, w] of A.slice(0, 8)) { const k = skey(t); m.set(k, Math.max(m.get(k) || 0, w)); } TGM.set(A, m); } return m; };
+function tagOverlap(A, B) { const a = tagMap(A), b = tagMap(B); let s = 0, wa = 0, wb = 0; for (const [k, x] of a) { wa += x; s += Math.min(x, b.get(k) || 0); } for (const y of b.values()) wb += y; return Math.max(wa, wb) ? s / Math.max(wa, wb) : null; }
+/* how alike two songs are on those parts, 0–1 (null: nothing to compare) */
+function dimSim(a, b, ks) {
+  const f = a.f && !a.f.none ? a.f : null, g = b.f && !b.f.none ? b.f : null, xs = [];
+  for (const k of ks) {
+    if (k === "tg") { if (a.tg && a.tg.length && b.tg && b.tg.length) { const v = tagOverlap(a.tg, b.tg); if (v != null) xs.push(v); } continue; }
+    if (!f || !g) continue;
+    if (k === "bpm") { const x = bpmOf(f.bpm), y = bpmOf(g.bpm); if (x && y) xs.push(kern(Math.min(Math.abs(x - y), Math.abs(x - 2 * y), Math.abs(2 * x - y)) / Math.max(x, y), .03)); continue; }
+    if (f[k] != null && g[k] != null) xs.push(kern(k === "sc" ? Math.min(f[k], .6) - Math.min(g[k], .6) : f[k] - g[k], DSD[k]));
+  }
+  if (!xs.length) return null; const m = avg(xs); return f && g && (f.est || g.est) ? .5 + .7 * (m - .5) : m;
+}
+/* the styles the playlist backs: what the direction names (keywords, descriptions, and a picked genre by its main style:
+   "Rap/Hip Hop" backs hip hop, "Latin Music" backs latin, not every style under it) and each starting or approved song's
+   main style. A song carries one when its listener tags or its artist's main tags say so */
+const dirStyles = P => P._dirSt || (P._dirSt = [...new Set(wantStyles(P.R.form || {}).concat(((P.R.form || {}).genres || []).map(g => g && g.name).filter(Boolean))
+  .concat(((P.R.form || {}).genres || []).map(g => g && (DZ_TAGS[g.name] || [])[0]).filter(Boolean))
+  .concat((P.anchors || []).map(a => (a.tg || []).slice().sort((x, y) => y[1] - x[1])[0]).filter(x => x && x[1] >= .5).map(x => x[0])))]);
+function styleBacked(t, P) {
+  const want = dirStyles(P); if (!want.length) return false;
+  const tags = (t.tg || []).filter(([, w]) => w >= .3).map(([x]) => x).concat(((ART.get((t.aid || [])[0]) || {}).v || []).slice(0, 3).filter(([, w]) => w >= .5).map(([x]) => x));
+  return tags.some(x => want.some(w => tagSim(w, x) >= .85));
+}
+/* a song rejected for its rhythm, mood, genre, atmosphere, vocals, production or for not fitting at all: candidates very close to it on that
+   part, and not as close to a song approved here, rank a little lower. A candidate in a style the direction names isn't held to a genre
+   rejection's tags (FB-025). Nothing about its artist, genre or scene as a whole */
+const MIS = .8;
+function misfit(t, P) {
+  let p = 0, backed = null; const M = P.pat.misfit || {};
+  for (const k in M) { let ks = DIMS[k], s = 0, good = null;
+    if (ks.includes("tg") && M[k].length) { if (backed == null) backed = styleBacked(t, P); if (backed) ks = ks.filter(x => x !== "tg"); }
+    if (!ks.length) continue;
+    for (const m of M[k]) { const near = dimSim(t, m, ks); if (near == null || near <= MIS) continue;
+      if (good == null) good = Math.max(0, ...(P.anchors || []).map(a => dimSim(t, a, ks) || 0)); s += clamp01((near - Math.max(MIS, good)) / (1 - MIS)); }
+    p += .3 * Math.min(1.5, s); }
+  return p;
 }
 /* language-free requests: a song clearly in another language (its lyrics, or its artist's country and its title agreeing) is left out */
 const CLASSICAL = /\b(Op\. ?\d|K\. ?\d{2,3}|BWV|WoO|Hob\.|Sonata|Concerto|Symphony|Symphonie|Quintet|Quartet|Nocturne|Pr[eé]lude|[EÉ]tude|Hungarian Dance|Adagio|Allegr(o|etto)|Andante)\b/i;
@@ -482,18 +565,25 @@ function homeOut(t, P) {
   if (!al && !(tg && P.home.includes(tg))) { const lg = tg || Cat.guessLang(Core.firstArtist(t.a), true); if (lg && !P.home.includes(lg)) return true; }
   return !!(al && !P.home.includes(al) && !(tg && P.home.includes(tg)));
 }
-function penalty(t, P) {
-  let p = 0; const f = t.f && !t.f.none ? t.f : null;
-  if (f) {
-    if (P.pat.mellow.length && f.e != null) p += .35 * Math.min(3, P.pat.mellow.filter(x => x >= f.e - .02).length);
-    if (P.pat.hot.length && f.e != null) p += .35 * Math.min(3, P.pat.hot.filter(x => x <= f.e + .02).length);
-    const b = bpmOf(f.bpm);
-    if (P.pat.slow.length && b) p += .3 * Math.min(3, P.pat.slow.filter(x => x >= b - 3).length);
-    if (P.pat.fast.length && b) p += .3 * Math.min(3, P.pat.fast.filter(x => x <= b + 3).length);
+/* what this playlist's rejections say about a song: it lowers the song's rank and never decides whether it can be picked (FB-024) */
+function rejPenalty(t, P) {
+  let p = 0; const f = t.f && !t.f.none ? t.f : null, ap = P.ap;
+  if (f) { const apv = k => ap.f.map(g => (k === "bpm" ? bpmOf(g.bpm) : g[k])), b = bpmOf(f.bpm);
+    p += .35 * (lean(P.pat.mellow, f.e, 1, .05, apv("e")) + lean(P.pat.hot, f.e, -1, .05, apv("e")));
+    p += .3 * (lean(P.pat.slow, b, 1, 5, apv("bpm")) + lean(P.pat.fast, b, -1, 5, apv("bpm"))) + .3 * lean(P.pat.momentum, f.d, 1, .05, apv("d"));
   }
-  const pop = f && f.pop != null ? f.pop : null;
-  if (P.pat.overplayed && ((pop != null && pop >= 80) || (t.rank || 0) >= 800000)) p += P.pat.overplayed >= 2 ? .8 : .4;
-  if (P.pat.niche >= 2 && (t.rank || 0) < 60000 && (pop == null || pop < 35)) p += .4;
+  p += misfit(t, P);
+  /* overplayed: lean toward less saturated picks; excessively niche: the other way */
+  const R1 = P.pat.overplayed || 0, R2 = P.pat.niche || 0;
+  if (R1) p += .4 * Math.min(2, R1) * R1 / (R1 + ap.hit) * hitness(t);
+  if (R2) p += .2 * Math.min(2, R2) * R2 / (R2 + ap.obs) * obscurity(t);
+  /* the same kind of version rejected as the wrong one twice or more (live, remix…): that kind ranks a little lower */
+  for (const k of kindsOf(t)) { const n = (P.pat.kinds && P.pat.kinds.get(k)) || 0; if (n >= 2) p += .35 * n / (n + (ap.kinds.get(k) || 0)); }
+  return p;
+}
+/* the rest: language and what the request asks for. At 1.2 or more a song is left out */
+function penalty(t, P) {
+  let p = 0; const pop = popOf(t);
   const lv = langVerdict(t, P.R); if (lv === "doubt") p += .8; else if (lv === "unknown") p += .25;
   /* a soft preference, so it uses what's already known (lyrics language, the artist's country, the title) instead of fetching lyrics */
   if (P.home && !(t.lang && t.lang.src === "instrumental")) { const l = (t.lang && t.lang.main) || areaLang(t) || Cat.guessLang(t.t); if (l && !P.home.includes(l)) p += t.lang && t.lang.src === "lyrics" ? .7 : .4; }
@@ -737,10 +827,10 @@ function scenesFor(P, S) {
   const hintIds = new Set((P.hints || []).map(h => h.id));
   const nm = new Map(); for (const id of named) for (const { key, tier } of kbOf(id)) if (tier !== "wide" && tier !== "auto" && (tier === "core" || !hintIds.has(id))) nm.set(key, (nm.get(key) || 0) + (tier === "core" ? 1 : .8));
   const nmax = Math.max(0, ...nm.values()); for (const [k, v] of nm) if (!S.want.length || W.has(k) || v >= nmax * .99) add(k, 1.2 * v / Math.max(1, nmax));
-  /* approvals (not auto-filled): a playlist's history places it in scenes; rejections in a scene pull it down */
+  /* approvals (not auto-filled): a playlist's history places it in scenes; songs rejected for their genre pull their scenes down a little */
   if (!S.want.length) { const ap = new Map(), rj = new Map(); let n = 0;
     for (const t of P.ev.manual) { const m = kbOf((t.aid || [])[0]); if (!m.length) continue; n++; m.forEach(({ key, tier }) => ap.set(key, (ap.get(key) || 0) + (tier === "wide" || tier === "auto" ? .4 : 1) / m.length)); }
-    for (const r of P.ev.rejected) if (!r.neutral) kbOf((r.t.aid || [])[0]).forEach(({ key, tier }) => rj.set(key, (rj.get(key) || 0) + (tier === "wide" || tier === "auto" ? .4 : 1)));
+    for (const r of P.ev.rejected) if (routesOf(r).has("genre") && !versionOnly(r)) kbOf((r.t.aid || [])[0]).forEach(({ key, tier }) => rj.set(key, (rj.get(key) || 0) + (tier === "wide" || tier === "auto" ? .4 : 1)));
     if (n >= 8) for (const [k, v] of ap) { const share = v / n; if (share >= .05 && v >= 2) add(k, Math.min(1, share * 4) * (v + 1) / (v + 1 + .5 * (rj.get(k) || 0))); }
     /* a few hand-picked songs are like named songs: their artists' scenes */
     else if (n >= 1) { const mx2 = Math.max(...ap.values()); for (const [k, v] of ap) if (v >= mx2 * .5) add(k, 1.1 * v / mx2 / (1 + .5 * (rj.get(k) || 0))); } }
@@ -885,6 +975,12 @@ async function blendParts(ctx, opt, parts) {
   if (!found && errs.length === parts.length) throw errs[0];
   return { found, checked, parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
 }
+/* one song per title per credited artist: "Corcovado" by Jobim and the Getz/Gilberto recording that credits Jobim are the same song twice */
+const songKeys = t => { const b = Core.norm(Core.baseTitle(t.t) || t.t); return String(t.a || "").split(/;\s*/).map(a => Core.norm(a)).filter(Boolean).map(a => b + "|" + a); };
+/* the songs this playlist already holds, as songKeys: none of their recordings is suggested again, except a song rejected as the wrong
+   version, whose other versions stay possible (the rejected recording itself stays out: Core.findDuplicate) */
+function takenKeys(pl, getTrack) { const cut = Core.cutIds(pl);
+  return new Set(Object.keys(pl.rels).filter(k => pl.rels[k].state !== "REJECTED" || cut.has(k) || !routesOf(pl.rels[k]).has("version")).map(getTrack).filter(Boolean).flatMap(songKeys)); }
 /* one Classic run: from the playlist's starting points to the songs it adds. Classic.generate decides whether the playlist is one run or several parts */
 async function classicRun(ctx, opt) {
   const say = opt.onProgress || (() => {}), stop = () => opt.stopped && opt.stopped();
@@ -913,7 +1009,7 @@ async function classicRun(ctx, opt) {
   const cand = new Map();
   /* "hidden gems": artists with huge followings count for less (Deezer fans) */
   const gem = fans => (!fans || !P.R.avoidHits ? 1 : P.R.gems ? (fans > 400000 ? 0 : 1 / (1 + fans / 60000)) : 1 / (1 + fans / 1500000) ** .6);
-  const addC = (id, name, score, from, via, sfrom, song, fans) => { if (!id || !name || P.avoid.has(Core.norm(name)) || blocked({ a: name, aid: [id], t: "" }, P.R)) return;
+  const addC = (id, name, score, from, via, sfrom, song, fans) => { if (!id || !name || blocked({ a: name, aid: [id], t: "" }, P.R)) return;
     noteName(id, name); if (gem(fans) === 0) return; const c = cand.get(id) || { id, name, score: 0, from: new Set(), via, seedFit: 0, fans }; c.score += score * gem(fans) * (P.doubt.has(Core.norm(name)) ? .4 : 1); if (from) c.from.add(from); if (sfrom != null) c.seedFit = Math.max(c.seedFit, sfrom); if (song && !c.song) c.song = song; cand.set(id, c); };
   const firstName = s => String(s || "").split(/\s+(?:&|feat\.?|ft\.?|x|×|with)\s+|,\s*/i)[0].trim();
   say("Exploring artists near your picks…");
@@ -926,7 +1022,7 @@ async function classicRun(ctx, opt) {
     let sim = off && (!known || !off.mbid || off.mbid === known) ? off.similar : null;
     if (!sim) { if (i >= (seeds.length >= 16 ? 8 : 4)) return; const mbid = known || await MusicBrainz.artistMbid(s.name).catch(() => null); if (!mbid) return; sim = await ListenBrainz.similar(mbid, 12).catch(() => []); }
     const max = Math.max(...sim.map(x => x.score), 1e-6);
-    await Promise.all(sim.map(async x => { if (stop() || P.avoid.has(Core.norm(x.name))) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .8 * (x.score / max), s.name, "lb", seedSF(s), null, a.fans); } catch {} }));
+    await Promise.all(sim.map(async x => { if (stop()) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .8 * (x.score / max), s.name, "lb", seedSF(s), null, a.fans); } catch {} }));
   })).catch(() => {});
   /* songs listeners play with the starting songs, kept as songs (not just their artists): the closest thing to "more like this song" */
   const simSongs = [], simAgg = new Map();
@@ -936,7 +1032,7 @@ async function classicRun(ctx, opt) {
     g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.srcs.add(src); simAgg.set(k, g); };
   const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
   const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 28); /* each costs one Deezer search */
-    await Promise.all(top.map(async g => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t || P.avoid.has(primary(t))) return; /* details are fetched later, only for the songs that get picked */
+    await Promise.all(top.map(async g => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t) return; /* details are fetched later, only for the songs that get picked */
       t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
   const tableJob = (async () => {
@@ -955,7 +1051,7 @@ async function classicRun(ctx, opt) {
   /* Last.fm (only with the user's key): artists its listeners play alongside the starting artists, and alongside the starting songs */
   const lfmJob = (async () => { const LF = Cat.LastFm; if (!LF || !LF.key() || stop()) return;
     await Promise.all(seeds.slice(0, seeds.length >= 16 ? 8 : 5).map(async (s, i) => { if (stop()) return; const sim = await LF.similarArtists(s.name, i < 4 ? 15 : 8).catch(() => []); const max = Math.max(...sim.map(x => x.score), 1e-6);
-      await Promise.all(sim.map(async x => { if (stop() || P.avoid.has(Core.norm(x.name))) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .7 * (x.score / max), s.name, "lfm", seedSF(s), null, a.fans); } catch {} })); }));
+      await Promise.all(sim.map(async x => { if (stop()) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .7 * (x.score / max), s.name, "lfm", seedSF(s), null, a.fans); } catch {} })); }));
     const songs = seedSongs(P, 4); const agg = new Map();
     await Promise.all(songs.map(async t => { if (stop()) return; const sim = await LF.similarTracks(t.t, Core.firstArtist(t.a), 30).catch(() => []);
       noteList(sim, t, "lfm");
@@ -992,18 +1088,15 @@ async function classicRun(ctx, opt) {
   const own = pos.filter(c => c.tags.has("ref") || c.tags.has("pl"));
   /* an artist's Deezer radio is about the artist, not the song you picked: its songs get no free pass and must sound like your songs to get in */
   const radioJob = Promise.all((own.length ? own : pos).slice(0, 3).map(async s => { if (stop()) return; try { const tr = await Deezer.radio(s.id, nA ? 15 : 25); tr.forEach(t => { t._why = `On ${s.name}'s Deezer radio`; t._trust = !nA && !S.strict && seedSF(s) >= .5; }); /* (a playlist described in words keeps the old pass) */ radio.push(...tr); } catch {} }));
-  /* artists the user keeps rejecting: their close neighbours rank lower too */
-  const NEG = new Map(); const negJob = Promise.all(P.negIds.map(async id => { try { (await Deezer.related(id, 20)).forEach((a, k) => NEG.set(a.id, (NEG.get(a.id) || 0) + (k < 10 ? 1 : .5))); } catch {} }));
   /* every source runs at once; after 12 s the run goes ahead with what has come in (later answers are skipped) */
-  await Promise.race([Promise.all([relJob, lbJob, tableJob, recJob, lfmJob, tagJob, radioJob, negJob, kbJob]), new Promise(r => setTimeout(r, 12000))]); /* a source still running after 12 s is left behind */
+  await Promise.race([Promise.all([relJob, lbJob, tableJob, recJob, lfmJob, tagJob, radioJob, kbJob]), new Promise(r => setTimeout(r, 12000))]); /* a source still running after 12 s is left behind */
   if (simAgg.size && !stop()) await Promise.race([resolveSimSongs(), Core.sleep(8000)]);
-  for (const c of cand.values()) { const n = NEG.get(c.id) || 0; if (n && !(P.W.get(c.id) || {}).known) c.score /= 1 + .7 * n; }
   if (P.R.gems && !stop()) { /* lesser-known artists cluster together: one more hop from the smallest in-style names */
     const small = [...cand.values()].filter(c => c.fans && c.fans < 150000 && c.via !== "lbrec" && c.via !== "lfmrec" && styleGate(styleFit(c.id, S), S, true)).sort((a, b) => b.score - a.score).slice(0, 10);
     await Promise.all(small.map(async s => { try { (await Deezer.related(s.id, 20)).forEach((a, rank) => addC(a.id, a.name, s.score * .8 / (1 + rank * .12), s.name, "related", Math.max(.5, s.seedFit), null, a.fans)); } catch {} })); }
   for (const c of pos) if (c.tags.has("ref") && !c.known) { addC(c.id, c.name, Math.max(c.w, base) * 1.2, null, "ref", 1); const cc = cand.get(c.id); if (cc) cc.via = "ref"; }
   radio.forEach(t => (t._lead = true));
-  const pool = []; const pseen = new Set(); for (const t of simSongs.concat(radio, P.pool)) { if (pseen.has(t.id) || P.avoid.has(primary(t)) || blocked(t, P.R)) continue; pseen.add(t.id); pool.push(t); }
+  const pool = []; const pseen = new Set(); for (const t of simSongs.concat(radio, P.pool)) { if (pseen.has(t.id) || blocked(t, P.R)) continue; pseen.add(t.id); pool.push(t); }
   /* a playlist with a long approval history leans more on the artists already approved there */
   const broadTaste = !S.strict && P.ev.manual.length >= 50;
   const mixNew = P.pat.similar >= 2 ? .9 : broadTaste ? .6 : .75;
@@ -1028,9 +1121,7 @@ async function classicRun(ctx, opt) {
   const maxScore = Math.max(1, ...fresh.map(c => c.score), ...known.map(c => c.score));
   const trustedC = c => ["ref", "known", "tag", "kb"].includes(c.via) || c.seedFit >= .5 || (c.from.size >= 2 && c.seedFit >= .3);
   // per-artist counts in this playlist (approved + pending) to avoid narrow loops (QUAL-006)
-  /* one song per title per credited artist: "Corcovado" by Jobim and the Getz/Gilberto recording that credits Jobim are the same song twice */
-  const songKeys = t => { const b = Core.norm(Core.baseTitle(t.t) || t.t); return String(t.a || "").split(/;\s*/).map(a => Core.norm(a)).filter(Boolean).map(a => b + "|" + a); };
-  const latest = ctx.latest(); const inPl = new Map(); const runKeys = new Set(Object.keys(latest.rels).map(k => ctx.getTrack(k)).filter(Boolean).flatMap(songKeys));
+  const latest = ctx.latest(); const inPl = new Map(); const runKeys = takenKeys(latest, ctx.getTrack);
   /* per-artist room: pending recommendations count fully; approved songs only beyond a fair share of a big playlist */
   const nAp = Core.idsIn(latest, "APPROVED").length, apShare = Math.max(4, Math.ceil(.08 * nAp)); const apCount = new Map();
   for (const k in latest.rels) { const r = latest.rels[k]; if (r.state === "REJECTED") continue; const t = ctx.getTrack(k); if (!t) continue; const a = primary(t);
@@ -1094,7 +1185,7 @@ async function classicRun(ctx, opt) {
       const n = Math.min(pre.length, thBudget, thSharp ? 8 : 6, Math.ceil(Math.max(1, target - found) * 1.2) + 1); thBudget -= n;
       await Promise.race([Promise.all(pre.slice(0, n).map(o => Cat.themesOf(o.x.t, false).catch(() => null))), Core.sleep(5000)]); }
     if (needLang) { /* lyrics look-ups are the slow part: only for the songs that could make the cut */
-      const pre = b.map(x => ({ x, s: fitOf(x.t, P).fit - penalty(x.t, P) + .5 * (x.as / maxScore) + (isRef(x.t) ? .3 : 0) })).sort((u, v) => v.s - u.s);
+      const pre = b.map(x => ({ x, s: fitOf(x.t, P).fit - penalty(x.t, P) - rejPenalty(x.t, P) + .5 * (x.as / maxScore) + (isRef(x.t) ? .3 : 0) })).sort((u, v) => v.s - u.s);
       const keepN = Math.min(b.length, Math.ceil(Math.max(1, target - found) * 1.5) + 2); b.length = 0; pre.slice(0, keepN).forEach(o => b.push(o.x));
       /* an artist with 2+ songs already confirmed in one language: their other songs are taken to be in it too */
       for (const x of b) { if (x.t.lang) continue; const c = alang.get(primary(x.t)); if (c && c.n >= 2 && c.n === c.top) x.t.lang = { main: c.main, langs: [c.main], src: "artist" }; }
@@ -1107,8 +1198,8 @@ async function classicRun(ctx, opt) {
     /* last word on style: whatever path a song came by, an off-style lead artist doesn't get in */
     if (S.strict) { const unk = b.filter(x => !(ART.get((x.t.aid || [])[0]) || {}).v); if (unk.length) { MBQ.n = Math.max(MBQ.n, Math.min(4, unk.length)); await stylesFor(unk.map(x => x.t), { retry: true }); } }
     const styleOk = x => { if (!S.strict) return true; const sf = styleFit((x.t.aid || [])[0], S); return !sf.known || styleGate(sf, S, true); };
-    const sc = b.filter(x => !x.eraOut && styleOk(x) && !eligible(x.t, P.R, ctx.getTrack)).map(x => { const { fit, known, asked, est } = fitOf(x.t, P); const pen = penalty(x.t, P);
-      const negP = (P.doubt.has(primary(x.t)) ? .5 : 0) + .25 * Math.min(2, NEG.get((x.t.aid || [])[0]) || 0);
+    const sc = b.filter(x => !x.eraOut && styleOk(x) && !eligible(x.t, P.R, ctx.getTrack)).map(x => { const { fit, known, asked, est } = fitOf(x.t, P); const { pen, rp, ok: penOk } = penalties(x.t, P);
+      const negP = P.doubt.has(primary(x.t)) ? .5 : 0;
       const elsewhere = !S.strict && !broadTaste && S.scenes && S.scenes.size >= 1 && (() => { const m = kbOf((x.t.aid || [])[0]).filter(handM); return m.length && !m.some(y => S.scenes.has(y.key)); })() ? .45 : 0;
       /* an artist from a scene sung in another language (French rap on a plain "hip hop" request) when nothing in the request points there */
       const away = !P.R.langs.length && S.scenes && (() => { const L = sceneLang((x.t.aid || [])[0]); if (!L || L === "en" || L === txtLang) return false; for (const k of S.scenes.keys()) if (SCENE_LANG[k] === L) return false; return !seedLangs.has(L); })() ? .6 : 0;
@@ -1135,7 +1226,7 @@ async function classicRun(ctx, opt) {
       /* unless hits are unwanted, a scene's well-known songs are the safer picks */
       const hot = P.R.avoidHits ? .6 * Math.max(0, Math.min(1, ((x.t.rank || 0) - (P.R.gems ? 250000 : 450000)) / 400000)) : P.R.preferHits ? 0
         : P.niche ? .7 * Math.max(0, Math.min(1, ((x.t.rank || 0) - P.niche) / 300000)) : -.25 * Math.min(1, (x.t.rank || 0) / 700000);
-      return Object.assign(x, { fit, wi, ss, s: AW * (x.as / maxScore) + 1.1 * fit + ssB + SW * styleScore(x.sf || {}, S) + .25 * Math.random() - pen - hot + mix + fuse + refB - yearP - negP + KW * km + crowdB, ok: !far && !(known && fit < (isRef(x.t) && !P.moodT.length ? .3 : asked ? (P.home && P.moodT.length ? .55 : .42) : .35) - (est ? .05 : 0)) && pen < 1.2 && !(P.R.avoidHits && x.t.f && x.t.f.pop >= 85) && !learnedOut(x.t, P) && !homeOut(x.t, P)
+      return Object.assign(x, { fit, wi, ss, s: AW * (x.as / maxScore) + 1.1 * fit + ssB + SW * styleScore(x.sf || {}, S) + .25 * Math.random() - pen - rp - hot + mix + fuse + refB - yearP - negP + KW * km + crowdB, ok: !far && !(known && fit < (isRef(x.t) && !P.moodT.length ? .3 : asked ? (P.home && P.moodT.length ? .55 : .42) : .35) - (est ? .05 : 0)) && penOk && !(P.R.avoidHits && x.t.f && x.t.f.pop >= 85) && !homeOut(x.t, P)
         /* "hits everyone knows" with no style named: songs most people know; a request for songs with no style named: no symphonies */
         && !(P.R.crowd && x.t.rank && x.t.rank < (P.home ? 450000 : 250000)) && !(P.home && CLASSICAL.test(x.t.t)) }); });
     const okd = sc.filter(x => x.ok).sort((a, b) => b.s - a.s); const per = new Map(); const keep = [];
@@ -1175,7 +1266,7 @@ async function classicRun(ctx, opt) {
       for (const t0 of order0) {
         if (got >= cap || found + (buf.length + picks.length) * .7 >= target + 6) break;
         if (seen.has(t0.id)) continue; seen.add(t0.id);
-        const art = primary(t0); if ((inPl.get(art) || 0) >= plCap || P.avoid.has(art)) continue;
+        const art = primary(t0); if ((inPl.get(art) || 0) >= plCap) continue;
         if ([...buf, ...picks].filter(x => primary(x.t0 || x.t) === art).length >= capOf(t0) + 1) continue;
         if (eligible(Object.assign({}, t0, { y: null }), P.R, ctx.getTrack)) continue;
         if (Core.findDuplicate(cur, t0, ctx.getTrack) || songKeys(t0).some(k => runKeys.has(k))) continue;
@@ -1231,7 +1322,7 @@ const Classic = {
     const S = await styleProfile(P, ctx, null); await stylesFor(pend0);
     const pend = pend0.filter(t => !eligible(t, P.R, ctx.getTrack, { allowVersions: true }) && styleGate(styleFit((t.aid || [])[0], S), S, true));
     const apBy = new Map(); for (const id of P.pl.order) { const t = ctx.getTrack(id); if (t) apBy.set(primary(t), (apBy.get(primary(t)) || 0) + 1); }
-    const sc = pend.map(t => { const { fit, known } = fitOf(t, P); const pen = penalty(t, P); return { t, fit, s: 1.4 * fit - pen + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0), ok: !(known && fit < .35) && pen < 1.2 }; }).filter(x => x.ok).sort((a, b) => b.s - a.s);
+    const sc = pend.map(t => { const { fit, known } = fitOf(t, P); const { pen, rp, ok } = penalties(t, P); return { t, fit, s: 1.4 * fit - pen - rp + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0), ok: !(known && fit < .35) && ok }; }).filter(x => x.ok).sort((a, b) => b.s - a.s);
     const pool = sc.slice(0, Math.max(slots * 2, slots + 5)); const picks = []; const per = new Map();
     while (picks.length < slots && pool.length) {
       const ws = pool.map(x => Math.exp(x.s * 2)); const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, i = 0; for (; i < pool.length; i++) { r -= ws[i]; if (r <= 0) break; }
@@ -1348,13 +1439,27 @@ function directionBlock(pl, never, get) {
   const exs = (ex.songs || []).map(get).filter(Boolean); if (exs.length) L.push("Excluded songs:\n" + exs.map(line).join("\n"));
   return L.join("\n\n");
 }
+/* a rejected song's reason as the AI sees it, with what the reason is about (see ROUTE): none is a judgment of the artist, and a song with
+   no reason gets none made up for it (FB-006) */
+const ROUTE_NOTE = { tempo: "about its tempo here", energy: "about its energy here", rhythm: "about its rhythm here", momentum: "about its momentum here", mood: "about its mood here",
+  genre: "about its genre or style here", atmosphere: "about its atmosphere here", vocals: "about its vocals here", production: "about its production here",
+  identity: "this recording doesn't fit here; what about it wasn't said", pop: "about how well known it is", repeat: "too many songs by one artist here; the artist is still welcome",
+  similar: "too close to songs already here", version: "the wrong version; another version of this song is fine" };
+function rejNote(r) {
+  if (r.cut) return " [removed to shorten the playlist; not a judgment of the song]";
+  const fb = [r.reason, r.text].filter(Boolean).join(": ");
+  if (!fb) return r.from === "APPROVED" ? " [removed from the playlist, no reason given; not a judgment of its sound]" : " [no reason given; read nothing into it]";
+  const rt = [...routesOf(r)]; if (!rt.length) return ` [${fb} (says nothing about the song's sound or its artist; read nothing into it)]`; /* FB-008, FB-027 */
+  const notes = versionOnly(r) ? [ROUTE_NOTE.version] : rt.map(k => ROUTE_NOTE[k]);
+  return ` [${fb} (${notes.join("; ")}${versionOnly(r) || rt.includes("repeat") ? "" : "; not a judgment of its artist"})]`;
+}
 function stateBlock(pl, get, { pendingIdx } = {}) {
   const ev = Core.evidence(pl, get), L = [];
   const cap = (arr, n) => (arr.length > n ? arr.slice(-n) : arr);
   if (ev.mandatory.length) L.push("Must-include songs (already on the playlist):\n" + ev.mandatory.map(line).join("\n"));
   const man = ev.manual.filter(t => !ev.mandatory.includes(t)); if (man.length) L.push(`Songs the user approved (${man.length}):\n` + cap(man, 260).map(line).join("\n"));
   if (ev.delegated.length) L.push(`Songs added by an earlier random fill (weaker evidence; the user hasn't confirmed them):\n` + cap(ev.delegated, 80).map(line).join("\n"));
-  if (ev.rejected.length) L.push(`Songs the user rejected (never suggest these again)${ev.rejected.some(r => r.reason) ? "; reasons are in brackets" : ""}:\n` + cap(ev.rejected, 300).map(r => line(r.t) + (r.reason || r.text ? ` [${[r.reason, r.text].filter(Boolean).join(": ")}]` : r.from === "APPROVED" ? " [removed from the playlist, no reason given; not a judgment of its sound]" : "")).join("\n"));
+  if (ev.rejected.length) L.push(`Songs the user rejected (never suggest these again)${ev.rejected.some(r => r.reason) ? "; reasons are in brackets" : ""}:\n` + cap(ev.rejected, 300).map(r => line(r.t) + rejNote(r)).join("\n"));
   if (pendingIdx) L.push(`Recommendations waiting for review (numbered):\n` + pendingIdx.map((t, i) => `${i + 1}. ${line(t)}`).join("\n"));
   else if (ev.pending.length) L.push(`Already recommended and waiting for review (don't repeat):\n` + cap(ev.pending, 200).map(line).join("\n"));
   return L.join("\n\n");
@@ -1519,7 +1624,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, shuffle, seedSongs, neutralRej, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
