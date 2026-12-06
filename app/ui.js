@@ -37,9 +37,13 @@ const whyText = w => String(w || "").replace(/^(null|undefined)(,\s*|$)/, "").tr
 const meta = t => [artistsOf(t.a), t.al, t.y].filter(Boolean).join(" · ");
 const spLink = t => t.spl || (t.f && t.f.sp) || "https://open.spotify.com/search/" + encodeURIComponent((t.t + " " + Core.firstArtist(t.a)).trim());
 let toastT = 0;
-function toast(msg, ms = 4200, action) {
-  const t = $("#toast"); t.replaceChildren(h("span", { text: msg })); if (action) t.append(btn(action.label, "sm", () => { t.hidden = true; clearTimeout(toastT); action.fn(); }));
-  t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), action ? Math.max(ms, 6500) : ms);
+/* notes sit just under the header and a tab bar stuck at the top, never over their buttons (on a narrow phone the undo arrow
+   would cover Settings) */
+function placeNotes() { let b = 0; for (const e of document.querySelectorAll("header.top, .tabsbar")) { const r = e.getBoundingClientRect(); if (r.bottom > 0 && r.top < 80) b = Math.max(b, r.bottom); }
+  $("#notes").style.top = b > 0 ? Math.round(b + 6) + "px" : ""; }
+function toast(msg, ms = 4200) {
+  placeNotes(); const t = $("#toast"); t.replaceChildren(h("span", { text: msg }));
+  t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms);
 }
 const langName = t => (t && t.lang && t.lang.src === "lyrics" && t.lang.langs.length ? t.lang.langs.map(l => (Catalog.LANG_NAMES || {})[l] || l).join(" + ") : t && t.lang && t.lang.src === "instrumental" ? "Instrumental" : "");
 function hue(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
@@ -151,20 +155,58 @@ function confirmSheet({ title, text, ok = "OK", cls = "red", cancel = "Cancel", 
     text ? (typeof text === "string" ? h("p", { class: "lede", text }) : text) : null, extra || null,
     h("div", { class: "foot" }, btn(cancel, "ghost", () => close(false)), btn(ok, cls, () => close(true), { autofocus: true }))] }));
 }
-/* Optional rejection feedback (FB-001..012): a reason is never required. */
-function feedbackSheet({ title, lede, verb = "Reject", count = 1 }) {
+/* Optional rejection feedback (FB-001..012), asked only after the songs are already rejected: a reason is never required.
+   save({ reason, text }) stores it; the sheet stays open until that worked or it's closed. Closing it changes nothing.
+   Resolves with what save returned, or null when closed without saving. */
+function feedbackSheet({ title, lede, count = 1, save }) {
   return new Promise(res => {
-    let reason = null;
+    let reason = null, busy = false;
     sheet({ title, onClose: v => res(v || null), build: close => {
       const ta = h("textarea", { maxlength: "1000", placeholder: "Anything to add? (optional)", "aria-label": "Written feedback (optional)", rows: "3" });
+      const stat = h("p", { class: "status", role: "status", "aria-live": "polite" });
+      const ready = () => { go.disabled = busy || (!reason && !ta.value.trim()); };
       const groups = Core.REASONS.map(([g, list]) => h("div", { class: "rgrp" }, h("p", { class: "lbl", text: g }),
         h("div", { class: "chips wrapc", role: "group", "aria-label": g }, list.map(r => h("button", { class: "chip", type: "button", "aria-pressed": "false", onclick: e => {
-          const on = reason !== r; reason = on ? r : null; $$(".rgrp .chip", e.target.closest(".sheet")).forEach(c => c.setAttribute("aria-pressed", String(c.textContent === reason))); go.textContent = reason ? `${verb} · ${reason}` : `${verb} without a reason`; } }, r)))));
-      const go = btn(`${verb} without a reason`, "red", () => close({ reason, text: ta.value.trim() || null }));
-      return [h("p", { class: "lede", text: lede || (count > 1 ? `Why? Optional. One reason applies to all ${count} songs.` : "Why? Optional, and it only applies to this playlist.") }), groups,
-        h("div", { class: "field" }, ta), h("div", { class: "foot" }, btn("Cancel", "ghost", () => close(null)), go)];
+          const on = reason !== r; reason = on ? r : null; $$(".rgrp .chip", e.target.closest(".sheet")).forEach(c => c.setAttribute("aria-pressed", String(c.textContent === reason))); ready(); } }, r)))));
+      ta.addEventListener("input", ready);
+      const go = btn("Save reason", "red", async () => {
+        if (busy) return; busy = true; ready(); go.textContent = "Saving…"; stat.textContent = "";
+        try { const r = await save({ reason, text: ta.value.trim() || null }); close(r || []); }
+        catch (e) { busy = false; go.textContent = "Save reason"; ready(); stat.textContent = e && e.message ? e.message : "Couldn't save the reason. Try again."; }
+      }, { disabled: true });
+      return [h("p", { class: "lede", text: lede || (count > 1 ? `They're rejected either way. A reason is optional; one applies to all ${count} songs, only in this playlist.` : "It's rejected either way. A reason is optional and only applies to this playlist.") }), groups,
+        h("div", { class: "field" }, ta), stat, h("div", { class: "foot" }, btn("Skip", "ghost", () => close(null)), go)];
     } });
   });
+}
+/* The note after a rejection: "Song Rejected, Tell Us Why." Nothing is asked before rejecting; the note never blocks anything
+   (taps go through it, except on its two controls: "Tell Us Why.", which opens the reasons, and the undo arrow). It starts fading after 8 s,
+   with nothing on screen counting down; the time stands still while the pointer is on "Tell Us Why." or it has keyboard focus.
+   Its action belongs to the songs it names: a newer note replaces it, and those songs just keep no reason. */
+const NOTE_MS = 8000, NOTE_FADE = 300;
+const note = { t: 0, left: 0, from: 0, hover: false, focus: false };
+function noteRun(ms) { clearTimeout(note.t); note.left = ms; note.from = Date.now(); note.t = setTimeout(noteFade, ms); }
+function noteFade() { const n = $("#rjnote"); if (n.hidden) return; if (matchMedia("(prefers-reduced-motion: reduce)").matches) return noteHide();
+  n.classList.add("fade"); note.t = setTimeout(noteHide, NOTE_FADE); }
+function noteHide() { clearTimeout(note.t); note.hover = note.focus = false; const n = $("#rjnote"); n.hidden = true; n.classList.remove("fade"); n.replaceChildren(); }
+/* held while hovered or focused (a fade already under way stops too); let go, it gets the time it had left, at least 2 s */
+function noteHold() {
+  const n = $("#rjnote"); if (n.hidden) return;
+  if (note.hover || note.focus) { if (!note.t) return; clearTimeout(note.t); note.t = 0; if (n.classList.contains("fade")) { n.classList.remove("fade"); note.left = 0; } else note.left = Math.max(0, note.left - (Date.now() - note.from)); return; }
+  if (!note.t) noteRun(Math.max(note.left, 2000));
+}
+/* "Song Rejected, Tell Us Why." plus a curved-arrow undo; both catch their own taps and hold the timer */
+function rejectNote(text, onWhy, onUndo) {
+  const n = $("#rjnote"); clearTimeout(note.t); note.hover = note.focus = false;
+  const hold = b => { b.addEventListener("pointerenter", () => { note.hover = true; noteHold(); }); b.addEventListener("pointerleave", () => { note.hover = false; noteHold(); });
+    b.addEventListener("focus", () => { note.focus = true; noteHold(); }); b.addEventListener("blur", () => { note.focus = false; noteHold(); }); return b; };
+  /* the menu opens from a note that then goes away: focus waits on the page, so closing the menu doesn't drop it to nowhere */
+  const tw = hold(h("button", { class: "tuw", type: "button", onclick: () => { const v = $("#view"); v.setAttribute("tabindex", "-1"); v.focus({ preventScroll: true }); noteHide(); onWhy(); } }, "Tell Us Why."));
+  const kids = [h("span", { text: text + ", " }), tw];
+  if (onUndo) { const u = hold(h("button", { class: "rjundo", type: "button", "aria-label": "Undo", title: "Undo", onclick: () => { noteHide(); onUndo(); } })); u.innerHTML = I("undo"); kids.push(u); }
+  placeNotes(); n.classList.remove("fade"); n.replaceChildren(...kids); n.hidden = false; noteRun(NOTE_MS);
+  /* announced from a region that is always there (a region that appears with its text may not be read out) */
+  const say = $("#rjsay"); say.textContent = ""; setTimeout(() => { say.textContent = `${text}. Tell Us Why and Undo are in the note.`; }, 50);
 }
 
 /* ---------- rows ---------- */

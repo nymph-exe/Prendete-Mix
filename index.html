@@ -260,9 +260,18 @@ details.more summary{min-height:52px;display:flex;align-items:center;font-weight
 #player .open{border:0;background:transparent;text-align:left;padding:0;display:block;min-height:44px;color:inherit}
 #player .t{font-size:15px;-webkit-line-clamp:1}#player .m{font-size:13px}
 #player .ib{color:var(--ink)}#player .ib svg{width:26px;height:26px}
-/* toast */
-#toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top,0px));z-index:40;background:var(--solid);color:var(--ink);border:1px solid var(--line);backdrop-filter:saturate(170%) blur(24px);-webkit-backdrop-filter:saturate(170%) blur(24px);padding:10px 10px 10px 16px;border-radius:18px;font-weight:500;font-size:14.5px;width:max-content;max-width:min(92vw,520px);box-shadow:0 14px 40px -16px rgba(0,0,0,.6);display:flex;gap:12px;align-items:center}
-#toast .btn{min-height:34px;font-size:13.5px;padding:0 12px;flex:none}
+/* toast, with the note after a rejection above it when both show. Both come first in the page, so "Tell Us Why." is the first
+   stop for the keyboard while it shows */
+#notes{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top,0px));z-index:40;width:min(92vw,520px);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+#toast{pointer-events:auto;background:var(--solid);color:var(--ink);border:1px solid var(--line);backdrop-filter:saturate(170%) blur(24px);-webkit-backdrop-filter:saturate(170%) blur(24px);padding:10px 10px 10px 16px;border-radius:18px;font-weight:500;font-size:14.5px;width:max-content;max-width:100%;box-shadow:0 14px 40px -16px rgba(0,0,0,.6);display:flex;gap:12px;align-items:center}
+/* "Song Rejected, Tell Us Why.": taps go through the note to whatever is under it, except on its two controls, "Tell Us Why." (underlined) and the undo arrow */
+#rjnote{pointer-events:none;background:var(--solid);color:var(--ink);border:1px solid var(--line);backdrop-filter:saturate(170%) blur(24px);-webkit-backdrop-filter:saturate(170%) blur(24px);padding:10px 16px;border-radius:18px;font-weight:500;font-size:14.5px;line-height:1.4;width:max-content;max-width:100%;box-shadow:0 14px 40px -16px rgba(0,0,0,.6);transition:opacity .3s ease}
+#rjnote.fade{opacity:0}
+.srx{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+#rjnote .rjundo{pointer-events:auto;border:0;background:none;color:var(--ink);width:44px;height:44px;margin:-12px -12px -12px 2px;padding:0;display:inline-grid;place-items:center;vertical-align:middle;cursor:pointer;border-radius:50%}
+#rjnote .rjundo svg{width:20px;height:20px;fill:currentColor}
+#rjnote .rjundo:focus-visible{outline:2px solid var(--orchid);outline-offset:-6px}
+#rjnote .tuw{pointer-events:auto;border:0;background:none;padding:6px 2px;margin:-6px -2px;font:inherit;font-weight:600;color:var(--orchid);text-decoration:underline;text-underline-offset:3px;cursor:pointer;border-radius:6px}
 /* sheets */
 .sheetwrap{position:fixed;inset:0;z-index:30;display:flex;align-items:flex-end;justify-content:center}
 .scrim{position:absolute;inset:0;background:rgba(10,4,20,.5);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
@@ -305,6 +314,7 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 </style>
 </head>
 <body>
+<div id="rjsay" class="srx" role="status" aria-live="polite"></div><div id="notes"><div id="rjnote" hidden></div><div id="toast" role="status" aria-live="polite" hidden></div></div>
 <header class="top"><div class="wrap">
  <button class="rb" id="back" type="button" aria-label="Back to playlists" hidden></button>
  <div class="ttl"><h1 id="ttl" class="brand">MIXER</h1><div class="sub" id="sub"></div></div>
@@ -320,7 +330,6 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
   <div class="acts"><button class="ib" id="pplay" type="button" aria-label="Pause"></button><button class="ib" id="pnext" type="button" aria-label="Next song"></button></div>
  </div>
 </div>
-<div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="sheets"></div>
 <div class="sheetwrap" id="npw" hidden><div class="scrim" data-close></div>
  <div class="sheet np" role="dialog" aria-modal="true" aria-label="Now playing">
@@ -338,7 +347,7 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="vendor/franc.min.js?v=6.2.0"></script>
 <script src="data/genres.js?v=3.4.0"></script>
 <script src="data/genretree.js?v=1.0.0"></script>
-<script src="app/core.js?v=3.9.0"></script>
+<script src="app/core.js?v=3.10.0"></script>
 <script src="app/themes.js?v=1.1.0"></script>
 <script src="app/spotify.js?v=1.1.0"></script>
 <script src="app/catalog.js?v=3.18.1"></script>
@@ -351,10 +360,10 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="app/listen.js?v=3.4.0"></script>
 <script src="app/sound.js?v=1.0.1"></script>
 <script src="app/engines.js?v=3.17.0"></script>
-<script src="app/ui.js?v=3.9.1"></script>
-<script src="app/views.js?v=3.13.2"></script>
+<script src="app/ui.js?v=3.11.0"></script>
+<script src="app/views.js?v=3.15.0"></script>
 <script src="app/assess.js?v=1.1.0"></script>
 <script src="app/assessui.js?v=1.1.0"></script>
-<script src="app/main.js?v=3.13.0"></script>
+<script src="app/main.js?v=3.14.0"></script>
 </body>
 </html>

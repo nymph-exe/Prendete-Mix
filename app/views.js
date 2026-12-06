@@ -133,7 +133,7 @@ document.addEventListener("touchmove", e => { if (S.ui.dragging && e.cancelable)
 /* ending edit mode: Done, Escape, or a tap anywhere that isn't a playlist */
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S.ui.homeEdit && !sheetStack.length && S.route.v === "home") homeEditing(false); });
 document.addEventListener("click", e => { if (!S.ui.homeEdit || S.route.v !== "home" || sheetStack.length) return; const t = e.target;
-  if (t.closest && !t.closest(".pl, .editbar, #sheets, .sheetwrap, #player, #toast")) homeEditing(false); });
+  if (t.closest && !t.closest(".pl, .editbar, #sheets, .sheetwrap, #player, #notes")) homeEditing(false); });
 /* a playlist's cover, name and place, or delete it (from edit mode on the home screen) */
 function playlistActions(id) {
   const pl = S.pls.get(id); if (!pl) return;
@@ -612,23 +612,35 @@ const rjBatch = (pl, sel) => [btn(`Restore ${sel.size} to recommendations`, "sm"
 function approveFlow(id, ids, origin = Core.ORIGIN.MANUAL, after) {
   return act(() => mutate(id, p => Core.approve(p, ids, origin)), ids.length > 1 ? r => `Approved ${r.length}.` : null).then(r => { if (r !== undefined) { if (after) after(); if (!$("#npw").hidden) renderNp(); } render(); });
 }
-/* Undo puts rejected songs back exactly where they were (restore is an allowed transition, Section 8.2) */
-function undoReject(id, snapshot) {
-  act(() => mutate(id, p => { for (const [tid, from, pos] of snapshot) { if (!p.rels[tid] || p.rels[tid].state !== "REJECTED") continue; Core.restore(p, tid, from === "APPROVED" ? "APPROVED" : "PENDING"); if (from === "APPROVED" && pos >= 0) Core.reorder(p, tid, pos); } }), "Undone.").then(() => render());
-}
-async function rejectFlow(id, ids, after, anim) {
-  const t = getTrack(ids[0]);
-  const fb = await feedbackSheet({ title: ids.length > 1 ? `Reject ${ids.length} songs?` : `Reject “${t ? t.t : "this song"}”?`, count: ids.length, verb: "Reject" }); if (!fb) return;
-  const pl = S.pls.get(id); const snap = ids.map(x => [x, pl.rels[x] && pl.rels[x].state, pl.order.indexOf(x)]);
-  const run = async () => { const r = await act(() => mutate(id, p => Core.reject(p, ids, fb))); if (r !== undefined) { if (after) after(); render(); toast(ids.length > 1 ? `Rejected ${ids.length}.` : "Rejected. It won't be suggested here again.", 6500, { label: "Undo", fn: () => undoReject(id, snap) }); } };
+/* Rejecting (or removing) takes effect at once: no reason, confirmation or menu first. Then the note offers a reason for exactly
+   the songs this rejection changed, in this playlist; each song's changedAt is kept, so a song restored since gets none.
+   Its undo arrow reverses exactly that rejection while the note shows; after that, restoring is in the Rejected tab (REJ-011). */
+function rejectFlow(id, ids, after, anim, removed) {
+  const run = async () => {
+    /* each rejected song as it was just before (for an exact undo) and with the stamp the rejection left (for its reason) */
+    const r = await act(() => mutate(id, p => { const was = Object.fromEntries(ids.map(x => { const o = p.rels[x] || {};
+        return [x, { state: o.state, origin: o.origin || null, mandatory: !!o.mandatory, restoredAt: o.restoredAt || null, pos: p.order.indexOf(x) }]; }));
+      return Core.reject(p, ids).map(x => Object.assign({ id: x, at: p.rels[x].changedAt }, was[x])); }));
+    if (r === undefined) { noteHide(); return; } /* a failed save: an older note must not look like this rejection's */
+    if (after) after(); render(); if (r.length) reasonNote(id, r, removed);
+  };
   if (anim) anim(run); else run();
 }
-async function removeFlow(id, ids, after) {
-  const t = getTrack(ids[0]);
-  const fb = await feedbackSheet({ title: ids.length > 1 ? `Remove ${ids.length} songs?` : `Remove “${t ? t.t : "this song"}”?`, count: ids.length, verb: "Remove", lede: "Removed songs move to Rejected and won't be suggested here again unless you restore them. A reason is optional." }); if (!fb) return;
-  const pl = S.pls.get(id); const snap = ids.map(x => [x, "APPROVED", pl.order.indexOf(x)]).sort((a, b) => a[2] - b[2]);
-  const r = await act(() => mutate(id, p => Core.reject(p, ids, fb)));
-  if (r !== undefined) { if (after) after(); render(); toast(ids.length > 1 ? `Removed ${ids.length}.` : "Removed. It's in Rejected if you change your mind.", 6500, { label: "Undo", fn: () => undoReject(id, snap) }); }
+const removeFlow = (id, ids, after) => rejectFlow(id, ids, after, null, true);
+/* the undo arrow: puts back exactly what that rejection changed, for the songs it still holds; says what actually happened */
+async function undoReject(id, done) {
+  const got = await act(() => mutate(id, p => Core.undoReject(p, done))); if (got === undefined) return; render();
+  const n = done.length; toast(got.length === n ? "Undone." : !got.length ? `Nothing to undo: ${n === 1 ? "that song was" : "those songs were"} restored or changed since.` : `Undone for ${got.length} of ${n}. The others were restored or changed since.`);
+}
+function reasonNote(id, done, removed) {
+  const ids = done.map(x => x.id), at = Object.fromEntries(done.map(x => [x.id, x.at])), n = ids.length, t = getTrack(ids[0]), nm = `“${t ? t.t : "this song"}”`;
+  rejectNote(`${n === 1 ? "Song" : n + " Songs"} ${removed ? "Removed" : "Rejected"}`, async () => {
+    const got = await feedbackSheet({ count: n, title: removed ? (n === 1 ? `Why remove ${nm}?` : `Why remove these ${n} songs?`) : n === 1 ? `Why not ${nm}?` : `Why not these ${n} songs?`,
+      lede: removed ? (n === 1 ? "It's in Rejected either way. A reason is optional and only applies to this playlist." : `They're in Rejected either way. A reason is optional; one applies to all ${n} songs, only in this playlist.`) : null,
+      save: fb => mutate(id, p => Core.setRejectReason(p, ids, fb, { at })) });
+    if (!got) return;
+    toast(got.length === n ? "Reason saved." : !got.length ? `${n === 1 ? "That song was" : "Those songs were"} restored or changed since, so the reason wasn't saved.` : `Reason saved for ${got.length} of ${n}. The others were restored or changed since.`);
+  }, () => undoReject(id, done));
 }
 async function fillFlow(id) {
   const pl = S.pls.get(id); const open = Core.counts(pl).available; if (open <= 0) return;

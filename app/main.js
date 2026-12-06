@@ -34,7 +34,7 @@ function tabSettings(box, pl) {
 }
 function histText(e) {
   const n = e.ids ? e.ids.length : 0;
-  return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
+  return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, reason: `Reason given for ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, undo: `Undid the rejection of ${n}`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
     capacity: `Capacity ${e.from} → ${e.to}`, status: e.status === "COMPLETED" ? "Marked as completed" : "Reopened curation", direction: "Direction edited", reset: "Curation reset", rename: "Renamed", engine: `Recommendations by ${e.mode === "ai" ? "AI" : "Classic"}`,
     confirm: "Kept an auto-filled song", migrated: "Set up", artwork: "Artwork changed", "undo-reset": "Reset undone" })[e.type] || e.type;
 }
