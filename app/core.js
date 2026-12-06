@@ -138,6 +138,36 @@ function reject(pl, ids, fb = {}) {
   if (ids.length) log(pl, "reject", { ids, reason: fb.reason || null, text: fb.text || null });
   return ids;
 }
+/* a reason given after the rejection (the note's "Tell Us Why."), for these songs in this playlist only (FB-005, FB-010, FB-011).
+   Only songs still rejected get it: one restored since, or restored and rejected again (its changedAt no longer the one in o.at),
+   is left out. It never changes a song's state. With neither a reason nor text, nothing changes. */
+function setRejectReason(pl, ids, fb = {}, o = {}) {
+  const reason = fb.reason == null || fb.reason === "" ? null : fb.reason;
+  if (reason !== null && !REASONS.some(([, list]) => list.includes(reason))) throw new OpError("REASON", "Pick one of the listed reasons.");
+  const text = fb.text == null ? "" : String(fb.text).trim().slice(0, 1000);
+  if (!reason && !text) return [];
+  const at = o.at || null;
+  ids = uniq(ids).filter(id => stateOf(pl, id) === S.R && (!at || pl.rels[id].changedAt === at[id]));
+  for (const id of ids) { const r = pl.rels[id]; if (reason) r.reason = reason; else delete r.reason; if (text) r.text = text; else delete r.text; }
+  if (ids.length) log(pl, "reason", { ids, reason, text: text || null });
+  return ids;
+}
+/* the notification's undo arrow (FB-029): puts back exactly what one rejection changed. snap holds each song as it was just
+   before it (state, origin, must-include, restoredAt, place) and the stamp the rejection left; a song changed since is left alone,
+   and a removed song that no longer fits (the playlist filled up meanwhile) stays rejected. One "undo" entry in the history */
+function undoReject(pl, snap) {
+  const done = [];
+  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) {
+    const r = pl.rels[x.id]; if (!r || r.state !== S.R || r.changedAt !== x.at) continue;
+    if (x.state === S.A) { if (counts(pl).available < 1) continue; r.state = S.A; pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); }
+    else if (x.state === S.P) r.state = S.P; else continue;
+    if (x.origin) r.origin = x.origin; else delete r.origin; r.mandatory = !!x.mandatory;
+    if (x.restoredAt) r.restoredAt = x.restoredAt; else delete r.restoredAt;
+    delete r.reason; delete r.text; delete r.from; r.changedAt = now(); done.push(x.id);
+  }
+  if (done.length) log(pl, "undo", { ids: done });
+  return done;
+}
 function restore(pl, id, dest) {
   const r = pl.rels[id];
   if (!r || r.state !== S.R) throw new OpError("STATE", "Only rejected songs can be restored.");
@@ -271,7 +301,7 @@ function evidence(pl, getTrack) {
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, restore, confirmKeep, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
