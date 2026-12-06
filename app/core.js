@@ -49,7 +49,12 @@ const VTAGS = [
   ["a cappella", /\ba ?cap+el+a\b/], ["language version", /\b(japanese|korean|english|chinese|spanish|portuguese|french|german|thai|mandarin|cantonese) ?ver(\.|sion)?(?=[\s\)\]-]|$)/], ["demo", /\bdemo\b/], ["extended", /\bextended\b/], ["cover", /\bcover\b/], ["nightcore", /\bnightcore\b/],
   ["8d", /\b8d\b/], ["edit", /\b(tiktok|clean) edit\b/]
 ];
-function versionTags(t) { const s = String(t || "").toLowerCase(); return VTAGS.filter(([, re]) => re.test(s)).map(([n]) => n).sort(); }
+/* words that are also ordinary title words ("Live Forever", "Cover Me Up", "Instrumental") mark a version only where versions are
+   written: in brackets or after " - " ("Song (Live)", "Song - Acoustic"). The others mark a version anywhere in the title */
+const VDECOR = new Set(["live", "acoustic", "cover", "demo", "extended", "instrumental"]);
+function decoration(s) { const parts = []; const bare = s.replace(/[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]/g, (m, x) => { parts.push(x); return " "; }); const d = /\s+[-–—]\s+(.*)$/.exec(bare); if (d) parts.push(d[1]); return parts.join(" | "); }
+/* a typed search ("bohemian rhapsody instrumental") names versions anywhere: query = true */
+function versionTags(t, query) { const s = String(t || "").toLowerCase(), deco = query ? s : decoration(s); return VTAGS.filter(([n, re]) => re.test(VDECOR.has(n) ? deco : s)).map(([n]) => n).sort(); }
 /* the title without bracketed parts, a " - …" tail or a bare "feat." credit. A bare "with" stays: it's part of titles like "Stay With Me"
    (a credit "with" comes in brackets, which are removed anyway). The song table's builder (dev/tools/lbsongs.py base) and its
    lookups (catalog.songBase) use the same rule */

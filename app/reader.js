@@ -4,7 +4,9 @@
 (function (G) {
 "use strict";
 const CUR = new Date().getFullYear();
-const deacc = s => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[’`´]/g, "'");
+/* letters NFKD leaves whole are folded the way Core.fold folds them ("nhạc đỏ" reads as "nhac do") */
+const FOLD = { "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i" };
+const deacc = s => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[øßæœłđðþı]/g, c => FOLD[c]).replace(/[’`´]/g, "'");
 const NEG = /(?:^|\b)(anything but|everything but|all but|other than|apart from|aside from|lo que sea menos|cualquier cosa menos|todo menos|no|not|nothing|without|sin|nada|ni|never|nunca|avoid|avoiding|skip|except|excepto|excluding|minus|zero|don'?t|no quiero|hate|odio|evita|evitar|menos|ningun[oa]?|cero|less)\b[^,]*$/;
 const OK_AFTER = /^\s*(?:is|are|es|son|esta|estan|also|tambien|too)?\s*(?:fine|ok|okay|bien|vale|allowed|welcome|permitid[oa]s?|bienvenid[oa]s?)\b/;
 const GENRES = [
@@ -142,8 +144,11 @@ function inlineSongs(raw, base) {
     while ((x = r2.exec(seg))) { out.push([s0, a + x.index]); s0 = a + x.index + x[0].length; } out.push([s0, b]);
     return out.map(([u, v]) => { const c = CONJ.exec(raw.slice(u, v)); return c ? [u + c[0].length, v] : [u, v]; }).filter(([u, v]) => raw.slice(u, v).trim()); };
   const txt = ([u, v]) => raw.slice(u, v).trim();
-  const okName = n => n && n.length <= 60 && n.split(/\s+/).length <= 8 && !/^\d{2,4}s?$/.test(n) && !/\b(songs?|music|playlist|canciones|m(u|ú)sica|tracks|vibes)\b/i.test(n);
-  const marked = n => /[A-ZÁÉÍÓÚÑ0-9$!.#&]/.test(n);
+  const okName = n => n && n.length <= 60 && n.split(/\s+/).length <= 8 && !/^\d{2,4}s?$/.test(n) && !/\b(songs?|music|playlist|canciones|m(u|ú)sica|tracks|vibes)\b/i.test(n)
+    && !/노래|음악|曲|歌|音楽|音乐|песн|музык|أغان|أغني|موسيق|गान|गीत|संगीत/i.test(n);
+  /* a capital, a digit or a symbol marks a name; scripts with no capitals (Hangul, kana, Han, Arabic…) count as marked too, but then
+     neither side may be a genre: "힙합 - 신나는 노래" reads "hip hop - …" here, a request, not a song */
+  const capped = n => /[\p{Lu}\p{Lt}0-9$!.#&]/u.test(n), caseless = n => /\p{Lo}/u.test(n), genreish = n => { const k = gk(n); return k.length >= 2 && genreIndex().has(k); };
   const songs = [];
   for (let i = 0; i < segs.length - 1; i++) {
     const left = items(segs[i]); let tt = left[left.length - 1]; if (!tt) continue;
@@ -155,7 +160,7 @@ function inlineSongs(raw, base) {
     const tail = / (?:for|para|to|that|que|in the|in my|en mi|en el|but|pero|without|sin|except|excepto|menos|no|not)\b.*$/i.exec(lastA); if (tail && i + 1 === segs.length - 1) artists[artists.length - 1] = lastA.slice(0, tail.index).trim();
     artists = artists.filter(Boolean);
     if (!okName(t0) || !artists.length || !artists.every(okName)) continue;
-    if (!(marked(artists[0]) || marked(t0) || cuts.length >= 2)) continue;
+    if (!(capped(artists[0]) || capped(t0) || cuts.length >= 2)) { if (!(caseless(artists[0]) || caseless(t0)) || genreish(t0) || artists.some(genreish)) continue; }
     const end = arts[arts.length - 1][1] - (tail && i + 1 === segs.length - 1 ? lastA.length - artists[artists.length - 1].length : 0);
     songs.push({ title: t0, artist: artists[0], artists, s: base + tt[0], e: base + end });
   }
@@ -168,11 +173,11 @@ function read(text) {
     [/\bpop alternativo\b/g, "alternative pop"], [/\bm(u|ú)sica electr(o|ó)nica\b/g, "electronic"], [/\bindie latino\b/g, "latin alternative"], [/\bindie(?= en espa(n|ñ)ol\b)/g, "latin alternative"], [/\bbaladas? rom(a|á)nticas?\b/g, "latin ballad"],
     [/\b(hip ?hop|rap) latino\b/g, "latin hip hop"], [/\b(hip ?hop|rap)(?= en espa(n|ñ)ol\b)/g, "latin hip hop"]];
   /* genre and language words in other scripts, in the English form the genre list uses ("日本のシティポップ" → "japanese city pop") */
-  const FX = [[/シティ・?ポップ/g, " city pop "], [/アニソン|アニメソング/g, " anime "], [/ボカロ|ボーカロイド/g, " vocaloid "], [/ヒップホップ/g, " hip hop "], [/ジャズ/g, " jazz "], [/ロック/g, " rock "], [/演歌/g, " enka "], [/ポップ/g, " pop "], [/日本語/g, " in japanese "], [/日本の?/g, " japanese "], [/洋楽/g, " western "], [/邦楽/g, " japanese "],
+  const FX = [[/シティ・?ポップ/g, " city pop "], [/アニソン|アニメソング/g, " anime "], [/ボカロ|ボーカロイド/g, " vocaloid "], [/ヒップホップ/g, " hip hop "], [/(?<![゠-ヿ])ジャズ(?![゠-ヿ])/g, " jazz "], [/(?<![゠-ヿ])ロック(?![゠-ヿ])/g, " rock "], [/演歌/g, " enka "], [/(?<![゠-ヿ])ポップ(?![゠-ヿ])/g, " pop "], [/日本語/g, " in japanese "], [/日本の?/g, " japanese "], [/洋楽/g, " western "], [/邦楽/g, " japanese "],
     [/케이팝|케이 팝/g, " k-pop "], [/힙합/g, " hip hop "], [/발라드/g, " ballad "], [/트로트/g, " trot "], [/재즈/g, " jazz "], [/인디/g, " indie "], [/한국어/g, " in korean "], [/한국/g, " korean "],
     [/嘻哈|饒舌|说唱|說唱/g, " hip hop "], [/摇滚|搖滾/g, " rock "], [/爵士/g, " jazz "], [/民谣|民謠/g, " folk "], [/华语流行|華語流行|國語流行/g, " mandopop "], [/粤语|粵語/g, " cantopop "], [/中文|华语|華語/g, " in chinese "], [/流行/g, " pop "],
-    [/рэп|хип-?хоп/gi, " hip hop "], [/рок/gi, " rock "], [/джаз/gi, " jazz "], [/поп/gi, " pop "], [/на русском|русск\S*/gi, " in russian "],
-    [/موسيقى عربية|عربي/g, " arabic pop "], [/راب/g, " hip hop "], [/बॉलीवुड/g, " bollywood "], [/हिंदी|हिन्दी/g, " in hindi "]];
+    [/(?<![а-яё])(рэп|хип-?хоп)(а|е|ом|у)?(?![а-яё])/gi, " hip hop "], [/(?<![а-яё])рок(а|е|ом|у)?(?![а-яё])/gi, " rock "], [/(?<![а-яё])джаз(а|е|ом|у)?(?![а-яё])/gi, " jazz "], [/(?<![а-яё])поп(а|е|ом|у)?(?![а-яё])/gi, " pop "], [/на русском|русск\S*/gi, " in russian "],
+    [/موسيقى عربية|عربي/g, " arabic pop "], [/(?<![؀-ۿ])(ال)?راب(?![؀-ۿ])/g, " hip hop "], [/बॉलीवुड/g, " bollywood "], [/हिंदी|हिन्दी/g, " in hindi "]];
   const esg = s0 => FX.reduce((s1, [re, to]) => s1.replace(re, to), ES_G.reduce((s1, [re, to]) => s1.replace(new RegExp(re.source, "gi"), to), s0)).replace(/  +/g, " ").trim();
   /* holiday music in any wording becomes the one genre name the catalog knows: "christmas music" */
   const raw = esg(String(text || "")).replace(/\b(m[uú]sica|canciones|villancicos?|temas)\s+(de\s+)?(navidad(es)?|navide(n|ñ)[oa]s?)\b/gi, "christmas music")

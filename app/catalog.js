@@ -65,8 +65,12 @@ function jsonp(url, timeout = 12000) {
   });
 }
 /* requests made and requests that failed, so a run that finds few songs can say whether failures were part of the reason */
-const NET = { asked: 0, failed: 0 };
-async function dz(path) { NET.asked++; try { return await dz0(path); } catch (e) { NET.failed++; throw e; } }
+/* request counts: overall, and for each run going on (a run started while another was going is marked shared, since a
+   request can't tell which run asked for it) */
+const NET = { asked: 0, failed: 0 }, RUNS = new Set();
+const netAsk = () => { NET.asked++; for (const r of RUNS) r.asked++; }, netFail = () => { NET.failed++; for (const r of RUNS) r.failed++; };
+function netRun() { const r = { asked: 0, failed: 0, shared: RUNS.size > 0 }; for (const o of RUNS) o.shared = true; RUNS.add(r); return { get: () => Object.assign({}, r), end: () => RUNS.delete(r) }; }
+async function dz(path) { netAsk(); try { return await dz0(path); } catch (e) { netFail(); throw e; } }
 async function dz0(path) {
   for (let i = 0; i < 3; i++) {
     const url = "https://api.deezer.com" + path;
@@ -171,9 +175,9 @@ const Similar = {
   async of(name, limit = 16) {
     const k = simKey(name); if (!k) return null; const n = simShard(k), file = n.toString(16).padStart(2, "0") + ".json";
     let f = SIM_FILES.get(n);
-    if (!f) { NET.asked++; f = BROWSER ? fetch("data/similar/" + file).then(r => (r.ok ? r.json() : r.status === 404 ? {} : Promise.reject(new Error("similar-artists file " + r.status))))
+    if (!f) { netAsk(); f = BROWSER ? fetch("data/similar/" + file).then(r => (r.ok ? r.json() : r.status === 404 ? {} : Promise.reject(new Error("similar-artists file " + r.status))))
       : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/similar", file), "utf8")));
-      SIM_FILES.set(n, f); f.catch(() => { NET.failed++; SIM_FILES.delete(n); }); } /* a failed download is tried again next time, not remembered as "no similar artists" */
+      SIM_FILES.set(n, f); f.catch(() => { netFail(); SIM_FILES.delete(n); }); } /* a failed download is tried again next time, not remembered as "no similar artists" */
     const e = (await f.catch(() => ({})))[k]; return e ? { name: e[0], listeners: e[1], mbid: e[3] || null, similar: e[2].slice(0, limit).map(([nm, score]) => ({ name: nm, score })) } : null;
   }
 };
@@ -184,8 +188,8 @@ const Similar = {
 /* the table's version: its files are fetched under it, so a browser never mixes cached files of an older table (whose song numbers differ) with new ones */
 const SONG_V = "3";
 /* a missing file (404) is "not in the table"; any other failure throws, so it's neither remembered nor mistaken for that */
-const songFile = (dir, file) => (NET.asked++, BROWSER ? fetch(`data/songs/${dir}/${file}?v=${SONG_V}`).then(r => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject(Object.assign(new Error("song table file " + r.status), { code: "TABLE" }))))
-  : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/songs", dir, file), "utf8")))).catch(e => { NET.failed++; throw e; });
+const songFile = (dir, file) => (netAsk(), BROWSER ? fetch(`data/songs/${dir}/${file}?v=${SONG_V}`).then(r => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject(Object.assign(new Error("song table file " + r.status), { code: "TABLE" }))))
+  : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/songs", dir, file), "utf8")))).catch(e => { netFail(); throw e; });
 const SONG_K = new Map(), SONG_N = new Map();
 const songBase = t => String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim(); /* as lbsongs.base: a bare "with" is part of the title */
 /* a title or artist as the song table keys it: Latin accents folded (Core.fold), "&" as "and", then letters, digits, marks and "$".
@@ -545,7 +549,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { net: () => Object.assign({}, NET), SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

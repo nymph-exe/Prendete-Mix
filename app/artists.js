@@ -152,7 +152,7 @@ function relevance(q) {
 /* Song search results, best first: songs whose title and artists contain every word typed, then by how much they're played
    (Deezer's rank). Live, remixed, sped-up and other versions go after the originals unless the search asks for one. */
 function songOrder(q, tracks) {
-  const words = Core.norm(q).split(/\s+/).filter(w => w.length > 1), want = new Set(Core.versionTags(q)), k = Core.norm(q);
+  const words = Core.norm(q).split(/\s+/).filter(w => w.length > 1), want = new Set(Core.versionTags(q, true)), k = Core.norm(q);
   const score = t => { const title = Core.norm(t.t), who = Core.norm(String(t.a || "").replace(/;/g, " ")), all = title + " " + who;
     const lead = Core.norm(Core.firstArtist(t.a)), covered = words.length && words.every(w => all.includes(w)) ? 2 : 0;
     const exact = (title === k ? .3 : 0) + (lead && k.includes(lead) ? .3 : 0); /* "daddy yankee gasolina": his Gasolina before someone else's song called that */

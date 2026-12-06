@@ -33,7 +33,16 @@ PER_USER = 300
 NAMES_PER_FILE = 1024
 KEY_SHARDS = 512
 
-VER = re.compile(r"\b(re-?mix(ed)?|rmx|live|en vivo|ao vivo|acoustic|unplugged|sped[ -]?up|speed[ -]?up|slowed|instrumental|karaoke|a ?cap+el+a|demo|extended|8d)\b", re.I)
+# the same placement rule as Core.versionTags: words that are also ordinary title words ("Live Forever", "Instrumental") mark a
+# version only in brackets or after a dash; the rest anywhere. The word list here is narrower than the app's (no cover, nightcore,
+# language or clean versions): those titles stay in the table and the app tells them apart. (Tables built before Dec 2026 dropped
+# any title containing live, acoustic, instrumental, demo, extended or unplugged.)
+VER = re.compile(r"\b(re-?mix(ed)?|rmx|sped[ -]?up|speed[ -]?up|slowed|karaoke|a ?cap+el+a|8d)\b", re.I)
+VER_DECOR = re.compile(r"\b(live|en vivo|ao vivo|acoustic|ac[uú]stic[oa]|unplugged|instrumental|demo|extended)\b", re.I)
+def decoration(t):  # the bracketed parts (full-width too) and the " - …" tail (en and em dashes too), where versions are written
+    parts = re.findall(r"[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]", t); d = re.search(r"\s+[-–—]\s+(.*)$", re.sub(r"[\(\[（［【][^\)\]）］】]*[\)\]）］】]", " ", t))
+    return " | ".join(parts + ([d.group(1)] if d else []))
+def is_version(t): return bool(VER.search(t) or VER_DECOR.search(decoration(t)))
 FOLD = {"ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"}
 def fold(s):  # as Core.fold in app/core.js: Latin accents off (only U+0300-036F), lower case, a few letters spelled out
     s = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", s)).lower(); return re.sub("[øßæœłđðþı]", lambda m: FOLD[m.group()], s)
@@ -72,7 +81,7 @@ def lists(src):  # each listener's songs: [(key, title, lead artist, place)], ea
             out, seen = [], set()
             for place, p in enumerate(parts):
                 x = p.split("|")
-                if len(x) < 4 or VER.search(x[2]): continue
+                if len(x) < 4 or is_version(x[2]): continue
                 la = lead_of(x[3], x[4] if len(x) > 4 else ""); k = song_key(x[2], la)
                 if not k or k in seen: continue
                 seen.add(k); out.append((k, base(x[2]), la, place))

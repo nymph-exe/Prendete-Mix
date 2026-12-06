@@ -35,5 +35,20 @@ ok("search merge: cuts minutes apart stay apart", Cat.clash({ dur: 200 }, { dur:
   ok("a ban on 米津玄師 doesn't ban 방탄소년단", !Ar.same("米津玄師", "방탄소년단"));
   ok("a ban on 米津玄師 matches 米津玄師", Ar.same("米津玄師", "米津玄師"));
   ok("a plain-name ban still folds accents (Beyoncé = Beyonce)", Ar.same("Beyoncé", "Beyonce"));
+  /* version words that are also title words (Dec 2026): "Live Forever" (Oasis) and "Cover Me Up" (Jason Isbell) are songs, not versions */
+  const vt = t => C.versionTags(t).join();
+  ok("ordinary title words aren't versions: Live Forever, Cover Me Up, Under Cover of Darkness, Instrumental",
+    ["Live Forever", "Cover Me Up", "Under Cover of Darkness", "Instrumental", "Live Your Life"].every(t => vt(t) === ""), ["Live Forever", "Cover Me Up", "Instrumental"].map(vt));
+  ok("versions are still read where they're written: brackets and a \" - \" tail",
+    vt("Live Forever (Live)") === "live" && vt("Wonderwall - Live at Knebworth") === "live" && vt("Cover Me Up [Acoustic Version]") === "acoustic" && vt("Song (Cover)") === "cover" && vt("Song - Instrumental") === "instrumental" && vt("Song (Demo)") === "demo" && vt("Song (Extended Mix)") === "extended",
+    [vt("Live Forever (Live)"), vt("Wonderwall - Live at Knebworth"), vt("Cover Me Up [Acoustic Version]"), vt("Song (Extended Mix)")]);
+  ok("words that only mean a version count anywhere: remix, sped up, slowed, nightcore",
+    vt("Song Remix") === "remix" && vt("Song sped up") === "sped up" && vt("slowed Song") === "slowed" && vt("Nightcore Song") === "nightcore", [vt("Song Remix"), vt("Song sped up")]);
+  ok("versions in full-width brackets and after en or em dashes: Song （Live）, Wonderwall – Live at Knebworth, Song — Acoustic",
+    vt("Song （Live）") === "live" && vt("Song【Live】") === "live" && vt("Wonderwall – Live at Knebworth") === "live" && vt("Song — Acoustic") === "acoustic", [vt("Song （Live）"), vt("Wonderwall – Live at Knebworth"), vt("Song — Acoustic")]);
+  ok("a typed search names versions anywhere: \"bohemian rhapsody instrumental\", \"wonderwall live\"",
+    C.versionTags("bohemian rhapsody instrumental", true).join() === "instrumental" && C.versionTags("wonderwall live", true).join() === "live" && vt("wonderwall live") === "",
+    [C.versionTags("bohemian rhapsody instrumental", true), C.versionTags("wonderwall live", true)]);
+  ok("the studio song and its live version are still different songs", !C.sameRecording({ t: "Live Forever", a: "Oasis" }, { t: "Live Forever (Live)", a: "Oasis" }) && C.sameRecording({ t: "Live Forever", a: "Oasis" }, { t: "Live Forever - Remastered", a: "Oasis" }));
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })();

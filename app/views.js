@@ -390,7 +390,7 @@ function dirEditor(st, mode, o = {}) {
       /* Deezer, Apple Music and Spotify (when connected) at once, merged into one list of songs */
       let tracks = [], artists = [], msg = "", down = false; try { tracks = (await Catalog.searchAll(q, 15)).tracks; } catch { down = true; }
       /* karaoke, instrumental, sped-up and similar versions only when the search asks for one */
-      const want = Core.versionTags(q); tracks = tracks.filter(t => Core.versionTags(t.t).filter(v => /karaoke|instrumental|sped up|slowed|8d|extended|cover|a cappella/.test(v)).every(v => want.includes(v)));
+      const want = Core.versionTags(q, true); tracks = tracks.filter(t => Core.versionTags(t.t).filter(v => /karaoke|instrumental|sped up|slowed|8d|extended|cover|a cappella/.test(v)).every(v => want.includes(v)));
       /* and not the acts that only re-record other people's hits (karaoke makers, lullaby and 8-bit tributes), unless named */
       const TRIB = /\b(karaoke|kar vogue|express groove|8-?bit|rockabye baby|twinkle twinkle|lullaby|lullabies|tribute|vitamin string quartet|piano covers?|instrumental (versions|hits)|the hit crew|party hit kings)\b/i;
       if (!TRIB.test(q)) tracks = tracks.filter(t => !TRIB.test(t.a));
@@ -459,9 +459,10 @@ async function createFromDraft(D) {
     const eng = D.engine.mode === "ai" ? { mode: "ai", provider: D.engine.provider, model: D.engine.model || defaultModel(D.engine.provider) } : { mode: "classic" };
     const pl = Core.createPlaylist({ name, method: D.method === "A" ? "ARTISTS_AND_SONGS" : "NATURAL_LANGUAGE", direction: clone(d), capacity: D.capacity, engine: eng });
     Core.addMandatory(pl, st.must, getTrack); Core.validate(pl);
-    const order = [pl.id, ...S.meta.order]; const metaNext = Object.assign({}, S.meta, { order });
-    await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }, { store: "kv", key: "meta", value: metaNext }, ...tracks.map(t => ({ store: "tracks", value: slimTrack(t) }))]);
-    tracks.forEach(t => { S.tr.set(t.id, t); S.tmp.delete(t.id); }); S.pls.set(pl.id, pl); S.meta.order = order; S.create = null; announce({ t: "pl", id: pl.id }); announce({ t: "meta" });
+    S.meta.order.unshift(pl.id); /* saved with the playlist, in one transaction, through the merging save */
+    try { await saveMeta([{ store: "kv", key: "pl:" + pl.id, value: pl }, ...tracks.map(t => ({ store: "tracks", value: slimTrack(t) }))]); }
+    catch (e) { const i = S.meta.order.indexOf(pl.id); if (i >= 0) S.meta.order.splice(i, 1); throw e; }
+    tracks.forEach(t => { S.tr.set(t.id, t); S.tmp.delete(t.id); }); S.pls.set(pl.id, pl); S.create = null; announce({ t: "pl", id: pl.id });
     go("#/p/" + encodeURIComponent(pl.id) + "/recs"); startJob(pl.id, "initial");
   } catch (e) { D.busy = false; D.msg = e.message || "Couldn't create it. Nothing was saved."; render(); }
 }
