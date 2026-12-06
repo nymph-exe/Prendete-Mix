@@ -316,7 +316,7 @@ async function buildProfile(ctx, say) {
       .map(r => ({ f: r.t.f && !r.t.f.none ? r.t.f : null, tg: (r.t.tg || []).length ? r.t.tg : null })).filter(x => x.f || x.tg).slice(-40)])), /* the latest 40 of each */
     overplayed: reasons["Overplayed"] || 0, niche: reasons["Excessively niche"] || 0,
     kinds: kinds(ev.rejected.filter(r => routesOf(r).has("version")).map(r => r.t)), /* the kinds of version rejected as the wrong one */
-    repetition: (reasons["Excessive artist repetition"] || 0) > 0, similar: (reasons["Too similar to existing songs"] || 0) + (reasons["Redundant selection"] || 0)
+    repetition: (reasons["Excessive artist repetition"] || 0) > 0, similar: ev.rejected.filter(r => routesOf(r).has("similar")).length /* one per rejected song, however many words said it */
   };
   /* what was approved here (and the starting songs), to weigh each pattern against */
   const apT = ev.manual.concat(refs), ap = { f: fl, hit: apT.filter(t => hitness(t) >= .5).length, obs: apT.filter(t => obscurity(t) >= .5).length, kinds: kinds(apT) };
@@ -535,22 +535,23 @@ function dimSim(a, b, ks) {
 const dirStyles = P => P._dirSt || (P._dirSt = [...new Set(wantStyles(P.R.form || {}).concat(((P.R.form || {}).genres || []).map(g => g && g.name).filter(Boolean))
   .concat(((P.R.form || {}).genres || []).map(g => g && (DZ_TAGS[g.name] || [])[0]).filter(Boolean))
   .concat((P.anchors || []).map(a => (a.tg || []).slice().sort((x, y) => y[1] - x[1])[0]).filter(x => x && x[1] >= .5).map(x => x[0])))]);
-function styleBacked(t, P) {
-  const want = dirStyles(P); if (!want.length) return false;
-  const tags = (t.tg || []).filter(([, w]) => w >= .3).map(([x]) => x).concat(((ART.get((t.aid || [])[0]) || {}).v || []).slice(0, 3).filter(([, w]) => w >= .5).map(([x]) => x));
-  return tags.some(x => want.some(w => tagSim(w, x) >= .85));
+/* whether a rejected song's own style (its top listener tag) is one the playlist backs: then its genre, atmosphere or identity
+   rejection says nothing about that style, only about the rest of what it is (FB-025 is about the rejected song's style; deciding it
+   on the candidate let a broad tag such as "latin" cancel every rejection under it) */
+function topBacked(m, P) {
+  if (m._bk != null) return m._bk; const top = (m.tg || []).slice().sort((x, y) => y[1] - x[1])[0], want = dirStyles(P);
+  return (m._bk = !!(top && top[1] >= .3 && want.some(w => tagSim(w, top[0]) >= .85)));
 }
 /* a song rejected for its rhythm, mood, genre, atmosphere, vocals, production or for not fitting at all: candidates very close to it on that
-   part, and not as close to a song approved here, rank a little lower. A candidate in a style the direction names isn't held to a genre
-   rejection's tags (FB-025). Nothing about its artist, genre or scene as a whole */
+   part, and not as close to a song approved here, rank a little lower. A rejected song in a style the playlist backs isn't held
+   against that style (FB-025). Nothing about its artist, genre or scene as a whole */
 const MIS = .8;
 function misfit(t, P) {
-  let p = 0, backed = null; const M = P.pat.misfit || {};
-  for (const k in M) { let ks = DIMS[k], s = 0, good = null;
-    if (ks.includes("tg") && M[k].length) { if (backed == null) backed = styleBacked(t, P); if (backed) ks = ks.filter(x => x !== "tg"); }
-    if (!ks.length) continue;
-    for (const m of M[k]) { const near = dimSim(t, m, ks); if (near == null || near <= MIS) continue;
-      if (good == null) good = Math.max(0, ...(P.anchors || []).map(a => dimSim(t, a, ks) || 0)); s += clamp01((near - Math.max(MIS, good)) / (1 - MIS)); }
+  let p = 0; const M = P.pat.misfit || {};
+  for (const k in M) { const all = DIMS[k], noTg = all.filter(x => x !== "tg"); let s = 0; const good = {};
+    for (const m of M[k]) { const ks = all.includes("tg") && topBacked(m, P) ? noTg : all; if (!ks.length) continue;
+      const near = dimSim(t, m, ks); if (near == null || near <= MIS) continue; const key = ks.join();
+      if (good[key] == null) good[key] = Math.max(0, ...(P.anchors || []).map(a => dimSim(t, a, ks) || 0)); s += clamp01((near - Math.max(MIS, good[key])) / (1 - MIS)); }
     p += .3 * Math.min(1.5, s); }
   return p;
 }

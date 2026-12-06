@@ -88,6 +88,17 @@ const COMPAT = ["Incorrect mood", "Incorrect genre", "Incorrect atmosphere", "Un
   await T("a broad genre doesn't back every style under it: “Latin Music” leaves a reggaeton rejection in force", async () => {
     const tg = [["reggaeton", 1]], chip = await rej({ reason: "Incorrect genre" }, { k: 1, extra: { tg }, dir: { form: { genres: [{ name: "Latin Music" }] } } });
     const c = pen(chip.P, { e: .95, d: .95 }, { tg }); return c > .1 || c; });
+  await T("a broad tag on the candidate doesn't cancel the rejection: reggaeton songs tagged latin too, with “Latin Music” picked", async () => {
+    const tg = [["reggaeton", 1], ["latin", .6]], chip = await rej({ reason: "Incorrect genre" }, { k: 3, extra: { tg }, dir: { form: { genres: [{ name: "Latin Music" }] } } });
+    const c = pen(chip.P, { e: .95, d: .95 }, { tg }); return c > .1 || c; });
+  await T("a narrower style isn't backed by its family: trap rejected under “Rap/Hip Hop”, reggaeton rejected while pop songs are approved", async () => {
+    const tr = [["trap", 1], ["hip hop", .7]], x = await rej({ reason: "Incorrect genre" }, { k: 1, extra: { tg: tr }, dir: { form: { genres: [{ name: "Rap/Hip Hop" }] } } });
+    const rg = [["reggaeton", 1], ["latin", .6]], pl = PL(), s1 = mk(++n, ++n, {}, { tg: rg }), ok = [0, 1].map(() => mk(++n, ++n, {}, { tg: [["pop", 1], ["latin", .6]] }));
+    add(pl, [s1, ...ok]); C.approve(pl, ok.map(t => t.id)); C.reject(pl, [s1.id], { reason: "Incorrect genre" }); const P = await prof(pl);
+    const c = [pen(x.P, { e: .95, d: .95 }, { tg: tr }), pen(P, { e: .95, d: .95 }, { tg: rg })]; return c.every(v => v > .1) || c; });
+  await T("one song rejected as “Redundant selection” with the words “too similar” counts once for variety", async () => {
+    const x = await rej({ reason: "Redundant selection", text: "too similar to what's here" }, { k: 1 }), y = await rej({ reason: "Redundant selection" }, { k: 1 });
+    return (x.P.pat.similar === 1 && y.P.pat.similar === 1) || [x.P.pat.similar, y.P.pat.similar]; });
   await T("approved songs back their main style even when they carry other tags too", async () => {
     const tg = [["reggaeton", 1]], app = [["reggaeton", 1], ["latin", .6]];
     const pl = PL(), s = mk(++n, ++n, {}, { tg }), ok = [0, 1, 2].map(() => mk(++n, ++n, {}, { tg: app })); add(pl, [s, ...ok]); C.approve(pl, ok.map(t => t.id)); C.reject(pl, [s.id], { reason: "Incorrect genre" });
