@@ -93,6 +93,10 @@ T("FB-029", "a song changed since the rejection is left alone; nothing logged wh
 T("FB-029", "a removed song that no longer fits stays rejected (the playlist filled up meanwhile)", () => {
   const pl = C.createPlaylist({ name: "Example_2", method: "ARTISTS_AND_SONGS", direction: {}, capacity: 10 }); const ids = pend(pl, 360, 11); C.approve(pl, ids.slice(0, 10));
   const sn = snap(pl, [ids[0]]); tick(); C.reject(pl, [ids[0]]); const w = withAt(pl, sn); C.approve(pl, [ids[10]]);
-  eq(C.undoReject(pl, w), []); eq(pl.rels[ids[0]].state, "REJECTED"); C.validate(pl);
+  const why = {}; eq(C.undoReject(pl, w, why), []); eq(why.full, [ids[0]], "reported as left out for lack of room"); eq(pl.rels[ids[0]].state, "REJECTED"); C.validate(pl);
+});
+T("FB-029", "a song changed since the rejection isn't reported as left out for lack of room", () => {
+  const pl = P(); const ids = pend(pl, 380, 2); const sn = snap(pl, [ids[0]]); tick(); C.reject(pl, [ids[0]]); const w = withAt(pl, sn);
+  tick(); C.restore(pl, ids[0], "PENDING"); const why = {}; eq(C.undoReject(pl, w, why), []); eq(why.full, []);
 });
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

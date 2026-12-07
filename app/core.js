@@ -157,11 +157,12 @@ function setRejectReason(pl, ids, fb = {}, o = {}) {
 /* the notification's undo arrow (FB-029): puts back exactly what one rejection changed. snap holds each song as it was just
    before it (state, origin, must-include, restoredAt, place) and the stamp the rejection left; a song changed since is left alone,
    and a removed song that no longer fits (the playlist filled up meanwhile) stays rejected. One "undo" entry in the history */
-function undoReject(pl, snap) {
-  const done = [];
+/* why (optional): its "full" gets the songs left in Rejected because the playlist has no room for them */
+function undoReject(pl, snap, why) {
+  const done = []; if (why) why.full = [];
   for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) {
     const r = pl.rels[x.id]; if (!r || r.state !== S.R || r.changedAt !== x.at) continue;
-    if (x.state === S.A) { if (counts(pl).available < 1) continue; r.state = S.A; pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); }
+    if (x.state === S.A) { if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; } r.state = S.A; pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); }
     else if (x.state === S.P) r.state = S.P; else continue;
     if (x.origin) r.origin = x.origin; else delete r.origin; r.mandatory = !!x.mandatory;
     if (x.restoredAt) r.restoredAt = x.restoredAt; else delete r.restoredAt;

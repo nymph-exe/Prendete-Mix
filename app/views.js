@@ -629,8 +629,12 @@ function rejectFlow(id, ids, after, anim, removed) {
 const removeFlow = (id, ids, after) => rejectFlow(id, ids, after, null, true);
 /* the undo arrow: puts back exactly what that rejection changed, for the songs it still holds; says what actually happened */
 async function undoReject(id, done) {
-  const got = await act(() => mutate(id, p => Core.undoReject(p, done))); if (got === undefined) return; render();
-  const n = done.length; toast(got.length === n ? "Undone." : !got.length ? `Nothing to undo: ${n === 1 ? "that song was" : "those songs were"} restored or changed since.` : `Undone for ${got.length} of ${n}. The others were restored or changed since.`);
+  const why = {}; const got = await act(() => mutate(id, p => Core.undoReject(p, done, why))); if (got === undefined) return; render();
+  const n = done.length, full = (why.full || []).length, other = n - got.length - full;
+  const lead = got.length === n ? "Undone." : !got.length ? "Nothing to undo:" : `Undone for ${got.length} of ${n}.`;
+  const parts = [full ? `the playlist is full, so ${full === n ? (n === 1 ? "the song stays" : "they stay") : `${full} ${full === 1 ? "stays" : "stay"}`} in Rejected` : "",
+    other ? `${other === n ? (n === 1 ? "that song was" : "those songs were") : `${other} ${other === 1 ? "was" : "were"}`} restored or changed since` : ""].filter(Boolean);
+  toast(got.length === n ? lead : `${lead} ${parts.join("; ").replace(/^./, c => got.length ? c.toUpperCase() : c)}.`);
 }
 function reasonNote(id, done, removed) {
   const ids = done.map(x => x.id), at = Object.fromEntries(done.map(x => [x.id, x.at])), n = ids.length, t = getTrack(ids[0]), nm = `“${t ? t.t : "this song"}”`;

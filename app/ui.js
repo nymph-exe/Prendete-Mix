@@ -41,6 +41,10 @@ let toastT = 0;
    would cover Settings) */
 function placeNotes() { let b = 0; for (const e of document.querySelectorAll("header.top, .tabsbar")) { const r = e.getBoundingClientRect(); if (r.bottom > 0 && r.top < 80) b = Math.max(b, r.bottom); }
   $("#notes").style.top = b > 0 ? Math.round(b + 6) + "px" : ""; }
+/* and again whenever the page scrolls or resizes while a note shows: the tab bar can stick under a note that appeared before it did */
+let notesRaf = 0;
+const notesFollow = () => { if (notesRaf || ($("#rjnote").hidden && $("#toast").hidden)) return; notesRaf = requestAnimationFrame(() => { notesRaf = 0; placeNotes(); }); };
+addEventListener("scroll", notesFollow, { passive: true }); addEventListener("resize", notesFollow);
 function toast(msg, ms = 4200) {
   placeNotes(); const t = $("#toast"); t.replaceChildren(h("span", { text: msg }));
   t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms);
@@ -188,7 +192,7 @@ const note = { t: 0, left: 0, from: 0, hover: false, focus: false };
 function noteRun(ms) { clearTimeout(note.t); note.left = ms; note.from = Date.now(); note.t = setTimeout(noteFade, ms); }
 function noteFade() { const n = $("#rjnote"); if (n.hidden) return; if (matchMedia("(prefers-reduced-motion: reduce)").matches) return noteHide();
   n.classList.add("fade"); note.t = setTimeout(noteHide, NOTE_FADE); }
-function noteHide() { clearTimeout(note.t); note.hover = note.focus = false; const n = $("#rjnote"); n.hidden = true; n.classList.remove("fade"); n.replaceChildren(); }
+function noteHide() { clearTimeout(note.t); note.hover = note.focus = false; const n = $("#rjnote"); n.hidden = true; n.classList.remove("fade"); n.replaceChildren(); $("#rjsay").textContent = ""; }
 /* held while hovered or focused (a fade already under way stops too); let go, it gets the time it had left, at least 2 s */
 function noteHold() {
   const n = $("#rjnote"); if (n.hidden) return;
@@ -201,12 +205,13 @@ function rejectNote(text, onWhy, onUndo) {
   const hold = b => { b.addEventListener("pointerenter", () => { note.hover = true; noteHold(); }); b.addEventListener("pointerleave", () => { note.hover = false; noteHold(); });
     b.addEventListener("focus", () => { note.focus = true; noteHold(); }); b.addEventListener("blur", () => { note.focus = false; noteHold(); }); return b; };
   /* the menu opens from a note that then goes away: focus waits on the page, so closing the menu doesn't drop it to nowhere */
-  const tw = hold(h("button", { class: "tuw", type: "button", onclick: () => { const v = $("#view"); v.setAttribute("tabindex", "-1"); v.focus({ preventScroll: true }); noteHide(); onWhy(); } }, "Tell Us Why."));
+  const toPage = () => { const v = $("#view"); v.setAttribute("tabindex", "-1"); v.focus({ preventScroll: true }); };
+  const tw = hold(h("button", { class: "tuw", type: "button", onclick: () => { toPage(); noteHide(); onWhy(); } }, "Tell Us Why."));
   const kids = [h("span", { text: text + ", " }), tw];
-  if (onUndo) { const u = hold(h("button", { class: "rjundo", type: "button", "aria-label": "Undo", title: "Undo", onclick: () => { noteHide(); onUndo(); } })); u.innerHTML = I("undo"); kids.push(u); }
+  if (onUndo) { const u = hold(h("button", { class: "rjundo", type: "button", "aria-label": "Undo", title: "Undo", onclick: () => { toPage(); noteHide(); onUndo(); } })); u.innerHTML = I("undo"); kids.push(u); }
   placeNotes(); n.classList.remove("fade"); n.replaceChildren(...kids); n.hidden = false; noteRun(NOTE_MS);
   /* announced from a region that is always there (a region that appears with its text may not be read out) */
-  const say = $("#rjsay"); say.textContent = ""; setTimeout(() => { say.textContent = `${text}. Tell Us Why and Undo are in the note.`; }, 50);
+  const say = $("#rjsay"); say.textContent = ""; setTimeout(() => { if (!n.hidden) say.textContent = `${text}. Tell Us Why and Undo are in the note.`; }, 50);
 }
 
 /* ---------- rows ---------- */

@@ -74,5 +74,45 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     if (await clash()) bad.push([w, "scrolled"]); await page.click("#rjnote .rjundo"); await wait(400); await page.evaluate(() => window.scrollTo(0, 0));
   }
   say("at 320, 360, 375 and 390 px the note's controls never cover the header's or tab bar's buttons", bad.length === 0, bad);
+
+  /* the note appears part-way down (header gone, tab bar not yet stuck), then the page keeps scrolling or goes back up: it moves
+     with them, so the tab bar's and header's buttons stay free; a real tap on the Rejected tab opens it */
+  const bad2 = [];
+  for (const w of [360, 390]) {
+    await page.setViewportSize({ width: w, height: 760 }); await go("#/p/" + encodeURIComponent(id) + "/playlist");
+    for (const y0 of [60, 120, 200, 300]) {
+      await page.evaluate(y => window.scrollTo(0, y), y0); await wait(100);
+      await page.evaluate(([id, k]) => removeFlow(id, [k]), [id, k(2)]); await page.waitForSelector("#rjnote:not([hidden])");
+      for (const y of [y0 + 150, y0 + 400, 900, 0]) { await page.evaluate(y => window.scrollTo(0, y), y); await wait(120); if (await clash()) bad2.push([w, y0, y]); }
+      await page.click("#rjnote .rjundo"); await wait(400);
+    }
+  }
+  say("a note that appeared before the tab bar stuck moves with it when the page scrolls on, or back up", bad2.length === 0, bad2);
+  await page.setViewportSize({ width: 390, height: 760 }); await go("#/p/" + encodeURIComponent(id) + "/playlist"); await page.evaluate(() => window.scrollTo(0, 200)); await wait(100);
+  await page.evaluate(([id, k]) => removeFlow(id, [k]), [id, k(2)]); await page.waitForSelector("#rjnote:not([hidden])"); await page.evaluate(() => window.scrollTo(0, 900)); await wait(150);
+  const tabBtn = await page.evaluate(() => { const b = [...document.querySelectorAll(".tabsbar button, .tabsbar a")].find(x => /Rejected/.test(x.textContent)); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  if (tabBtn) { await page.mouse.click(tabBtn.x, tabBtn.y); await wait(400); }
+  const tapped = await page.evaluate(([id, k]) => ({ hash: location.hash, state: S.pls.get(id).rels[k].state }), [id, k(2)]);
+  say("a real tap on the Rejected tab opens it (it doesn't hit the note)", !!tabBtn && /rejected/i.test(tapped.hash) && tapped.state === "REJECTED", { tabBtn, tapped });
+  await page.evaluate(([id, k]) => mutate(id, p => Core.restore(p, k, "APPROVED")), [id, k(2)]); await page.evaluate(() => window.scrollTo(0, 0));
+
+  /* the undo arrow: focus stays on the page, the screen-reader text goes with the note, and no outline frames the whole page */
+  await go("#/p/" + encodeURIComponent(id) + "/playlist");
+  await page.evaluate(([id, k]) => removeFlow(id, [k]), [id, k(3)]); await page.waitForSelector("#rjnote:not([hidden])"); await page.focus("#rjnote .rjundo"); await page.keyboard.press("Enter"); await wait(400);
+  const fu = await page.evaluate(() => { const a = document.activeElement; return { id: a && a.id, outline: a ? getComputedStyle(a).outlineStyle : "", say: document.querySelector("#rjsay").textContent }; });
+  say("after the undo arrow, focus is on the page, without an outline round it, and the announcement is gone", fu.id === "view" && fu.outline === "none" && fu.say === "", fu);
+
+  /* toasts don't catch taps meant for what's under them */
+  const tp = await page.evaluate(() => { toast("Saved."); return getComputedStyle(document.querySelector("#toast")).pointerEvents; });
+  say("a toast lets taps through to the page under it", tp === "none", tp);
+
+  /* undo when the playlist filled up meanwhile: says the playlist is full, not that the song was restored */
+  await page.evaluate(id => mutate(id, p => { const extra = p.order.slice(10); if (extra.length) Core.reject(p, extra); Core.setCapacity(p, 10); }), id); await wait(200);
+  const [gone, wait1] = await page.evaluate(id => { const p = S.pls.get(id); return [p.order[1], Object.keys(p.rels).find(x => p.rels[x].state === "PENDING")]; }, id);
+  await page.evaluate(([id, k]) => removeFlow(id, [k]), [id, gone]); await page.waitForSelector("#rjnote:not([hidden])");
+  await page.evaluate(([id, k]) => mutate(id, p => Core.approve(p, [k])), [id, wait1]); const cap = await page.evaluate(id => Core.counts(S.pls.get(id)), id);
+  await page.click("#rjnote .rjundo"); await wait(500);
+  const t3 = await page.textContent("#toast"), rg = await rel(gone);
+  say("undo into a full playlist says it's full and the song stays in Rejected", /playlist is full/.test(t3) && !/restored or changed/.test(t3) && rg.state === "REJECTED", { t3, rg, cap, wait1 });
   console.log(out.join("\n")); console.log(errs.length ? errs.slice(0, 5).join("\n") : "no errors"); await browser.close();
 })();
