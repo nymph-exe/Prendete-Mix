@@ -250,7 +250,8 @@ async function restoreBackup(file) {
   const have = new Set((Array.isArray(data.tracks) ? data.tracks : []).map(t => t && t.id)), gone = new Set();
   for (const p of data.playlists) for (const k of Object.keys(p.rels || {})) if (!have.has(k) && !S.tr.has(k)) gone.add(k);
   const warn = gone.size ? ` ${plural(gone.size, "song")} in it ${gone.size === 1 ? "has" : "have"} no details saved and won't show up.` : "";
-  /* assessment rounds are records of what was rated: the backup's are added, and none in this browser is removed */
+  /* assessment rounds are records of what was rated: the backup's are added, and none in this browser is removed (v2 rounds still being
+     rated are kept sealed, as they were saved) */
   const rounds = (Array.isArray(data.assess) ? data.assess : []).map(x => { try { return typeof Assess !== "undefined" ? Assess.unseal(x) : null; } catch { return null; } }).filter(x => typeof Assess !== "undefined" && Assess.isRound(x));
   const mine = typeof asAll === "function" ? await asAll().catch(() => []) : []; const addR = rounds.filter(x => !mine.some(y => y.id === x.id));
   const rTxt = mine.length || addR.length ? ` Assessment rounds are kept${addR.length ? `, and ${plural(addR.length, "round")} from the backup ${addR.length === 1 ? "is" : "are"} added` : ""}.` : "";
@@ -261,7 +262,7 @@ async function restoreBackup(file) {
   const meta = Object.assign(fixMeta(data.meta), { ai: S.meta.ai, keys: S.meta.keys, order: data.playlists.map(p => p.id), bansV2: 1 });
   const ops = [...S.pls.keys()].map(k => ({ store: "kv", key: "pl:" + k, del: true })).concat([...S.snaps.keys()].map(k => ({ store: "kv", key: "snap:" + k, del: true })),
     data.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), data.snaps.map(([k, v]) => ({ store: "kv", key: "snap:" + k, value: v })), data.tracks.map(t => ({ store: "tracks", value: t })), [{ store: "kv", key: "meta", value: meta }],
-    addR.map(x => ({ store: "kv", key: "assess:" + x.id, value: x })), addR.length ? [{ store: "kv", key: "assess:index", value: mine.map(x => x.id).concat(addR.map(x => x.id)) }] : []);
+    addR.map(x => ({ store: "kv", key: "assess:" + x.id, value: Assess.stored ? Assess.stored(x) : x })), addR.length ? [{ store: "kv", key: "assess:index", value: mine.map(x => x.id).concat(addR.map(x => x.id)) }] : []);
   /* under the settings lock, so a settings save in another tab lands before the restore or after it, never in between */
   const write = () => DB.tx(ops);
   try { await (navigator.locks && navigator.locks.request ? navigator.locks.request("mixer-meta", write) : write()); } catch (e) { return toast(e.message || "Couldn't restore. Nothing changed."); }
