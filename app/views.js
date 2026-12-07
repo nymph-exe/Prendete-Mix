@@ -23,7 +23,7 @@ function render(nav) {
   if (r.v !== "assess" && typeof asLeave === "function") asLeave(); /* the assessment's own sample stops when you leave it */
   v.replaceChildren();
   if (r.v === "new") vNew(v); else if (r.v === "settings") vSettings(v); else if (r.v === "assess") vAssess(v, r); else if (r.v === "pl") vPlaylist(v, r); else vHome(v);
-  scrollTo(0, y); markRows();
+  scrollTo(0, y); markRows(); notesWatch();
 }
 function refresh(id) { const r = S.route; if (r.v === "home") return render(); if (r.v === "pl" && r.id === id) { if (r.tab === "settings") return updateHead(id); render(); } }
 function setTop(title, sub, back) {
@@ -631,7 +631,7 @@ const removeFlow = (id, ids, after) => rejectFlow(id, ids, after, null, true);
 async function undoReject(id, done) {
   const why = {}; const got = await act(() => mutate(id, p => Core.undoReject(p, done, why))); if (got === undefined) return; render();
   const n = done.length, full = (why.full || []).length, other = n - got.length - full;
-  const lead = got.length === n ? "Undone." : !got.length ? "Nothing to undo:" : `Undone for ${got.length} of ${n}.`;
+  const lead = got.length === n ? "Undone." : !got.length ? (full === n ? "Couldn't undo:" : "Nothing to undo:") : `Undone for ${got.length} of ${n}.`;
   const parts = [full ? `the playlist is full, so ${full === n ? (n === 1 ? "the song stays" : "they stay") : `${full} ${full === 1 ? "stays" : "stay"}`} in Rejected` : "",
     other ? `${other === n ? (n === 1 ? "that song was" : "those songs were") : `${other} ${other === 1 ? "was" : "were"}`} restored or changed since` : ""].filter(Boolean);
   toast(got.length === n ? lead : `${lead} ${parts.join("; ").replace(/^./, c => got.length ? c.toUpperCase() : c)}.`);

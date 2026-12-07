@@ -113,6 +113,16 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   await page.evaluate(([id, k]) => mutate(id, p => Core.approve(p, [k])), [id, wait1]); const cap = await page.evaluate(id => Core.counts(S.pls.get(id)), id);
   await page.click("#rjnote .rjundo"); await wait(500);
   const t3 = await page.textContent("#toast"), rg = await rel(gone);
-  say("undo into a full playlist says it's full and the song stays in Rejected", /playlist is full/.test(t3) && !/restored or changed/.test(t3) && rg.state === "REJECTED", { t3, rg, cap, wait1 });
+  say("undo into a full playlist says it couldn't, because the playlist is full, and the song stays in Rejected", /^Couldn't undo: the playlist is full/.test(t3.trim()) && !/restored or changed/.test(t3) && rg.state === "REJECTED", { t3, rg, cap, wait1 });
+
+  /* the page's layout moves under a showing note without any scrolling (a box above the tab bar closes): the note moves too */
+  await page.setViewportSize({ width: 390, height: 760 }); await go("#/p/" + encodeURIComponent(id) + "/playlist"); await page.evaluate(() => window.scrollTo(0, 0)); await wait(150);
+  const [g2] = await page.evaluate(id => [S.pls.get(id).order[0]], id);
+  await page.evaluate(([id, k]) => removeFlow(id, [k]), [id, g2]); await page.waitForSelector("#rjnote:not([hidden])");
+  /* everything between the header and the tab bar goes away, as a closed box would */
+  const moved = await page.evaluate(() => { const tb = document.querySelector(".tabsbar"); if (!tb) return null; const top0 = tb.getBoundingClientRect().top; let e = tb;
+    while (e && e.id !== "view") { for (let p = e.previousElementSibling; p; p = p.previousElementSibling) p.style.display = "none"; e = e.parentElement; } return [Math.round(top0), Math.round(tb.getBoundingClientRect().top)]; });
+  await wait(250); const c2 = moved ? await clash() : null; await page.click("#rjnote .rjundo"); await wait(300);
+  say("a note stays clear of the tab bar when the layout above it changes without scrolling", !!moved && moved[1] < moved[0] && c2 === false, { moved, c2 });
   console.log(out.join("\n")); console.log(errs.length ? errs.slice(0, 5).join("\n") : "no errors"); await browser.close();
 })();

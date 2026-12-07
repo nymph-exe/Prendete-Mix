@@ -39,15 +39,22 @@ const spLink = t => t.spl || (t.f && t.f.sp) || "https://open.spotify.com/search
 let toastT = 0;
 /* notes sit just under the header and a tab bar stuck at the top, never over their buttons (on a narrow phone the undo arrow
    would cover Settings) */
-function placeNotes() { let b = 0; for (const e of document.querySelectorAll("header.top, .tabsbar")) { const r = e.getBoundingClientRect(); if (r.bottom > 0 && r.top < 80) b = Math.max(b, r.bottom); }
-  $("#notes").style.top = b > 0 ? Math.round(b + 6) + "px" : ""; }
+function placeNotes() { const box = $("#notes"), h = Math.max(box.offsetHeight || 0, 48); let t = 12;
+  /* from the top down: wherever a bar would be under the notes, they move to just below it */
+  const bars = [...document.querySelectorAll("header.top, .tabsbar")].map(e => e.getBoundingClientRect()).filter(r => r.height && r.bottom > 0).sort((a, b) => a.top - b.top);
+  for (const r of bars) if (r.top < t + h + 6 && r.bottom > t - 6) t = r.bottom + 6;
+  box.style.top = t > 12 ? Math.round(t) + "px" : ""; }
 /* and again whenever the page scrolls or resizes while a note shows: the tab bar can stick under a note that appeared before it did */
 let notesRaf = 0;
 const notesFollow = () => { if (notesRaf || ($("#rjnote").hidden && $("#toast").hidden)) return; notesRaf = requestAnimationFrame(() => { notesRaf = 0; placeNotes(); }); };
 addEventListener("scroll", notesFollow, { passive: true }); addEventListener("resize", notesFollow);
+/* and when the page's own layout moves without scrolling (a box above the tab bar closes, a screen is redrawn) */
+let notesRO = null; function notesWatch() { notesFollow(); const v = $("#view"); if (notesRO || !v) return; notesRO = true;
+  if (typeof ResizeObserver === "function") new ResizeObserver(notesFollow).observe(v);
+  if (typeof MutationObserver === "function") new MutationObserver(notesFollow).observe(v, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] }); }
 function toast(msg, ms = 4200) {
-  placeNotes(); const t = $("#toast"); t.replaceChildren(h("span", { text: msg }));
-  t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms);
+  const t = $("#toast"); t.replaceChildren(h("span", { text: msg }));
+  t.hidden = false; placeNotes(); clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms);
 }
 const langName = t => (t && t.lang && t.lang.src === "lyrics" && t.lang.langs.length ? t.lang.langs.map(l => (Catalog.LANG_NAMES || {})[l] || l).join(" + ") : t && t.lang && t.lang.src === "instrumental" ? "Instrumental" : "");
 function hue(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
@@ -209,7 +216,7 @@ function rejectNote(text, onWhy, onUndo) {
   const tw = hold(h("button", { class: "tuw", type: "button", onclick: () => { toPage(); noteHide(); onWhy(); } }, "Tell Us Why."));
   const kids = [h("span", { text: text + ", " }), tw];
   if (onUndo) { const u = hold(h("button", { class: "rjundo", type: "button", "aria-label": "Undo", title: "Undo", onclick: () => { toPage(); noteHide(); onUndo(); } })); u.innerHTML = I("undo"); kids.push(u); }
-  placeNotes(); n.classList.remove("fade"); n.replaceChildren(...kids); n.hidden = false; noteRun(NOTE_MS);
+  n.classList.remove("fade"); n.replaceChildren(...kids); n.hidden = false; placeNotes(); noteRun(NOTE_MS);
   /* announced from a region that is always there (a region that appears with its text may not be read out) */
   const say = $("#rjsay"); say.textContent = ""; setTimeout(() => { if (!n.hidden) say.textContent = `${text}. Tell Us Why and Undo are in the note.`; }, 50);
 }
