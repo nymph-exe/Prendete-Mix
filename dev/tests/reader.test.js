@@ -51,6 +51,12 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
     [songs("힙합 - 신나는 노래"), songs("シティポップ - 夏の夜に聴きたい曲"), songs("راب - أغاني حماسية")], [[], [], []]);
   eq("…and those genres are still read as genres", [R.read("힙합 - 신나는 노래").traits.keywords, R.read("シティポップ - 夏の夜に聴きたい曲").traits.keywords], [["hip hop"], ["city pop"]]);
   eq("a title that contains a genre word stays whole: ロックンロール・ウィドウ - 山口百恵", songs("ロックンロール・ウィドウ - 山口百恵"), [["ロックンロール・ウィドウ", "山口百恵"]]);
+  eq("capitalised Cyrillic genre and description is a request too: Рэп - Для тренировки, Рок - Для дороги",
+    [songs("Рэп - Для тренировки"), R.read("Рэп - Для тренировки").traits.keywords, songs("Рок - Для дороги")], [[], ["hip hop"], []]);
+  eq("titles keep their own words: Рок-н-ролл мёртв - Аквариум, Feliz Navidad - José Feliciano, 인디언 인형처럼 - 나미",
+    [songs("Рок-н-ролл мёртв - Аквариум"), songs("navidad: Feliz Navidad - José Feliciano"), songs("인디언 인형처럼 - 나미")], [[["Рок-н-ролл мёртв", "Аквариум"]], [["Feliz Navidad", "José Feliciano"]], [["인디언 인형처럼", "나미"]]]);
+  eq("a pair with no capitals in a caseless script is only tentative, and a Latin-capital pair isn't",
+    [R.read("雨の日 - しっとり").references.map(x => !!x.tentative), R.read("좋은 날 - 아이유").references.map(x => !!x.tentative), R.read("Кино - Группа крови").references.map(x => !!x.tentative)], [[true], [true], [false]]);
   eq("a genre word inside another word isn't that genre (урок, ロックンロール)", [R.read("урок музыки").traits.keywords, R.read("ロックンロール・ウィドウ - 山口百恵").traits.keywords], [[], []]); }
 { const k = t => R.read(t).traits.keywords;
   eq("Vietnamese genres typed with or without marks (đ folds to d)", [k("nhạc đỏ và nhạc vàng").sort(), k("nhac do va nhac vang").sort()], [["nhạc vàng", "nhạc đỏ"], ["nhạc vàng", "nhạc đỏ"]]); }

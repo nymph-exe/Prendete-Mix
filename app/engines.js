@@ -1436,7 +1436,7 @@ const AI = {
 /* ---------- AI answers are untrusted: keep only the shapes the app expects ---------- */
 const arr = x => (Array.isArray(x) ? x : []);
 const str = x => (typeof x === "string" ? x : typeof x === "number" ? String(x) : "").trim().slice(0, 300);
-const songsOf = x => arr(x).filter(it => it && typeof it === "object").map(it => Object.assign({ title: str(it.title), artist: str(it.artist), why: str(it.why) }, it.either === true ? { either: true } : {}, it.free === true ? { free: true } : {})).filter(it => it.title);
+const songsOf = x => arr(x).filter(it => it && typeof it === "object").map(it => Object.assign({ title: str(it.title), artist: str(it.artist), why: str(it.why) }, it.either === true ? { either: true } : {}, it.free === true ? { free: true } : {}, it.tentative === true ? { tentative: true } : {})).filter(it => it.title);
 const namesOf = x => (typeof x === "string" ? x.split(/\s*,\s*/) : arr(x)).map(n => (n && typeof n === "object" ? str(n.name) : str(n))).filter(Boolean);
 function cleanReading(j) {
   j = j && typeof j === "object" ? j : {}; const t = j.traits && typeof j.traits === "object" ? j.traits : {};
@@ -1470,7 +1470,9 @@ async function applyReading(j, st, o = {}) {
   const say = o.say || (() => {}), d = st.dir, missing = [], unchecked = [], strict = !!j.verifyNames;
   d.exclude = d.exclude || { artists: [], songs: [] }; d.form = d.form || {};
   const look = async (it, into) => { if (!it || !it.title) return; say(`Looking up ${it.title}…`); const label = it.artist ? `${it.title} — ${it.artist}` : it.title;
-    let t = null; try { t = it.artist ? await Cat.resolve(it.title, it.artist) : null; if (!t && it.either) t = await Cat.resolve(it.artist, it.title); if (!t && it.free) t = await freeFind(it.title); } catch { unchecked.push(label); return; } if (!t) { missing.push(label); return; }
+    let t = null; try { t = it.artist ? await Cat.resolve(it.title, it.artist) : null; if (!t && it.either) t = await Cat.resolve(it.artist, it.title); if (!t && it.free) t = await freeFind(it.title); } catch { if (!it.tentative) unchecked.push(label); return; }
+    /* a tentative pair ("雨の日 - しっとり" may be a request, not a song) that the catalog doesn't know is dropped without a word */
+    if (!t) { if (!it.tentative) missing.push(label); return; }
     if (o.keep) o.keep(t); if (![d.refs, st.must, d.exclude.songs].some(a => a.includes(t.id))) into.push(t.id); };
   for (const it of (j.include || []).slice(0, 40)) await look(it, st.must);
   for (const it of (j.references || []).slice(0, 20)) await look(it, d.refs);

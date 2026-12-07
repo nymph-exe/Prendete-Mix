@@ -39,8 +39,11 @@ KEY_SHARDS = 512
 # any title containing live, acoustic, instrumental, demo, extended or unplugged.)
 VER = re.compile(r"\b(re-?mix(ed)?|rmx|sped[ -]?up|speed[ -]?up|slowed|karaoke|a ?cap+el+a|8d)\b", re.I)
 VER_DECOR = re.compile(r"\b(live|en vivo|ao vivo|acoustic|ac[uú]stic[oa]|unplugged|instrumental|demo|extended)\b", re.I)
-def decoration(t):  # the bracketed parts (full-width too) and the " - …" tail (en and em dashes too), where versions are written
-    parts = re.findall(r"[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]", t); d = re.search(r"\s+[-–—]\s+(.*)$", re.sub(r"[\(\[（［【][^\)\]）］】]*[\)\]）］】]", " ", t))
+def decoration(t):  # as Core's decoration: brackets (full-width too), a ～x～ / -x- / open-bracket tail, and a dash tail
+    parts = re.findall(r"[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]", t); bare = re.sub(r"[\(\[（［【][^\)\]）］】]*[\)\]）］】]", " ", t)
+    m = re.search(r"\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【]([^\)\]）］】]*)$", bare)
+    if m: parts.append(m.group(1) or m.group(2) or m.group(3) or ""); bare = bare[:m.start()] + " "
+    d = re.search(r"\s+[-–—]\s+(.*)$", bare)
     return " | ".join(parts + ([d.group(1)] if d else []))
 def is_version(t): return bool(VER.search(t) or VER_DECOR.search(decoration(t)))
 FOLD = {"ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"}

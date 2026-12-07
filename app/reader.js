@@ -121,11 +121,12 @@ function findGenres(low, cls) {
 }
 /* "ULTIMATE RAGE - HUSSVRX, 222.222t, WGSU - 8deuceee7, BigWan and Pégale Papá - Los Plebeyos, Celso Piña":
    between two dashes, the last name is the next song's title and the ones before it are the previous song's artists */
-function dashSongs(raw) {
+/* found on the text as typed (titles keep their own words); tr translates a side to see whether it is only genre or language words */
+function dashSongs(raw, tr) {
   /* one song per line when the list is pasted line by line; otherwise read the dashes in one go */
   const lines = []; let pos = 0; for (const line of raw.split("\n")) { lines.push([pos, line]); pos += line.length + 1; }
   const full = lines.filter(([, l]) => l.trim()); const LINE = full.length >= 2 && full.some(([, l]) => /\s[-–—]\s/.test(l));
-  const songs = LINE ? full.flatMap(([o, l]) => inlineSongs(l, o)) : inlineSongs(raw, 0);
+  const songs = LINE ? full.flatMap(([o, l]) => inlineSongs(l, o, tr)) : inlineSongs(raw, 0, tr);
   if (LINE) for (const [o, line] of full) { if (songs.some(x => x.s < o + line.length && x.e > o)) continue;
     const q = line.trim().replace(/^(?:and|y|&|plus|also|tambi[eé]n)\s+/i, "").trim(); const words = q.split(/\s+/);
     if (words.length > 10 || /\b(songs?|music|playlist|canciones|m[uú]sica|like|want|make|para|for|with|con|please|por favor)\b/i.test(q)) continue;
@@ -135,7 +136,7 @@ function dashSongs(raw) {
 }
 /* "ULTIMATE RAGE - HUSSVRX, 222.222t, WGSU - 8deuceee7, BigWan and Pégale Papá - Los Plebeyos, Celso Piña":
    between two dashes, the last name is the next song's title and the ones before it are the previous song's artists */
-function inlineSongs(raw, base) {
+function inlineSongs(raw, base, tr) {
   const cuts = []; const re = /\s+[-–—]\s+/g; let m; while ((m = re.exec(raw))) cuts.push([m.index, m.index + m[0].length]);
   if (!cuts.length || cuts.length > 25) return [];
   const segs = []; let st = 0; for (const [a, b] of cuts) { segs.push([st, a]); st = b; } segs.push([st, raw.length]);
@@ -146,9 +147,12 @@ function inlineSongs(raw, base) {
   const txt = ([u, v]) => raw.slice(u, v).trim();
   const okName = n => n && n.length <= 60 && n.split(/\s+/).length <= 8 && !/^\d{2,4}s?$/.test(n) && !/\b(songs?|music|playlist|canciones|m(u|ú)sica|tracks|vibes)\b/i.test(n)
     && !/노래|음악|曲|歌|音楽|音乐|песн|музык|أغان|أغني|موسيق|गान|गीत|संगीत/i.test(n);
-  /* a capital, a digit or a symbol marks a name; scripts with no capitals (Hangul, kana, Han, Arabic…) count as marked too, but then
-     neither side may be a genre: "힙합 - 신나는 노래" reads "hip hop - …" here, a request, not a song */
+  /* a capital, a digit or a symbol marks a name. Scripts with no capitals (Hangul, kana, Han, Arabic…) can't show one, so a pair there
+     is only tentative: looked up, dropped quietly if the catalog has no such song, and its words still read as a request.
+     In any script but Latin, a side that is nothing but genre or language words is a request: "Рэп - Для тренировки",
+     "힙합 - 신나는 노래". Latin titles that are a genre's name stay songs ("Reggaeton - J Balvin"). */
   const capped = n => /[\p{Lu}\p{Lt}0-9$!.#&]/u.test(n), caseless = n => /\p{Lo}/u.test(n), genreish = n => { const k = gk(n); return k.length >= 2 && genreIndex().has(k); };
+  const genreSide = n => { if (!tr || !/[^\p{Script=Latin}\p{N}\p{P}\p{S}\s]/u.test(n)) return false; const t = tr(n).toLowerCase().trim(); return t !== n.toLowerCase().trim() && /^[a-z0-9 &'-]+$/.test(t); };
   const songs = [];
   for (let i = 0; i < segs.length - 1; i++) {
     const left = items(segs[i]); let tt = left[left.length - 1]; if (!tt) continue;
@@ -160,9 +164,11 @@ function inlineSongs(raw, base) {
     const tail = / (?:for|para|to|that|que|in the|in my|en mi|en el|but|pero|without|sin|except|excepto|menos|no|not)\b.*$/i.exec(lastA); if (tail && i + 1 === segs.length - 1) artists[artists.length - 1] = lastA.slice(0, tail.index).trim();
     artists = artists.filter(Boolean);
     if (!okName(t0) || !artists.length || !artists.every(okName)) continue;
-    if (!(capped(artists[0]) || capped(t0) || cuts.length >= 2)) { if (!(caseless(artists[0]) || caseless(t0)) || genreish(t0) || artists.some(genreish)) continue; }
+    if (genreSide(t0) || artists.some(genreSide)) continue;
+    const sure = capped(artists[0]) || capped(t0) || cuts.length >= 2;
+    if (!sure && (!(caseless(artists[0]) || caseless(t0)) || genreish(t0) || artists.some(genreish))) continue;
     const end = arts[arts.length - 1][1] - (tail && i + 1 === segs.length - 1 ? lastA.length - artists[artists.length - 1].length : 0);
-    songs.push({ title: t0, artist: artists[0], artists, s: base + tt[0], e: base + end });
+    songs.push(Object.assign({ title: t0, artist: artists[0], artists, s: base + tt[0], e: base + end }, sure ? {} : { tentative: true }));
   }
   return songs;
 }
@@ -174,15 +180,22 @@ function read(text) {
     [/\b(hip ?hop|rap) latino\b/g, "latin hip hop"], [/\b(hip ?hop|rap)(?= en espa(n|ñ)ol\b)/g, "latin hip hop"]];
   /* genre and language words in other scripts, in the English form the genre list uses ("日本のシティポップ" → "japanese city pop") */
   const FX = [[/シティ・?ポップ/g, " city pop "], [/アニソン|アニメソング/g, " anime "], [/ボカロ|ボーカロイド/g, " vocaloid "], [/ヒップホップ/g, " hip hop "], [/(?<![゠-ヿ])ジャズ(?![゠-ヿ])/g, " jazz "], [/(?<![゠-ヿ])ロック(?![゠-ヿ])/g, " rock "], [/演歌/g, " enka "], [/(?<![゠-ヿ])ポップ(?![゠-ヿ])/g, " pop "], [/日本語/g, " in japanese "], [/日本の?/g, " japanese "], [/洋楽/g, " western "], [/邦楽/g, " japanese "],
-    [/케이팝|케이 팝/g, " k-pop "], [/힙합/g, " hip hop "], [/발라드/g, " ballad "], [/트로트/g, " trot "], [/재즈/g, " jazz "], [/인디/g, " indie "], [/한국어/g, " in korean "], [/한국/g, " korean "],
+    [/케이팝|케이 팝/g, " k-pop "], [/힙합/g, " hip hop "], [/발라드/g, " ballad "], [/트로트/g, " trot "], [/재즈/g, " jazz "], [/인디(?![언아오])/g, " indie "], [/한국어/g, " in korean "], [/한국/g, " korean "],
     [/嘻哈|饒舌|说唱|說唱/g, " hip hop "], [/摇滚|搖滾/g, " rock "], [/爵士/g, " jazz "], [/民谣|民謠/g, " folk "], [/华语流行|華語流行|國語流行/g, " mandopop "], [/粤语|粵語/g, " cantopop "], [/中文|华语|華語/g, " in chinese "], [/流行/g, " pop "],
-    [/(?<![а-яё])(рэп|хип-?хоп)(а|е|ом|у)?(?![а-яё])/gi, " hip hop "], [/(?<![а-яё])рок(а|е|ом|у)?(?![а-яё])/gi, " rock "], [/(?<![а-яё])джаз(а|е|ом|у)?(?![а-яё])/gi, " jazz "], [/(?<![а-яё])поп(а|е|ом|у)?(?![а-яё])/gi, " pop "], [/на русском|русск\S*/gi, " in russian "],
+    [/(?<![а-яё])(рэп|хип-?хоп)(а|е|ом|у)?(?![а-яё])/gi, " hip hop "], [/(?<![а-яё])рок-?н-?ролл\S*/gi, " rock and roll "], [/(?<![а-яё])рок(а|е|ом|у)?(?![а-яё-])/gi, " rock "], [/(?<![а-яё])джаз(а|е|ом|у)?(?![а-яё])/gi, " jazz "], [/(?<![а-яё])поп(а|е|ом|у)?(?![а-яё])/gi, " pop "], [/на русском|русск\S*/gi, " in russian "],
     [/موسيقى عربية|عربي/g, " arabic pop "], [/(?<![؀-ۿ])(ال)?راب(?![؀-ۿ])/g, " hip hop "], [/बॉलीवुड/g, " bollywood "], [/हिंदी|हिन्दी/g, " in hindi "]];
   const esg = s0 => FX.reduce((s1, [re, to]) => s1.replace(re, to), ES_G.reduce((s1, [re, to]) => s1.replace(new RegExp(re.source, "gi"), to), s0)).replace(/  +/g, " ").trim();
   /* holiday music in any wording becomes the one genre name the catalog knows: "christmas music" */
-  const raw = esg(String(text || "")).replace(/\b(m[uú]sica|canciones|villancicos?|temas)\s+(de\s+)?(navidad(es)?|navide(n|ñ)[oa]s?)\b/gi, "christmas music")
+  /* "Title - Artist, Artist" lists, the way people paste songs, are found first on the text as typed, so a title keeps its own words
+     ("Рок-н-ролл мёртв" stays whole). Each song becomes a run of one private-use character that no translation touches, so its place
+     is found again afterwards; a tentative one (see inlineSongs) keeps its words for reading and gets one marker in front. */
+  const typed = String(text || ""), D0 = dashSongs(typed, esg); let held = typed;
+  for (let i = D0.length - 1; i >= 0; i--) { const d = D0[i], ch = String.fromCharCode(0xE000 + i); held = held.slice(0, d.s) + (d.tentative ? ch + held.slice(d.s, d.e) : ch.repeat(Math.max(1, d.e - d.s))) + held.slice(d.e); }
+  let raw = esg(held).replace(/\b(m[uú]sica|canciones|villancicos?|temas)\s+(de\s+)?(navidad(es)?|navide(n|ñ)[oa]s?)\b/gi, "christmas music")
     .replace(/\b(christmas|holiday|x-?mas)\s+(songs?|music|tunes|hits|carols|classics|playlist)\b/gi, (m, a, b) => (/^(hits|classics)$/i.test(b) ? "christmas music " + b : "christmas music")).replace(/\b(navidad(es)?|navide(n|ñ)[oa]s?|x-?mas)\b/gi, "christmas music").replace(/\b(la|una|las|pa la|pa' la)\s+disco(teca)?s?\b/gi, "$1 fiesta").replace(/\bdiscotecas?\b/gi, "fiesta"); /* "Title - Artist, Artist" lists, the way people paste songs: each title with its artists. Their words aren't styles ("ULTIMATE RAGE" is a song, not rage) */
-  const DASHED = dashSongs(raw); const rawT = DASHED.reduce((s1, d) => s1.slice(0, d.s) + " ".repeat(d.e - d.s) + s1.slice(d.e), raw);
+  const DASHED = D0.map((d, i) => { const ch = String.fromCharCode(0xE000 + i), s1 = raw.indexOf(ch); return s1 < 0 ? null : Object.assign({}, d, { s: s1, e: d.tentative ? s1 + 1 : raw.lastIndexOf(ch) + 1 }); }).filter(Boolean);
+  for (const d of DASHED) if (d.tentative) raw = raw.slice(0, d.s) + " " + raw.slice(d.e);
+  const rawT = DASHED.reduce((s1, d) => s1.slice(0, d.s) + " ".repeat(d.e - d.s) + s1.slice(d.e), raw);
   const low = deacc(rawT); const cls = clauses(low);
   const tr = { genres: [], moods: [], keywords: [], energy: "", tempo: "", bpm: null, era: null, languages: [], notLanguages: [], explicit: "any", versions: false, avoidHits: false, preferHits: false };
   const out = { name: "", summary: "", include: [], references: [], referenceArtists: [], excludeArtists: [], excludeSongs: [], traits: tr, verifyNames: true };
@@ -255,7 +268,7 @@ function read(text) {
   const qre = /["“”«»]([^"“”«»\n]{2,80})["“”«»](?:\s*(?:by|de|from|of|-|–|—)\s*([^,.;\n"“”]+?))?(?=\s*(?:[,.;\n!?)]|$| and | y | or | o | but | pero ))/g; const masked = raw.split("");
   while ((m = qre.exec(raw))) { const r = ctxRole(m.index); const item = { title: m[1].trim(), artist: (m[2] || "").trim() };
     push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", item); for (let k = m.index; k < m.index + m[0].length; k++) masked[k] = " "; }
-  for (const d of DASHED) { const r = ctxRole(d.s); push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", d.free ? { title: d.title, artist: "", free: true } : { title: d.title, artist: d.artist, artists: d.artists, either: true }); for (let k = d.s; k < d.e; k++) masked[k] = " "; }
+  for (const d of DASHED) { const r = ctxRole(d.s); push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", d.free ? { title: d.title, artist: "", free: true } : Object.assign({ title: d.title, artist: d.artist, artists: d.artists, either: true }, d.tentative ? { tentative: true } : {})); for (let k = d.s; k < d.e; k++) masked[k] = " "; }
   const rest = masked.join(""); const restLow = deacc(rest);
   const byre = /([\p{L}\d'’$!¡?¿&. ]{2,50}?)\s+by\s+([\p{L}\d'’$!&. ]{2,40}?)(?=\s*(?:[,.;\n!?]|$| and | or | but ))/gu;
   while ((m = byre.exec(rest))) { const t0 = m[1].replace(/^.*\b(?:like|such as|include|including|add|must have|has to have|no|not|without|sin|tipo|como|with)\s+/i, "").trim(); if (!t0 || lexiconWord(t0) || t0.split(/\s+/).length > 7) continue;

@@ -111,7 +111,7 @@ async function deletePlaylist(id) {
   const j = S.jobs.get(id); if (j) j.stop = true;
   const was = S.meta.order.slice(); S.meta.order = was.filter(x => x !== id);
   try { await saveMeta([{ store: "kv", key: "pl:" + id, del: true }, { store: "kv", key: "snap:" + id, del: true }]); }
-  catch (e) { S.meta.order.splice(0, S.meta.order.length, ...was); return toast(e.message || "Couldn't delete. Nothing changed."); }
+  catch (e) { if (!S.meta.order.includes(id)) S.meta.order.splice(Math.min(Math.max(was.indexOf(id), 0), S.meta.order.length), 0, id); return toast(e.message || "Couldn't delete. Nothing changed."); }
   S.pls.delete(id); S.snaps.delete(id); S.reports.delete(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
 }
 
@@ -386,11 +386,12 @@ async function heard(m) {
     const got = navigator.locks && navigator.locks.request ? await navigator.locks.request("mixer-meta", sync) : await sync(); if (!got) return;
     Catalog.SETTINGS.country = S.meta.country; Catalog.SETTINGS.lastfm = S.meta.keys.lastfm || null; spotifySetup();
     if ((S.route.v === "settings" || S.route.v === "home") && !typing()) render(); return; }
-  if (m.t === "del") { S.pls.delete(m.id); S.meta.order = S.meta.order.filter(x => x !== m.id); if ((S.route.v === "home" || (S.route.v === "pl" && S.route.id === m.id)) && !typing()) render(); return; }
+  /* a playlist added or deleted in another tab is that tab's saved change to the order, not this tab's: the baseline gets it too */
+  if (m.t === "del") { S.pls.delete(m.id); S.meta.order = S.meta.order.filter(x => x !== m.id); if (META_BASE && Array.isArray(META_BASE.order)) META_BASE.order = META_BASE.order.filter(x => x !== m.id); if ((S.route.v === "home" || (S.route.v === "pl" && S.route.id === m.id)) && !typing()) render(); return; }
   if (m.t === "pl") { const r = await DB.get("kv", "pl:" + m.id); if (!r.found || !r.value) return; let pl; try { pl = Core.checkShape(r.value); } catch { return; }
     const missing = Object.keys(pl.rels).filter(x => !S.tr.has(x));
     for (const x of missing) { const t = await DB.get("tracks", x); const ok = t.found && Core.checkTrack(t.value); if (ok) S.tr.set(ok.id, ok); }
-    S.pls.set(m.id, pl); if (!S.meta.order.includes(m.id)) S.meta.order.unshift(m.id);
+    S.pls.set(m.id, pl); if (!S.meta.order.includes(m.id)) S.meta.order.unshift(m.id); if (META_BASE && Array.isArray(META_BASE.order) && !META_BASE.order.includes(m.id)) META_BASE.order.unshift(m.id);
     if (!typing()) refresh(m.id); }
 }
 if (BC) BC.onmessage = e => { heard(e.data).catch(() => {}); };

@@ -75,8 +75,9 @@ const DB = (() => {
       t.oncomplete = () => res(); t.onerror = () => rej(new Core.OpError("SAVE", "Couldn't save the change" + (t.error && /quota/i.test(t.error.name) ? ": this browser is out of space." : ". Try again."))); t.onabort = t.onerror;
     });
   }
-  /* one record read and written back in the same transaction (with ops alongside), so no other tab's write can land in between,
-     with or without Web Locks; fn(stored) must not wait on anything. Resolves with what was written. */
+  /* one record read and written back in the same IndexedDB transaction (with ops alongside), so no other tab's write can land in
+     between, with or without Web Locks; fn(stored) must not wait on anything. Resolves with what was written. The localStorage
+     fallback can't promise that across tabs: there only the Web Lock keeps two tabs' saves apart. */
   function update(ops, store, key, fn) {
     if (mode === "ls") { let cur; try { const v = localStorage.getItem(LP + store + ":" + key); cur = v == null ? undefined : JSON.parse(v); } catch {}
       let next; try { next = fn(cur); } catch (e) { return Promise.reject(e); } return tx(ops.concat([{ store, key, value: next }])).then(() => next); }
@@ -112,14 +113,23 @@ function announce(m) { try { if (BC) BC.postMessage(m); } catch {} }
    depth; the same setting changed in both: the later wins. Changes made while a save is under way stay as unsaved changes. */
 let META_BASE = null; const metaCopy = m => JSON.parse(JSON.stringify(m === undefined ? null : m));
 function metaBase(m) { META_BASE = metaCopy(m); }
+/* A removal in the other tab beats an edit made inside the same thing here: a key removed there stays removed while this tab saves
+   its memo or a refreshed token; an artist un-banned there stays un-banned though this tab linked it. Something this tab replaced
+   whole (a new key, another Client ID, an artist banned again) is this tab's own and stays. */
+const metaName = x => (typeof x === "string" ? x.trim().toLowerCase() : x && typeof x === "object" && typeof x.name === "string" ? x.name.trim().toLowerCase() : null);
 function mergeMeta(base, mine, fresh) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), obj = x => !!x && typeof x === "object" && !Array.isArray(x);
   if (same(mine, base)) return metaCopy(fresh);
   if (Array.isArray(mine) && Array.isArray(base) && Array.isArray(fresh)) { const k = x => JSON.stringify(x), B = new Set(base.map(k)), M = new Set(mine.map(k)), F = new Set(fresh.map(k));
-    return fresh.filter(x => !M.has(k(x)) && !B.has(k(x))).concat(mine.filter(x => F.has(k(x)) || !B.has(k(x)))).map(metaCopy); }
+    const BN = new Set(base.map(metaName).filter(n => n != null)), FN = new Set(fresh.map(metaName).filter(n => n != null));
+    const goneThere = x => { const n = metaName(x); return n != null && BN.has(n) && !FN.has(n); }; /* its earlier form was removed there */
+    return fresh.filter(x => !M.has(k(x)) && !B.has(k(x))).concat(mine.filter(x => F.has(k(x)) || (!B.has(k(x)) && !goneThere(x)))).map(metaCopy); }
   if (obj(mine) && obj(base) && obj(fresh)) { const out = metaCopy(fresh);
+    const sameThing = (b, m) => obj(b) && obj(m) && ["key", "id", "name"].every(f => same(b[f], m[f]));
     for (const key of new Set([...Object.keys(mine), ...Object.keys(base)])) { if (same(mine[key], base[key])) continue;
-      if (!(key in mine)) delete out[key]; else out[key] = key in fresh && key in base ? mergeMeta(base[key], mine[key], fresh[key]) : metaCopy(mine[key]); }
+      if (!(key in mine)) { delete out[key]; continue; }
+      if (key in base && !(key in fresh) && sameThing(base[key], mine[key])) continue; /* removed there, only edited inside here */
+      out[key] = key in fresh && key in base ? mergeMeta(base[key], mine[key], fresh[key]) : metaCopy(mine[key]); }
     return out; }
   return metaCopy(mine);
 }
@@ -134,7 +144,9 @@ function saveMeta(extra = []) {
   const run = async () => {
     const mine = metaCopy(S.meta), base = META_BASE;
     const next = await DB.update(extra, "kv", "meta", stored => base && stored && typeof stored === "object" ? mergeMeta(base, mine, fixMeta(metaCopy(stored))) : mine);
-    adoptMeta(mergeMeta(mine, metaCopy(S.meta), next)); metaBase(next); announce({ t: "meta" });
+    /* in memory, the order lists only playlists this tab has (or is saving now): one another tab added shows up when its own message does */
+    const known = id => S.pls.has(id) || (mine.order || []).includes(id), here = Object.assign({}, next, { order: (next.order || []).filter(known) });
+    adoptMeta(mergeMeta(mine, metaCopy(S.meta), here)); metaBase(here); announce({ t: "meta" });
   };
   return typeof navigator !== "undefined" && navigator.locks && navigator.locks.request ? navigator.locks.request("mixer-meta", run) : run();
 }
