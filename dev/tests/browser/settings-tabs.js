@@ -54,7 +54,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   await settle(); await page.evaluate(() => { S.meta.ai = Object.assign({}, S.meta.ai, { zprov: { key: "k-test", memo: { m: 1 } } }); return saveMeta(); }); await settle();
   await Promise.all([page.evaluate(() => { const ai = Object.assign({}, S.meta.ai); delete ai.zprov; S.meta.ai = ai; return saveMeta(); }),
     p2.evaluate(() => { S.meta.ai.zprov = { key: "k-test2", memo: {} }; return saveMeta(); })]);
-  const rp = (await stored()).ai.zprov; say("a key replaced whole in one tab while the other removed the old one: the new key stays (either order)", !rp || rp.key === "k-test2", rp);
+  const rp = (await stored()).ai.zprov; say("a key replaced whole in one tab while the other removed the old one: the new key stays (either order)", !!rp && rp.key === "k-test2", rp);
   /* without Web Locks (older browsers): the read, merge and write is one transaction, so simultaneous saves still lose nothing */
   await settle(); for (const pg of [page, p2]) await pg.evaluate(() => Object.defineProperty(navigator, "locks", { get: () => undefined, configurable: true }));
   let lost2 = 0;

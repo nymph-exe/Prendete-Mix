@@ -63,7 +63,7 @@ function versionTags(t, query) { const s = String(t || "").toLowerCase(), deco =
    (a credit "with" comes in brackets, which are removed anyway). The song table's builder (dev/tools/lbsongs.py base) and its
    lookups (catalog.songBase) use the same rule */
 function baseTitle(t) {
-  return norm(String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜]([^～〜]+)[～〜]\s*$|\s+-(\S[^-]*\S)-\s*$/, " ").replace(/\s+[-–—]\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
+  return norm(String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ").replace(/\s+[-–—]\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }
 function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clean") ? m.exp : ""; }
 function sameRecording(a, b) {

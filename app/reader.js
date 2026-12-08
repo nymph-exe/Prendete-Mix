@@ -6,7 +6,9 @@
 const CUR = new Date().getFullYear();
 /* letters NFKD leaves whole are folded the way Core.fold folds them ("nhạc đỏ" reads as "nhac do") */
 const FOLD = { "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i" };
-const deacc = s => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[øßæœłđðþı]/g, c => FOLD[c]).replace(/[’`´]/g, "'");
+/* accents off one character at a time, and only where that keeps the length (Hangul and ligatures stay as they are): positions found
+   in folded text then point at the same place in the text as typed */
+const deacc = s => String(s || "").replace(/[\s\S]/gu, ch => { const d = ch.normalize("NFKD").replace(/[̀-ͯ]/g, ""); return d.length === ch.length ? d : ch; }).toLowerCase().replace(/[øßæœłđðþı]/g, c => FOLD[c]).replace(/[’`´]/g, "'");
 const NEG = /(?:^|\b)(anything but|everything but|all but|other than|apart from|aside from|lo que sea menos|cualquier cosa menos|todo menos|no|not|nothing|without|sin|nada|ni|never|nunca|avoid|avoiding|skip|except|excepto|excluding|minus|zero|don'?t|no quiero|hate|odio|evita|evitar|menos|ningun[oa]?|cero|less)\b[^,]*$/;
 const OK_AFTER = /^\s*(?:is|are|es|son|esta|estan|also|tambien|too)?\s*(?:fine|ok|okay|bien|vale|allowed|welcome|permitid[oa]s?|bienvenid[oa]s?)\b/;
 const GENRES = [
@@ -137,7 +139,8 @@ function dashSongs(raw, tr) {
 /* "ULTIMATE RAGE - HUSSVRX, 222.222t, WGSU - 8deuceee7, BigWan and Pégale Papá - Los Plebeyos, Celso Piña":
    between two dashes, the last name is the next song's title and the ones before it are the previous song's artists */
 function inlineSongs(raw, base, tr) {
-  const cuts = []; const re = /\s+[-–—]\s+/g; let m; while ((m = re.exec(raw))) cuts.push([m.index, m.index + m[0].length]);
+  const quoted = []; { const q = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|「[^」\n]*」|『[^』\n]*』/g; let x; while ((x = q.exec(raw))) quoted.push([x.index, x.index + x[0].length]); }
+  const cuts = []; const re = /\s+[-–—]\s+/g; let m; while ((m = re.exec(raw))) if (!quoted.some(([a, b]) => m.index > a && m.index < b)) cuts.push([m.index, m.index + m[0].length]);
   if (!cuts.length || cuts.length > 25) return [];
   const segs = []; let st = 0; for (const [a, b] of cuts) { segs.push([st, a]); st = b; } segs.push([st, raw.length]);
   const CONJ = /^(?:and|y|e|&|plus|also|tambi[eé]n)\s+/i;
@@ -159,6 +162,7 @@ function inlineSongs(raw, base, tr) {
     /* a lead-in before the first title: "blend these: ", "songs like " */
     let t0 = txt(tt); const lead = /^.*?(?:\b(?:like|such as|tipo|como|between|entre|blend(?:ing|s)?(?: of)?|mix(?:ing)?(?: of)?|these|estas|estos)\b|:)\s*/i.exec(t0);
     if (lead && i === 0 && lead[0].length < t0.length) { tt = [tt[0] + raw.slice(tt[0]).indexOf(t0) + lead[0].length, tt[1]]; t0 = txt(tt); }
+    { const q = /^["“«「『](.+)["”»」』]$/.exec(t0); if (q) t0 = q[1].trim(); } /* "Feliz Navidad" - José Feliciano */
     const right = items(segs[i + 1]); const arts = i + 1 === segs.length - 1 ? right : right.slice(0, -1); if (!arts.length) continue;
     let artists = arts.map(txt); const lastA = artists[artists.length - 1];
     const tail = / (?:for|para|to|that|que|in the|in my|en mi|en el|but|pero|without|sin|except|excepto|menos|no|not)\b.*$/i.exec(lastA); if (tail && i + 1 === segs.length - 1) artists[artists.length - 1] = lastA.slice(0, tail.index).trim();
@@ -189,7 +193,7 @@ function read(text) {
   /* "Title - Artist, Artist" lists, the way people paste songs, are found first on the text as typed, so a title keeps its own words
      ("Рок-н-ролл мёртв" stays whole). Each song becomes a run of one private-use character that no translation touches, so its place
      is found again afterwards; a tentative one (see inlineSongs) keeps its words for reading and gets one marker in front. */
-  const typed = String(text || ""), D0 = dashSongs(typed, esg); let held = typed;
+  const typed = String(text || "").normalize("NFC").replace(/[\uE000-\uF8FF]/g, " "), D0 = dashSongs(typed, esg); let held = typed;
   for (let i = D0.length - 1; i >= 0; i--) { const d = D0[i], ch = String.fromCharCode(0xE000 + i); held = held.slice(0, d.s) + (d.tentative ? ch + held.slice(d.s, d.e) : ch.repeat(Math.max(1, d.e - d.s))) + held.slice(d.e); }
   let raw = esg(held).replace(/\b(m[uú]sica|canciones|villancicos?|temas)\s+(de\s+)?(navidad(es)?|navide(n|ñ)[oa]s?)\b/gi, "christmas music")
     .replace(/\b(christmas|holiday|x-?mas)\s+(songs?|music|tunes|hits|carols|classics|playlist)\b/gi, (m, a, b) => (/^(hits|classics)$/i.test(b) ? "christmas music " + b : "christmas music")).replace(/\b(navidad(es)?|navide(n|ñ)[oa]s?|x-?mas)\b/gi, "christmas music").replace(/\b(la|una|las|pa la|pa' la)\s+disco(teca)?s?\b/gi, "$1 fiesta").replace(/\bdiscotecas?\b/gi, "fiesta"); /* "Title - Artist, Artist" lists, the way people paste songs: each title with its artists. Their words aren't styles ("ULTIMATE RAGE" is a song, not rage) */

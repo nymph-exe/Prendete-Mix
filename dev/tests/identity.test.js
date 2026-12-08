@@ -50,6 +50,7 @@ ok("search merge: cuts minutes apart stay apart", Cat.clash({ dur: 200 }, { dur:
     vt("Song -Live-") === "live" && vt("Song ～Acoustic Ver.～") === "acoustic" && vt("Song (Live") === "live" && vt("A-Punk") === "", [vt("Song -Live-"), vt("Song ～Acoustic Ver.～"), vt("Song (Live")]);
   ok("the same recording written with full-width brackets or an en dash: 151 Rum (Live) / （Live）, Wonderwall - / – Live at Knebworth",
     C.sameRecording({ t: "151 Rum (Live)", a: "JID" }, { t: "151 Rum （Live）", a: "JID" }) && C.sameRecording({ t: "Wonderwall - Live at Knebworth", a: "Oasis" }, { t: "Wonderwall – Live at Knebworth", a: "Oasis" }));
+  ok("ASCII ~Live~ and an open (Live tail are the same recording as (Live)", C.sameRecording({ t: "Song ~Live~", a: "Artist 1" }, { t: "Song (Live)", a: "Artist 1" }) && C.sameRecording({ t: "Song (Live", a: "Artist 1" }, { t: "Song (Live)", a: "Artist 1" }));
   ok("a typed search names versions anywhere: \"bohemian rhapsody instrumental\", \"wonderwall live\"",
     C.versionTags("bohemian rhapsody instrumental", true).join() === "instrumental" && C.versionTags("wonderwall live", true).join() === "live" && vt("wonderwall live") === "",
     [C.versionTags("bohemian rhapsody instrumental", true), C.versionTags("wonderwall live", true)]);

@@ -117,17 +117,21 @@ function metaBase(m) { META_BASE = metaCopy(m); }
    its memo or a refreshed token; an artist un-banned there stays un-banned though this tab linked it. Something this tab replaced
    whole (a new key, another Client ID, an artist banned again) is this tab's own and stays. */
 const metaName = x => (typeof x === "string" ? x.trim().toLowerCase() : x && typeof x === "object" && typeof x.name === "string" ? x.name.trim().toLowerCase() : null);
+/* two list entries are the same thing: linked ones by their catalog ids (two artists can share a name), otherwise by name */
+const metaIds = x => (x && typeof x === "object" ? [].concat(x.dz || [], x.mb || []).map(String) : []);
+const metaSame = (a, b) => { const ia = metaIds(a), ib = metaIds(b); if (ia.length && ib.length) return ia.some(i => ib.includes(i)); const n = metaName(a); return n != null && n === metaName(b); };
 function mergeMeta(base, mine, fresh) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), obj = x => !!x && typeof x === "object" && !Array.isArray(x);
   if (same(mine, base)) return metaCopy(fresh);
   if (Array.isArray(mine) && Array.isArray(base) && Array.isArray(fresh)) { const k = x => JSON.stringify(x), B = new Set(base.map(k)), M = new Set(mine.map(k)), F = new Set(fresh.map(k));
-    const BN = new Set(base.map(metaName).filter(n => n != null)), FN = new Set(fresh.map(metaName).filter(n => n != null));
-    const goneThere = x => { const n = metaName(x); return n != null && BN.has(n) && !FN.has(n); }; /* its earlier form was removed there */
-    return fresh.filter(x => !M.has(k(x)) && !B.has(k(x))).concat(mine.filter(x => F.has(k(x)) || (!B.has(k(x)) && !goneThere(x)))).map(metaCopy); }
+    /* an entry changed on one side whose earlier form the other side removed stays removed, whichever side saved first */
+    const goneThere = x => base.some(b => metaSame(b, x) && !fresh.some(f => metaSame(b, f))), goneHere = x => base.some(b => metaSame(b, x) && !mine.some(m => metaSame(b, m)));
+    return fresh.filter(x => !M.has(k(x)) && !B.has(k(x)) && !goneHere(x)).concat(mine.filter(x => F.has(k(x)) || (!B.has(k(x)) && !goneThere(x)))).map(metaCopy); }
   if (obj(mine) && obj(base) && obj(fresh)) { const out = metaCopy(fresh);
-    const sameThing = (b, m) => obj(b) && obj(m) && ["key", "id", "name"].every(f => same(b[f], m[f]));
+    /* the same thing: the same key, else the same Client ID, else the same name (a cleared token doesn't make it another thing) */
+    const sameThing = (b, m) => { if (!obj(b) || !obj(m)) return false; const f = ["key", "id", "name"].find(f => b[f] != null); return !f || same(b[f], m[f]); };
     for (const key of new Set([...Object.keys(mine), ...Object.keys(base)])) { if (same(mine[key], base[key])) continue;
-      if (!(key in mine)) { delete out[key]; continue; }
+      if (!(key in mine)) { if (!(key in fresh && sameThing(base[key], fresh[key]) === false && obj(fresh[key]))) delete out[key]; continue; } /* removed here; something new there stays */
       if (key in base && !(key in fresh) && sameThing(base[key], mine[key])) continue; /* removed there, only edited inside here */
       out[key] = key in fresh && key in base ? mergeMeta(base[key], mine[key], fresh[key]) : metaCopy(mine[key]); }
     return out; }
@@ -142,7 +146,7 @@ function adoptMeta(next) { for (const k of Object.keys(S.meta)) if (!(k in next)
    The stored settings are read, merged and written in one transaction; the lock also keeps this tab's saves in order. */
 function saveMeta(extra = []) {
   const run = async () => {
-    const mine = metaCopy(S.meta), base = META_BASE;
+    const mine = metaCopy(S.meta), base = metaCopy(META_BASE);
     const next = await DB.update(extra, "kv", "meta", stored => base && stored && typeof stored === "object" ? mergeMeta(base, mine, fixMeta(metaCopy(stored))) : mine);
     /* in memory, the order lists only playlists this tab has (or is saving now): one another tab added shows up when its own message does */
     const known = id => S.pls.has(id) || (mine.order || []).includes(id), here = Object.assign({}, next, { order: (next.order || []).filter(known) });
