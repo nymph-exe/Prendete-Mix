@@ -476,6 +476,26 @@ function songSim(t, P) {
     if (best != null && best < .45) x -= .4 * (.45 - best); }
   return x;
 }
+/* how much closeness to the starting songs counts: most with a handful of them (a new playlist), less once a long history sets the taste */
+const ssWeight = (P, broadTaste) => { const nA = (P.anchors || []).length; return !nA ? 0 : nA <= 4 ? 2.2 : nA <= 12 ? 1.6 : broadTaste ? .7 : 1; };
+/* what the shared direction and the request say about one candidate, the same in a recommendation run and in a random fill:
+   closeness to the starting songs (songs far from all of them don't get in; a song nothing can be measured on is taken as a little
+   below average, so it can't slip past the ones that were checked), the years asked for, how well known the songs should be, and the
+   request's hard limits (no symphonies for "songs" with no style named, "hits everyone knows", the language a request is in) */
+function requestFit(t, P, SSW) {
+  const ss = songSim(t, P), cover = t._dir ? t._dir.cover : 0;
+  const ssB = ss == null ? (SSW >= 1.5 ? -.1 * SSW : 0) : SSW * (ss - SS_MID) * Math.min(1, cover / .5), far = ss != null && SSW >= 1.5 && ss < SS_FAR && cover >= .35;
+  const yd = P.yr && t.y ? (t.y < P.yr.lo ? P.yr.lo - t.y : t.y > P.yr.hi ? t.y - P.yr.hi : 0) : 0;
+  /* crowd-pleasers: songs most people know, clean when possible; little-known songs are a poor fit for a wedding */
+  const crowdB = P.R.crowd ? .8 * Math.min(1, (t.rank || 0) / 700000) - ((t.rank || 0) < 250000 ? .35 : 0) - (t.exp === "explicit" ? .25 : 0) : 0;
+  /* unless hits are unwanted, a scene's well-known songs are the safer picks */
+  const hot = P.R.avoidHits ? .6 * Math.max(0, Math.min(1, ((t.rank || 0) - (P.R.gems ? 250000 : 450000)) / 400000)) : P.R.preferHits ? 0
+    : P.niche ? .7 * Math.max(0, Math.min(1, ((t.rank || 0) - P.niche) / 300000)) : -.25 * Math.min(1, (t.rank || 0) / 700000);
+  const okReq = !far && !(P.R.avoidHits && t.f && t.f.pop >= 85) && !homeOut(t, P) && !(P.R.crowd && t.rank && t.rank < (P.home ? 450000 : 250000)) && !(P.home && CLASSICAL.test(t.t));
+  return { ss, cover, ssB, far, yearP: .12 * Math.min(4, yd), crowdB, hot, okReq };
+}
+/* below this sound fit a song whose sound is known doesn't get in (a little lower for a reference artist, and when the sound was estimated) */
+const fitFloor = (P, asked, est, ref) => (ref && !P.moodT.length ? .3 : asked ? (P.home && P.moodT.length ? .55 : .42) : .35) - (est ? .05 : 0);
 function fitOf(t, P) {
   const f = t.f; if (!f || f.none) return { fit: .5, known: false };
   const parts = [];
@@ -1153,7 +1173,7 @@ async function classicRun(ctx, opt) {
   const alang = new Map(); const noteLang = t => { const L = t && t.lang; if (!L || L.src !== "lyrics" || !L.main) return; const a = primary(t); const c = alang.get(a) || { n: 0, by: {} }; c.n++; c.by[L.main] = (c.by[L.main] || 0) + 1; const [m, k] = Object.entries(c.by).sort((u, v) => v[1] - u[1])[0]; c.main = m; c.top = k; alang.set(a, c); };
   Object.keys(latest.rels).forEach(k => noteLang(ctx.getTrack(k)));
   /* how much closeness to the starting songs counts: most with a handful of them (a new playlist), less once a long history sets the taste */
-  const SSW = !nA ? 0 : nA <= 4 ? 2.2 : nA <= 12 ? 1.6 : broadTaste ? .7 : 1;
+  const SSW = ssWeight(P, broadTaste);
   if (typeof process !== "undefined" && process.env && process.env.DIRLOG) console.log("DIR", JSON.stringify(P.dirWords), JSON.stringify((P.dir || []).map(d => [d.tr.k, +d.mu.toFixed(2), +d.agree.toFixed(2), +d.cov.toFixed(2), d.n])));
   const thOn = (P.anchors || []).some(a => a.th), thSharp = (P.anchors || []).some(a => sharpTh(a.th)); let thBudget = thSharp ? 36 : 24;
   /* what the starting songs agree on that's known before anything else: raw or clean (+1 all explicit, -1 all clean), and the lyrics' language */
@@ -1212,24 +1232,18 @@ async function classicRun(ctx, opt) {
       const gemsP = P.R.gems ? (() => { const id = (x.t.aid || [])[0]; const core = kbOf(id).some(m => m.tier === "core"); const e = NAMES.has(id) ? sidOf(SC ? SC.norm(NAMES.get(id)) : Core.norm(NAMES.get(id))) : null; return (core ? .45 : 0) + (e && e[1] > 700000 ? .45 : 0) + (e && e[1] > 2000000 ? .4 : 0); })() : 0;
       const km = -elsewhere - away - local - gemsP + (broadTaste ? .5 : 1) * (S.scenes && S.scenes.size ? kbOf((x.t.aid || [])[0]).reduce((u, { key, tier }) => Math.max(u, (S.scenes.get(key) || 0) * (tier === "core" ? (P.R.gems ? .1 : .3) : tier === "wide" ? (P.R.gems ? .25 : .12) : (P.R.gems ? .4 : .25))), 0) : 0);
       /* crowd-pleasers: songs most people know, clean when possible; little-known songs are a poor fit for a wedding */
-      const crowdB = P.R.crowd ? .8 * Math.min(1, (x.t.rank || 0) / 700000) - ((x.t.rank || 0) < 250000 ? .35 : 0) - (x.t.exp === "explicit" ? .25 : 0) : 0;
       /* closeness to the starting songs: with few of them it's the main thing; songs far from all of them don't get in */
       /* (a song nothing can be measured on is taken as a little below average, so it can't slip past the ones that were checked) */
       /* (a trait that couldn't be measured casts no vote; a song measured on only a small part of the direction counts for less either way, and one
          nothing could be measured on gets a small "unverified" discount, not a guessed score) */
-      const ss0 = songSim(x.t, P), ss = ss0, cover = x.t._dir ? x.t._dir.cover : 0, ssB = ss == null ? (SSW >= 1.5 ? -.1 * SSW : 0) : SSW * (ss - SS_MID) * Math.min(1, cover / .5), far = ss0 != null && SSW >= 1.5 && ss0 < SS_FAR && cover >= .35;
-      if (G.__SSLOG) G.__SSLOG.push([ss0, cover]);
-      const refB = isRef(x.t) ? .3 : 0; const yd = P.yr && x.t.y ? (x.t.y < P.yr.lo ? P.yr.lo - x.t.y : x.t.y > P.yr.hi ? x.t.y - P.yr.hi : 0) : 0; const yearP = .12 * Math.min(4, yd);
+      const rq = requestFit(x.t, P, SSW); if (G.__SSLOG) G.__SSLOG.push([rq.ss, rq.cover]);
+      const refB = isRef(x.t) ? .3 : 0;
       const wi = wantIdx(x.t); const mix = S.balance && wi >= 0 && (WC[wi] || 0) < (found + 1) / S.want.length ? .35 : 0;
       /* a fusion request: songs whose artist carries both sounds come first */
       const fuse = S.fusion ? (() => { const id = (x.t.aid || [])[0], a = ART.get(id), kv = kbVec(id); const V = [...(a && a.v ? a.v : []), ...(kv || [])]; if (!V.length) return 0;
         const combo = S.want.filter(w => !S.parts.includes(w)).some(w => bestIn(w, V) >= .6); const n = S.parts.filter(w => bestIn(w, V) >= .4).length; return combo || n >= 2 ? .5 : -.35; })() : 0;
-      /* unless hits are unwanted, a scene's well-known songs are the safer picks */
-      const hot = P.R.avoidHits ? .6 * Math.max(0, Math.min(1, ((x.t.rank || 0) - (P.R.gems ? 250000 : 450000)) / 400000)) : P.R.preferHits ? 0
-        : P.niche ? .7 * Math.max(0, Math.min(1, ((x.t.rank || 0) - P.niche) / 300000)) : -.25 * Math.min(1, (x.t.rank || 0) / 700000);
-      return Object.assign(x, { fit, wi, ss, s: AW * (x.as / maxScore) + 1.1 * fit + ssB + SW * styleScore(x.sf || {}, S) + .25 * Math.random() - pen - rp - hot + mix + fuse + refB - yearP - negP + KW * km + crowdB, ok: !far && !(known && fit < (isRef(x.t) && !P.moodT.length ? .3 : asked ? (P.home && P.moodT.length ? .55 : .42) : .35) - (est ? .05 : 0)) && penOk && !(P.R.avoidHits && x.t.f && x.t.f.pop >= 85) && !homeOut(x.t, P)
-        /* "hits everyone knows" with no style named: songs most people know; a request for songs with no style named: no symphonies */
-        && !(P.R.crowd && x.t.rank && x.t.rank < (P.home ? 450000 : 250000)) && !(P.home && CLASSICAL.test(x.t.t)) }); });
+      return Object.assign(x, { fit, wi, ss: rq.ss, s: AW * (x.as / maxScore) + 1.1 * fit + rq.ssB + SW * styleScore(x.sf || {}, S) + .25 * Math.random() - pen - rp - rq.hot + mix + fuse + refB - rq.yearP - negP + KW * km + rq.crowdB,
+        ok: rq.okReq && !(known && fit < fitFloor(P, asked, est, isRef(x.t))) && penOk }); });
     const okd = sc.filter(x => x.ok).sort((a, b) => b.s - a.s); const per = new Map(); const keep = [];
     const room = Math.min(target - found, last ? okd.length : Math.max(1, Math.ceil(okd.length * .7)));
     for (const x of okd) { if (keep.length >= room) break; const a = primary(x.t); if ((per.get(a) || 0) >= capOf(x.t) || (inPl.get(a) || 0) + (per.get(a) || 0) >= plCap) continue; per.set(a, (per.get(a) || 0) + 1); keep.push(x); }
@@ -1310,6 +1324,15 @@ async function classicRun(ctx, opt) {
   if (!found && !checked && fails && !stop()) throw new Core.OpError("OFFLINE", "Couldn't reach Deezer to look for songs. Check your connection and try again. Nothing changed.");
   return { found, checked, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
+/* random fill ranks the waiting recommendations against the playlist as it is now, the way a recommendation run does: its current
+   direction and request, approvals and rejections (FILL-007/008). A song recommended before the direction changed that is now far
+   from it isn't filled in; one that still fits is weighed by how well. */
+function fillRank(pend, P, S) {
+  const SSW = ssWeight(P, !S.strict && P.ev.manual.length >= 50);
+  return pend.map(t => { const { fit, known, asked, est } = fitOf(t, P); const { pen, rp, ok } = penalties(t, P), rq = requestFit(t, P, SSW);
+    return { t, fit, ss: rq.ss, s: 1.4 * fit + rq.ssB - pen - rp - rq.hot - rq.yearP + rq.crowdB + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0),
+      ok: ok && rq.okReq && !(known && fit < fitFloor(P, asked, est, false)) }; }).filter(x => x.ok).sort((a, b) => b.s - a.s);
+}
 const Classic = {
   id: "classic", label: "Classic",
   /* far-apart starting points (three songs from three worlds) are built in parts, each part its own run; everything else is one run */
@@ -1323,7 +1346,7 @@ const Classic = {
     const S = await styleProfile(P, ctx, null); await stylesFor(pend0);
     const pend = pend0.filter(t => !eligible(t, P.R, ctx.getTrack, { allowVersions: true }) && styleGate(styleFit((t.aid || [])[0], S), S, true));
     const apBy = new Map(); for (const id of P.pl.order) { const t = ctx.getTrack(id); if (t) apBy.set(primary(t), (apBy.get(primary(t)) || 0) + 1); }
-    const sc = pend.map(t => { const { fit, known } = fitOf(t, P); const { pen, rp, ok } = penalties(t, P); return { t, fit, s: 1.4 * fit - pen - rp + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0), ok: !(known && fit < .35) && ok }; }).filter(x => x.ok).sort((a, b) => b.s - a.s);
+    const sc = fillRank(pend, P, S);
     const pool = sc.slice(0, Math.max(slots * 2, slots + 5)); const picks = []; const per = new Map();
     while (picks.length < slots && pool.length) {
       const ws = pool.map(x => Math.exp(x.s * 2)); const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, i = 0; for (; i < pool.length; i++) { r -= ws[i]; if (r <= 0) break; }
@@ -1627,7 +1650,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, fillRank, requestFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
