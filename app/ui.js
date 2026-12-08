@@ -91,16 +91,17 @@ const DB = (() => {
     });
   }
   /* one record read and written back in the same IndexedDB transaction (with ops alongside), so no other tab's write can land in
-     between, with or without Web Locks; fn(stored) must not wait on anything. Resolves with what was written. The localStorage
-     fallback can't promise that across tabs: there only the Web Lock keeps two tabs' saves apart. */
+     between, with or without Web Locks; fn(stored) must not wait on anything. ops: writes to make alongside, or a function giving
+     them, called after fn (so they can depend on what it decided). Resolves with what was written. The localStorage fallback can't
+     promise that across tabs: there only the Web Lock keeps two tabs' saves apart. */
   function update(ops, store, key, fn) {
     if (mode === "ls") { let cur; try { const v = localStorage.getItem(LP + store + ":" + key); cur = v == null ? undefined : JSON.parse(v); } catch {}
-      let next; try { next = fn(cur); } catch (e) { return Promise.reject(e); } return tx(ops.concat([{ store, key, value: next }])).then(() => next); }
+      let next, more; try { next = fn(cur); more = typeof ops === "function" ? ops() : ops; } catch (e) { return Promise.reject(e); } return tx(more.concat([{ store, key, value: next }])).then(() => next); }
     return new Promise((res, rej) => {
       let t, next, err = null; try { if (!db) throw new Error("closed"); t = db.transaction(["kv", "tracks"], "readwrite"); } catch (e) { return rej(new Core.OpError("SAVE", "Couldn't save. Reload the page and try again.")); }
       const rq = t.objectStore(store).get(key);
-      rq.onsuccess = () => { try { next = fn(rq.result); } catch (e) { err = e; try { t.abort(); } catch {} return; }
-        for (const o of ops) { const st = t.objectStore(o.store); if (o.del) st.delete(o.key); else if (o.store === "tracks") st.put(o.value); else st.put(o.value, o.key); }
+      rq.onsuccess = () => { let more; try { next = fn(rq.result); more = typeof ops === "function" ? ops() : ops; } catch (e) { err = e; try { t.abort(); } catch {} return; }
+        for (const o of more) { const st = t.objectStore(o.store); if (o.del) st.delete(o.key); else if (o.store === "tracks") st.put(o.value); else st.put(o.value, o.key); }
         t.objectStore(store).put(next, key); };
       t.oncomplete = () => res(next); t.onerror = () => rej(err || new Core.OpError("SAVE", "Couldn't save the change" + (t.error && /quota/i.test(t.error.name) ? ": this browser is out of space." : ". Try again."))); t.onabort = t.onerror;
     });
@@ -175,18 +176,23 @@ function saveTracks(list) { list.forEach(t => S.tr.set(t.id, t)); DB.tx(list.map
 let chain = Promise.resolve();
 function mutate(id, fn, opt = {}) {
   const run = async () => {
-    let cur = S.pls.get(id); if (!cur) throw new Core.OpError("GONE", "This playlist no longer exists.");
-    /* start from the newest saved copy: another tab may have changed or deleted this playlist */
-    const saved = await DB.get("kv", "pl:" + id);
-    if (!saved.found) { S.pls.delete(id); throw new Core.OpError("GONE", "This playlist was deleted in another tab."); }
-    if (saved.value && (saved.value.updatedAt || 0) > (cur.updatedAt || 0)) { try { cur = Core.checkShape(saved.value); S.pls.set(id, cur); } catch {} }
-    if (opt.epoch != null && cur.epoch !== opt.epoch) throw new Core.OpError("STALE", "This playlist was reset while that was running, so the results were dropped.");
-    if (opt.rev != null && (cur.dirRev || 0) !== opt.rev) throw new Core.OpError("STALE", "The direction changed while that was running, so the rest of its results weren't saved. Recalibrate to use the new one.");
-    /* checked again once this save holds the lock: Stop may have been pressed while it waited */
-    if (opt.cancelled && opt.cancelled()) throw new Core.OpError("STOPPED", "Stopped before this was saved.");
-    const next = clone(cur); const result = fn(next); Core.validate(next); next.updatedAt = Date.now();
-    const tr = (typeof opt.tracks === "function" ? opt.tracks(result, next) : opt.tracks || []).filter(Boolean);
-    await DB.tx([{ store: "kv", key: "pl:" + id, value: next }, ...tr.map(t => ({ store: "tracks", value: slimTrack(t) }))]);
+    const mine = S.pls.get(id); if (!mine) throw new Core.OpError("GONE", "This playlist no longer exists.");
+    /* the newest saved copy is read, checked, changed and written back in one transaction: another tab may have changed or deleted
+       this playlist, and without Web Locks it could otherwise save in between (two tabs approving at once lost 9 of 20 changes) */
+    let result, next, tr = [], gone = false;
+    try {
+      await DB.update(() => tr.map(t => ({ store: "tracks", value: slimTrack(t) })), "kv", "pl:" + id, stored => {
+        if (stored === undefined) { gone = true; throw new Core.OpError("GONE", "This playlist was deleted in another tab."); }
+        let cur = mine; if (stored && (stored.updatedAt || 0) > (mine.updatedAt || 0)) { try { cur = Core.checkShape(stored); } catch {} }
+        if (opt.epoch != null && cur.epoch !== opt.epoch) throw new Core.OpError("STALE", "This playlist was reset while that was running, so the results were dropped.");
+        if (opt.rev != null && (cur.dirRev || 0) !== opt.rev) throw new Core.OpError("STALE", "The direction changed while that was running, so the rest of its results weren't saved. Recalibrate to use the new one.");
+        /* checked again once this save holds the lock: Stop may have been pressed while it waited */
+        if (opt.cancelled && opt.cancelled()) throw new Core.OpError("STOPPED", "Stopped before this was saved.");
+        next = clone(cur); result = fn(next); Core.validate(next); next.updatedAt = Date.now();
+        tr = (typeof opt.tracks === "function" ? opt.tracks(result, next) : opt.tracks || []).filter(Boolean);
+        return next;
+      });
+    } catch (e) { if (gone) S.pls.delete(id); throw e; }
     tr.forEach(t => { S.tr.set(t.id, t); S.tmp.delete(t.id); }); S.pls.set(id, next); announce({ t: "pl", id });
     if (!opt.quiet) refresh(id);
     return result;
