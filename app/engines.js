@@ -1042,8 +1042,8 @@ function takenKeys(pl, getTrack) { const cut = Core.cutIds(pl);
 async function classicRun(ctx, opt) {
   const say = opt.onProgress || (() => {}), stop = () => opt.stopped && opt.stopped();
   const TR = opt.trace || runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null);
-  /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags, on its
-     artist's tags only, or not at all (nothing tags the song or the artist). Songs checked and found to be that style are never added */
+  /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags; only on what's
+     known about its artist (its tags, the scene map, or the sound of one of its songs); or not at all. Songs found to be that style aren't added */
   const SE = { song: 0, artist: 0, none: 0 }, songTagged = new Set();
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
   const S = await styleProfile(P, ctx, say); MBQ.n = 6;
@@ -1089,13 +1089,13 @@ async function classicRun(ctx, opt) {
   const simSongs = [], simAgg = new Map();
   /* one list of songs from each source and starting song; scores are made relative to the list's best, since each source counts
      differently. A song several sources or several starting songs point to adds up */
-  const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, srcs: new Set() };
-    g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.srcs.add(src); simAgg.set(k, g); };
+  const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, by: new Map() };
+    g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); const fk = from.id || from.t; const b = g.by.get(fk) || { from, srcs: new Set() }; b.srcs.add(src); g.by.set(fk, b); simAgg.set(k, g); };
   const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
   /* each costs one Deezer search, so only the best 28; found songs keep the lookup order (not the order answers arrive in) */
   const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 28), found = new Array(top.length);
     await Promise.all(top.map(async (g, gi) => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t) return; /* details are fetched later, only for the songs that get picked */
-      t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (found by ${g.srcs.size} sources)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; found[gi] = t; } catch {} }));
+      t._why = simWhy(g); t._trust = true; t._lead = true; found[gi] = t; } catch {} }));
     found.forEach(t => { if (t) simSongs.push(t); }); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
   const tableJob = (async () => {
@@ -1388,6 +1388,15 @@ function fillTaker(apBy, cap) {
   return t => { const a = primary(t); if (taken.some(u => Core.sameRecording(u, t))) return false;
     if ((per.get(a) || 0) >= 2 || (apBy.get(a) || 0) + (per.get(a) || 0) >= cap) return false;
     per.set(a, (per.get(a) || 0) + 1); taken.push(t); return true; };
+}
+/* the reason for a song the listening lists suggested. Sources are counted for each starting song separately: two lists that
+   each suggested it from a different starting song don't make "found by 2 sources" for either one (audit 2.9) */
+function simWhy(g) {
+  const by = [...g.by.values()], lead = by.reduce((a, b) => (b.srcs.size > a.srcs.size ? b : a), by[0]), n = lead.srcs.size, f = lead.from.t;
+  if (n > 1) return `Listeners of “${f}” also play it (found by ${n} sources)`;
+  if (by.length > 1) return `Listeners of “${by[0].from.t}” and “${by[1].from.t}”${by.length > 2 ? ` (and ${by.length - 2} more of your songs)` : ""} also play it`;
+  const src = [...lead.srcs][0];
+  return src === "lfm" ? `Last.fm listeners of “${f}” also play it` : src === "table" ? `Listeners who love “${f}” also love it` : `Listeners of “${f}” also play it`;
 }
 /* where a run's candidates went, stage by stage: what each source found, how many were checked, why songs dropped out, how many
    passed and which were added, with timings. For judging discovery and ranking separately (audit, Dec 2026). Kept in memory for each
@@ -1738,7 +1747,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, simWhy, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

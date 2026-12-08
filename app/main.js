@@ -334,7 +334,7 @@ async function startJob(id, kind) {
       const reading = rdText ? ` What your songs share, as Classic read them: ${rdText}.` : "";
       /* a ruled-out style: how the added songs were checked against it (the song's own tags, its artist's only, or nothing to go on) */
       const sc = r && r.styleCheck, scN = sc ? sc.song + sc.artist + sc.none : 0;
-      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${sc.song} checked on the song's own tags, ${sc.artist} on the artist's tags only${sc.none ? `, ${sc.none} not checked at all (marked “Not checked”)` : ""}.` : "";
+      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${sc.song} checked on the song's own tags, ${sc.artist} only on what's known about the artist${sc.none ? `, ${sc.none} not checked at all (marked “Not checked”)` : ""}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.` : "Stopped. Nothing was added.")
         : job.found ? `${plural(job.found, "new recommendation")} added.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
         : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,

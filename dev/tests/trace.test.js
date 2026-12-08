@@ -1,4 +1,4 @@
-// Run trace and ruled-out styles (no network). Each case failed before this change.
+// Run trace, ruled-out styles and suggested songs' reasons (no network). Each case failed before this change.
 const APP = __dirname + "/../../app";
 globalThis.Core = require(APP + "/core.js"); globalThis.Catalog = require(APP + "/catalog.js"); globalThis.Themes = require(APP + "/themes.js");
 const E = require(APP + "/engines.js");
@@ -28,6 +28,15 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     ok("other playlists keep theirs", E.traceOf("pl-2") === null);
     const c = E.runTrace("pl-3"); c.note("sources", { radio: 3 }); c.note("sources", { radio: 4 });
     ok("a run made of parts keeps each part's sources", Array.isArray(E.traceOf("pl-3").sources) && E.traceOf("pl-3").sources.length === 2, E.traceOf("pl-3").sources);
+  }
+  /* audit 2.9: a suggested song's reason counts its sources for one starting song, not across all of them */
+  if (typeof E.simWhy !== "function") ok("the reason for a suggested song can be checked", false, "no simWhy");
+  else {
+    const g = (...xs) => ({ by: new Map(xs.map(([from, srcs]) => [from, { from: { id: from, t: from }, srcs: new Set(srcs) }])) });
+    const two = E.simWhy(g(["Song 1", ["table"]], ["Song 2", ["lb"]]));
+    ok("two starting songs, one source each: no \"found by 2 sources\" for either", !/found by 2/.test(two) && /Song 1/.test(two) && /Song 2/.test(two), two);
+    ok("one starting song, two sources: found by 2 sources", /“Song 1” also play it \(found by 2 sources\)/.test(E.simWhy(g(["Song 1", ["table", "lb"]]))), E.simWhy(g(["Song 1", ["table", "lb"]])));
+    ok("one source: worded as before", E.simWhy(g(["Song 1", ["table"]])) === "Listeners who love “Song 1” also love it" && E.simWhy(g(["Song 1", ["lfm"]])) === "Last.fm listeners of “Song 1” also play it");
   }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
