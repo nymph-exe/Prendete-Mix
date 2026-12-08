@@ -8,7 +8,7 @@ On the home screen, hold a playlist until they all shake: keep holding and drag 
 
 ## Recommendations
 
-- **Classic**: no AI and no keys. Described below.
+- **Classic**: no AI service and no keys. It runs on public music data and rules, plus one small audio model that runs in your browser for songs no database describes (see `app/sound.js`). Described below.
 - **AI**: Google Gemini or OpenRouter with your own free key. Every suggestion is looked up on Deezer / Apple Music before it's added. Claude and ChatGPT subscriptions are a work in progress.
 - **Never suggest** lists hold real artists, not text: you search and pick the one you mean. Each is matched by its IDs on Deezer, MusicBrainz and Apple Music (linked through Wikidata and MusicBrainz, with duplicate profiles confirmed by recording codes), so other artists who share the name stay allowed.
 
@@ -57,7 +57,7 @@ GitHub Pages publishes `index.html`, `app/`, `data/` and `vendor/`. `dev/` stays
 | `data/genres.js` | MusicBrainz genre list (CC0) |
 | `data/genretree.js` | MusicBrainz genre family tree: subgenres, fusions, other spellings (CC0) |
 | `data/similar/` | Similar artists for 98,000 artists from ListenBrainz listening data (CC0), 256 files by name; a lookup loads one |
-| `data/songs/` | The song table: for about 229,000 songs, the songs by other artists their listeners love too, from ListenBrainz listening data (CC0) |
+| `data/songs/` | The song table: for 224,212 songs, the songs by other artists their listeners love too, from ListenBrainz listening data (CC0). It names 250,999 songs in all (those that only appear as someone's neighbour too), numbered as in `data/emb/` |
 | `data/emb/` | A song embedding from the same data (CC0), 16 MB, loaded only by the opt-in blind assessment (Settings → Research) |
 | `data/scenes*.js` | The scene map: curated core, Deezer IDs, wide tier, auto tier |
 | `vendor/meyda.min.js` | Meyda 5.6.3 audio features (MIT) |
