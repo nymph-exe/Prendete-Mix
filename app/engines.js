@@ -1052,19 +1052,10 @@ async function classicRun(ctx, opt) {
   const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, srcs: new Set() };
     g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.srcs.add(src); simAgg.set(k, g); };
   const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
-  const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, embJob ? 36 : 28); /* each costs one Deezer search */
+  const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 28); /* each costs one Deezer search */
     await Promise.all(top.map(async g => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t) return; /* details are fetched later, only for the songs that get picked */
-      t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : g.src === "emb" ? `Little-known, and loved by the same listeners as songs like “${g.from.t}”` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
+      t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
-  /* little-known songs asked for ("hidden gems", "no hits"): the songs nearest the starting songs in the song embedding. On held-out
-     listening sessions it found two to three times as many of a session's little-known songs as the table's longer lists did (and
-     fewer songs overall, so it isn't used otherwise). They go through the same checks as every other candidate */
-  const embJob = (P.R.gems || P.R.avoidHits) && Cat.Embedding ? (async () => {
-    const songs = seedSongs(P, 12); if (!songs.length || stop()) return;
-    const ids = (await Promise.all(songs.map(t => Cat.SongTable.of(t.t, t.a, 0).catch(() => null)))).map(r => (r ? r.id : null)).filter(x => x != null);
-    if (!ids.length || stop()) return; say("Looking for little-known songs near yours…");
-    const near = await Cat.Embedding.near(ids, 40); if (near && near.length) noteList(near, songs[0], "emb", 40);
-  })().catch(stepFailed("song embedding")) : null;
   const tableJob = (async () => {
     const songs = seedSongs(P, 12); if (!songs.length || stop()) return;
     await Promise.all(songs.map(async t => { const r = await Cat.SongTable.of(t.t, t.a).catch(() => null); if (r && r.similar.length) noteList(r.similar, t, "table", 40); }));
@@ -1119,7 +1110,7 @@ async function classicRun(ctx, opt) {
   /* an artist's Deezer radio is about the artist, not the song you picked: its songs get no free pass and must sound like your songs to get in */
   const radioJob = Promise.all((own.length ? own : pos).slice(0, 3).map(async s => { if (stop()) return; try { const tr = await Deezer.radio(s.id, nA ? 15 : 25); tr.forEach(t => { t._why = `On ${s.name}'s Deezer radio`; t._trust = !nA && !S.strict && seedSF(s) >= .5; }); /* (a playlist described in words keeps the old pass) */ radio.push(...tr); } catch {} }));
   /* every source runs at once; after 12 s the run goes ahead with what has come in (later answers are skipped) */
-  await Promise.race([Promise.all([relJob, lbJob, tableJob, embJob, recJob, lfmJob, tagJob, radioJob, kbJob]), new Promise(r => setTimeout(r, embJob ? 20000 : 12000))]); /* a source still running after 12 s is left behind */
+  await Promise.race([Promise.all([relJob, lbJob, tableJob, recJob, lfmJob, tagJob, radioJob, kbJob]), new Promise(r => setTimeout(r, 12000))]); /* a source still running after 12 s is left behind */
   if (simAgg.size && !stop()) await Promise.race([resolveSimSongs(), Core.sleep(8000)]);
   if (P.R.gems && !stop()) { /* lesser-known artists cluster together: one more hop from the smallest in-style names */
     const small = [...cand.values()].filter(c => c.fans && c.fans < 150000 && c.via !== "lbrec" && c.via !== "lfmrec" && styleGate(styleFit(c.id, S), S, true)).sort((a, b) => b.score - a.score).slice(0, 10);

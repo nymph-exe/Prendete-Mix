@@ -211,55 +211,6 @@ const SongTable = {
     return { listeners: e[0], id: e[2] != null ? parseInt(e[2], 36) : null, similar: ids.map(([i, score], j) => (names[j] ? { t: names[j][0], a: names[j][1], score, id: i } : null)).filter(Boolean) };
   }
 };
-/* ---------- the song embedding (data/emb, built by dev/tools/lbemb.py): each table song as a point, close when the same listeners love
-   both. On held-out listening sessions it found two to three times as many of a session's little-known songs as the table's deeper
-   lists, and fewer songs overall (research log, Dec 2026), so Classic uses it only when a request asks for little-known songs.
-   16 MB, loaded once, and only when it numbers songs as the table does ---------- */
-const embFile = (f, bin) => (BROWSER ? fetch("data/emb/" + f + "?v=" + SONG_V + ".1").then(r => { if (!r.ok) throw Object.assign(new Error("embedding file " + r.status), { code: "EMB" }); return bin ? r.arrayBuffer() : r.json(); })
-  : Promise.resolve().then(() => { const b = require("fs").readFileSync(require("path").join(__dirname, "../data/emb", f)); return bin ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : JSON.parse(b.toString("utf8")); }));
-let EMB = null, EMB_OK = null;
-async function sha16(text) {
-  if (BROWSER) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 16); }
-  return require("crypto").createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16); }
-const Embedding = {
-  /* rows: signed bytes, dims per song; inv: 1 / each row's length, so a dot product with a unit vector is a cosine */
-  fromRows(meta, rows) { const n = meta.songs, d = meta.dims, inv = new Float32Array(n);
-    for (let i = 0; i < n; i++) { let s = 0; for (let k = i * d; k < (i + 1) * d; k++) s += rows[k] * rows[k]; inv[i] = s ? 1 / Math.sqrt(s) : 0; }
-    return { meta, rows, inv, n, d }; },
-  async load(onProgress) {
-    if (EMB) return EMB;
-    const meta = await embFile("meta.json"); const rows = new Int8Array(meta.songs * meta.dims);
-    for (let i = 0; i < meta.files; i++) { rows.set(new Int8Array(await embFile(i.toString(16).padStart(3, "0") + ".bin", true)), i * meta.perFile * meta.dims); if (onProgress) onProgress(i + 1, meta.files); }
-    EMB = this.fromRows(meta, rows); return EMB; },
-  drop() { EMB = null; EMB_OK = null; },
-  /* the ids checked when comparing numbering: 1,000 at the start, the middle and the end */
-  orderSample(n) { const k = Math.min(1000, n), mid = Math.floor(n / 2); const ids = [];
-    for (let i = 0; i < k; i++) ids.push(i); for (let i = mid; i < Math.min(n, mid + k); i++) ids.push(i); for (let i = Math.max(0, n - k); i < n; i++) ids.push(i); return ids; },
-  /* the embedding and the song table must number songs alike: the same number of songs and the same names at the start, the middle
-     and the end (the fingerprint is lbemb.py's "order2") */
-  async matches(E) {
-    if (E === EMB && EMB_OK != null) return EMB_OK;
-    let ok = false; if (E.meta.order2) { const ids = this.orderSample(E.n); const names = await Promise.all(ids.map(i => SongTable.nameOf(i)));
-      ok = !names.some(x => !x) && !(await SongTable.nameOf(E.n)) && (await sha16(names.map(x => x[0] + "|" + x[1]).join("\n"))) === E.meta.order2; }
-    if (E === EMB) EMB_OK = ok; return ok; },
-  /* the songs' centre, as a unit vector */
-  centre(E, ids) { const c = new Float32Array(E.d);
-    for (const id of ids) { if (id == null || id >= E.n || !E.inv[id]) continue; for (let k = 0; k < E.d; k++) c[k] += E.rows[id * E.d + k] * E.inv[id]; }
-    let s = 0; for (let k = 0; k < E.d; k++) s += c[k] * c[k]; s = Math.sqrt(s) || 1; for (let k = 0; k < E.d; k++) c[k] /= s; return c; },
-  cosAll(E, c) { const out = new Float32Array(E.n);
-    for (let i = 0; i < E.n; i++) { let s = 0; const o = i * E.d; for (let k = 0; k < E.d; k++) s += E.rows[o + k] * c[k]; out[i] = s * E.inv[i]; } return out; },
-  /* the n songs closest to these songs' centre, best first, as table songs { t, a, score, id }; never these songs, nor songs by their
-     lead artists (as the table's own lists). null when the embedding can't be used (not loaded, numbered unlike the table) */
-  async near(ids, n = 40, onProgress) {
-    const E = await this.load(onProgress); if (!(await this.matches(E))) return null;
-    const use = ids.filter(i => i != null && i < E.n); if (!use.length) return [];
-    const cos = this.cosAll(E, this.centre(E, use)), own = new Set(use);
-    const leads = new Set((await Promise.all(use.map(i => SongTable.nameOf(i)))).filter(Boolean).map(x => songNorm(Core.firstArtist(x[1]))));
-    const order = []; for (let i = 0; i < E.n; i++) if (!own.has(i) && cos[i] > 0) order.push(i);
-    order.sort((a, b) => cos[b] - cos[a]); const out = [];
-    for (const i of order) { if (out.length >= n) break; const nm = await SongTable.nameOf(i); if (!nm || leads.has(songNorm(Core.firstArtist(nm[1])))) continue; out.push({ t: nm[0], a: nm[1], score: cos[i], id: i }); }
-    return out; }
-};
 const lbLimit = pacer(3);
 const ListenBrainz = {
   ALG: "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30",
@@ -599,7 +550,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, Embedding, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

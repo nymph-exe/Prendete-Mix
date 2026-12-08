@@ -23,19 +23,43 @@ const PROTOCOL = Object.freeze({ v: 1, perMethod: 5, controls: 2, probes: 2, min
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function shuffleWith(a, r) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-/* ---------- the embedding (data/emb, built by dev/tools/lbemb.py): loaded and checked against the table by Catalog.Embedding ---------- */
-const Emb = () => Cat.Embedding;
+/* ---------- the embedding (data/emb, built by dev/tools/lbemb.py) ---------- */
 let EMB = null;
-async function loadEmbedding(onProgress) { if (!EMB) EMB = await Emb().load(onProgress); return EMB; }
-const fromRows = (meta, rows) => Emb().fromRows(meta, rows), orderSample = n => Emb().orderSample(n), orderMatches = E => Emb().matches(E);
+const embGet = (f, bin) => (BROWSER ? fetch("data/emb/" + f + "?v=" + (Cat.SONG_V || "") + ".1").then(r => { if (!r.ok) throw Object.assign(new Error("embedding file " + r.status), { code: "EMB" }); return bin ? r.arrayBuffer() : r.json(); })
+  : Promise.resolve().then(() => { const b = require("fs").readFileSync(require("path").join(__dirname, "../data/emb", f)); return bin ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : JSON.parse(b.toString("utf8")); }));
+async function loadEmbedding(onProgress) {
+  if (EMB) return EMB;
+  const meta = await embGet("meta.json"); const rows = new Int8Array(meta.songs * meta.dims);
+  for (let i = 0; i < meta.files; i++) { rows.set(new Int8Array(await embGet(i.toString(16).padStart(3, "0") + ".bin", true)), i * meta.perFile * meta.dims); if (onProgress) onProgress(i + 1, meta.files); }
+  EMB = fromRows(meta, rows); return EMB;
+}
+/* rows: signed bytes, dims per song; inv: 1 / each row's length, so a dot product with a unit vector is a cosine */
+function fromRows(meta, rows) { const n = meta.songs, d = meta.dims, inv = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = i * d; k < (i + 1) * d; k++) s += rows[k] * rows[k]; inv[i] = s ? 1 / Math.sqrt(s) : 0; }
+  return { meta, rows, inv, n, d }; }
+async function sha16(text) {
+  if (BROWSER) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 16); }
+  return require("crypto").createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16); }
+/* the embedding and the song table must number songs alike: the same number of songs, and the same names at the start, the middle
+   and the end (1,000 each; the fingerprint is lbemb.py's "order2") */
+function orderSample(n) { const k = Math.min(1000, n), mid = Math.floor(n / 2); const ids = [];
+  for (let i = 0; i < k; i++) ids.push(i); for (let i = mid; i < Math.min(n, mid + k); i++) ids.push(i); for (let i = Math.max(0, n - k); i < n; i++) ids.push(i); return ids; }
+async function orderMatches(E) {
+  if (!E.meta.order2) return false; const ids = orderSample(E.n); const names = await Promise.all(ids.map(i => Cat.SongTable.nameOf(i)));
+  if (names.some(x => !x)) return false; if (await Cat.SongTable.nameOf(E.n)) return false; /* the table has more songs than the embedding */
+  return (await sha16(names.map(x => x[0] + "|" + x[1]).join("\n"))) === E.meta.order2; }
 
 /* ---------- the two methods ---------- */
 /* A: as Classic uses the table (engines.js noteList): each starting song's neighbours scaled to the list's best, discounted by rank, summed */
 function scoreTable(lists, disc = PROTOCOL.rankDiscount) { const m = new Map();
   for (const l of lists) { if (!l || !l.length) continue; const best = l[0].score || 1; l.forEach((x, i) => m.set(x.id, (m.get(x.id) || 0) + (x.score / best) / (1 + disc * i))); }
   return m; }
-/* the starting songs' centre in the embedding, as a unit vector, and every song's closeness to it */
-const centroid = (E, ids) => Emb().centre(E, ids), cosAll = (E, c) => Emb().cosAll(E, c);
+/* the starting songs' centre in the embedding, as a unit vector */
+function centroid(E, ids) { const c = new Float32Array(E.d);
+  for (const id of ids) { if (id == null || id >= E.n || !E.inv[id]) continue; for (let k = 0; k < E.d; k++) c[k] += E.rows[id * E.d + k] * E.inv[id]; }
+  let s = 0; for (let k = 0; k < E.d; k++) s += c[k] * c[k]; s = Math.sqrt(s) || 1; for (let k = 0; k < E.d; k++) c[k] /= s; return c; }
+function cosAll(E, c) { const out = new Float32Array(E.n);
+  for (let i = 0; i < E.n; i++) { let s = 0; const o = i * E.d; for (let k = 0; k < E.d; k++) s += E.rows[o + k] * c[k]; out[i] = s * E.inv[i]; } return out; }
 /* B: the table's scores scaled to their best, plus w x (closeness + 1) for every song (the benchmark's "tabsvd1") */
 function scoreEmb(tab, cos, w = PROTOCOL.embWeight) { const out = new Float32Array(cos.length); let mx = 0; for (const v of tab.values()) mx = Math.max(mx, v);
   for (let i = 0; i < cos.length; i++) out[i] = w * (cos[i] + 1); if (mx) for (const [id, v] of tab) if (id < out.length) out[id] += v / mx; return out; }
@@ -116,7 +140,7 @@ async function buildRound(sets, o = {}) {
   /* sets in random order, songs within each set in random order (methods interleaved by chance, not by turns) */
   const setOrder = shuffleWith(round.sets.map((_, i) => i), r);
   for (const si of setOrder) round.order.push(...shuffleWith(Object.keys(round.items).filter(k => round.items[k].set === si), r));
-  round.setOrder = setOrder; if (!o.emb && !o.keepEmb) { EMB = null; Emb().drop(); } /* 16 MB not kept once the round is built */
+  round.setOrder = setOrder; if (!o.emb && !o.keepEmb) EMB = null; /* 16 MB not kept once the round is built */
   return round;
 }
 
