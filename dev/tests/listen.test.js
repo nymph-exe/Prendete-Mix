@@ -9,4 +9,7 @@ ok("values between 0 and 1", ["e", "d", "v"].every(k => a[k] >= 0 && a[k] <= 1 &
 ok("finds a 128 BPM pulse", [128, 64, 256].some(t => Math.abs(a.bpm - t) / t < .06), a.bpm);
 ok("a loud beat has more energy than a quiet tone", a.e > b.e, [a.e, b.e]);
 ok("marked as an estimate", a.est === 1);
+/* no pulse, no tempo (8 Dec audit: three seconds of silence read as 185 BPM) */
+const silence = L.estimate(L.describe(new Float32Array(sr * 3), sr)), noise = L.estimate(L.describe(new Float32Array(sr * secs).map(() => .3 * (Math.random() - .5)), sr));
+ok("silence, a held tone and noise have no tempo", silence.bpm === null && b.bpm === null && noise.bpm === null, [silence.bpm, b.bpm, noise.bpm]);
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

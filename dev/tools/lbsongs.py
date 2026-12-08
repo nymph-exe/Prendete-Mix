@@ -54,9 +54,10 @@ def songkey(s):  # as songNorm in app/catalog.js: folded, "&" as "and", then let
 def base(t):  # the song table's key title (a bare "with" is part of a title: "Stay With Me"): brackets (full-width too), a ～x～ / -x- /
     # open-bracket tail, a " - " tail and "feat." come off. An en or em dash tail stays: it is usually part of the title ("Of Matter –
     # Proxy"), and a version written after one is left out of the table by is_version anyway
-    t = re.sub(r"\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]", " ", t)
+    b = re.sub(r"\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]", " ", t)
+    if songkey(b): t = b  # a title that is all brackets ("【reila】") keeps them
     u = re.sub(r"\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$", " ", t)
-    if songkey(u): t = u  # a title that is all tail ("＊〜アスタリスク〜") keeps it
+    if songkey(u): t = u  # ... and one that is all tail ("＊〜アスタリスク〜")
     t = re.sub(r"\s+-\s+.*$", "", t); return re.sub(r"\s(feat|ft)\.?\s.*$", "", t, flags=re.I).strip()
 SPLIT = r";|,|&| x | feat\.? | ft\.? "  # as Core.firstArtist in the app, so both sides make the same key
 def lead(a): return re.split(SPLIT + r"| × | featuring ", a, flags=re.I)[0].strip()

@@ -65,10 +65,16 @@ function versionTags(t, query) { const s = String(t || "").toLowerCase(), deco =
 /* an en or em dash tail is dropped from a title only when it names a version or an edition ("– Live at Knebworth", "— 2011 Remaster"):
    otherwise it is part of the title, and songs that differ only there are different songs ("Of Matter – Proxy" and "– Retrospect",
    a sonata's movements). A " - " tail is dropped as before */
-const editionTail = x => VTAGS.some(([, re]) => re.test(String(x).toLowerCase())) || /\b(remaster(ed)?|re-?recorded|edit|version|ver\.?|mix|mono|stereo|deluxe|bonus|single|live|acoustic|demo|instrumental)\b/i.test(x);
+/* a credit ("feat. X", "with X", "prod. X", "From 'Frozen'") or a version or edition ("Live", "2011 Remaster", "Radio Edit", "Bonus
+   Track"): what such a bracket or tail names is the same song. Anything else in a bracket or after a dash is part of the title, so
+   "Movement (I)" and "Movement (II)", "Song (Pt. 2)", "Song (Interlude)", "Of Matter – Proxy" and "Undone - The Sweater Song" are
+   songs of their own. A re-recording named for its artist ("Taylor's Version") is a recording of its own too */
+const CREDIT = /^\s*(feat\.?|ft\.?|featuring|with|con|w\/|prod\.?|produced by|from|de la pel[ií]cula|music from|theme from|tema de)\b/i;
+const editionTail = x => { const s = String(x); if (/\b\w+'?s version\b/i.test(s) && !/\b(album|radio|single|original|extended|clean|explicit|short|long|club)'?s? version\b/i.test(s)) return false;
+  return CREDIT.test(s) || VTAGS.some(([, re]) => re.test(s.toLowerCase())) || /\b(remaster(ed)?|re-?recorded|edit|version|ver\.?|mix|mono|stereo|deluxe|bonus( track)?|singles?|live|acoustic|demo|instrumental|clean|explicit|censored|soundtrack|o\.?s\.?t|recorded|sessions?|(19|20)\d{2})\b/i.test(s); };
 function baseTitle(t) {
-  return norm(String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ")
-    .replace(/\s+[–—]\s+(.*)$/, (m, x) => (editionTail(x) ? "" : m)).replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
+  return norm(String(t || "").replace(/\s*[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]/g, (m, x) => (editionTail(x) ? " " : m)).replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【]([^\)\]）］】]*)$/, (m, a, b2, c) => (editionTail(a || b2 || c || "") ? " " : m))
+    .replace(/\s+[-–—]\s+(.*)$/, (m, x) => (editionTail(x) ? "" : m)).replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }
 function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clean") ? m.exp : ""; }
 function sameRecording(a, b) {
@@ -255,7 +261,7 @@ function setOrder(pl, ids) {
   pl.order = ids.slice(); pl.updatedAt = now();
 }
 function editDirection(pl, direction, { reset = false } = {}) {
-  pl.direction = direction;
+  pl.direction = direction; pl.dirRev = (pl.dirRev || 0) + 1; /* a run started on the old direction can't save into the new one */
   if (reset) {
     const keep = {}; const keepOrder = [];
     for (const id of pl.order) { const r = pl.rels[id]; if (r && r.mandatory) { keep[id] = { state: S.A, mandatory: true, origin: ORIGIN.MANDATORY, recAt: r.recAt, changedAt: now() }; keepOrder.push(id); } }

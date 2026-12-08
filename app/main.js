@@ -290,7 +290,7 @@ async function startJob(id, kind) {
   const pl = S.pls.get(id); if (!pl) return; if (S.jobs.has(id)) return toast("Already working on this playlist.");
   const eng = engineFor(pl);
   if (eng.err) return report(id, eng.err, { err: true, action: h("span", {}, h("a", { class: "lnk", href: "#/settings", text: "Open Settings" }), " · ", h("button", { class: "lnk", type: "button", text: "Use Classic for this playlist", onclick: () => act(() => mutate(id, p => { p.engine = { mode: "classic" }; Core.log(p, "engine", { mode: "classic" }); }), "Switched to Classic.").then(() => { S.reports.delete(id); render(); }) })) });
-  const job = { kind, msg: kind === "fill" ? "Getting ready to fill…" : "Getting ready…", stop: false, epoch: pl.epoch, found: 0 }; S.jobs.set(id, job); S.reports.delete(id);
+  const job = { kind, msg: kind === "fill" ? "Getting ready to fill…" : "Getting ready…", stop: false, epoch: pl.epoch, rev: pl.dirRev || 0, found: 0 }; S.jobs.set(id, job); S.reports.delete(id);
   const say = t => { job.msg = t; const e = $("#jobmsg"); if (e && S.route.id === id && !job.stop) e.textContent = t; };
   /* requests that failed during this run: a shortfall then may be the network's doing, not a sign that nothing else fits */
   refresh(id); /* before the run is counted, so a throw here can't leave it open */
@@ -308,7 +308,7 @@ async function startJob(id, kind) {
       const gt = x => getTrack(x) || fresh.get(x);
       const ok = (p, x) => Engines.allowedNow(gt(x), p, S.meta.never, gt);
       const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.filter(x => ok(p, x.id)).concat(r.fresh.filter(x => ok(p, x.t.id)).map(x => ({ id: x.t.id, isNew: true }))), gt); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
-        { epoch: job.epoch, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true, cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
+        { epoch: job.epoch, rev: job.rev, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true, cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
       if (!got) { report(id, "Stopped. Nothing was added."); return; }
       const left = Core.counts(S.pls.get(id)).available;
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
@@ -321,7 +321,7 @@ async function startJob(id, kind) {
           if (job.stop) return { added: 0, addedIds: [] }; /* after Stop, results still on their way aren't saved */
           const nt = new Map(list.map(x => [x.t.id, x])); const gt = x => getTrack(x) || (nt.get(x) && nt.get(x).t);
           const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.allowedNow(t, p, S.meta.never, gt)), { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
-            { epoch: job.epoch, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
+            { epoch: job.epoch, rev: job.rev, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
           if (!res) return { added: 0, addedIds: [] };
           job.found += res.added.length; return { added: res.added.length, addedIds: res.added };
         } });
@@ -340,7 +340,7 @@ async function startJob(id, kind) {
   } catch (e) {
     if (typeof console !== "undefined" && !(e instanceof Core.OpError)) console.error("[mixer] job", e);
     if (!S.pls.has(id) || (e && e.code === "GONE")) return;
-    const msg = e && e.code === "STALE" ? "The playlist was reset while that was running, so its results were dropped." : e instanceof Core.OpError ? e.message : "Something unexpected went wrong. Try again.";
+    const msg = e instanceof Core.OpError ? e.message : "Something unexpected went wrong. Try again.";
     report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg, { err: !job.found });
   } finally { if (net) net.end(); S.jobs.delete(id); if (S.pls.has(id)) refresh(id); }
 }

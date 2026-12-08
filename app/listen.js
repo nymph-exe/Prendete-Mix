@@ -26,7 +26,9 @@ function describe(x, sr) {
   const lagMin = Math.round(fps * 60 / 180), lagMax = Math.round(fps * 60 / 70); let best = 0, bl = lagMin; const ac0 = env.reduce((s, v) => s + v * v, 0) || 1;
   const ac = l => { let s = 0; for (let i = 0; i + l < env.length; i++) s += env[i] * env[i + l]; return s / ac0; };
   for (let l = lagMin; l <= lagMax; l++) { const v = ac(l) + .5 * ac(2 * l); if (v > best) { best = v; bl = l; } }
-  let bpm = 60 * fps / bl; if (bpm < 85) bpm *= 2;
+  /* no tempo without a pulse to measure: silence, a fade, a held note or noise has few onsets, and the search above would still
+     return its first candidate (silence read as 185 BPM). Under one onset every two seconds, the tempo is left unknown */
+  let bpm = onsets / (x.length / sr) >= .5 && best > 0 ? 60 * fps / bl : null; if (bpm && bpm < 85) bpm *= 2;
   // key mode (major vs minor) from the chroma profile
   let maj = -1, min = -1; const ch = Array.from(chroma); for (let r = 0; r < 12; r++) { const rot = ch.slice(r).concat(ch.slice(0, r)); maj = Math.max(maj, corr(rot, KRUM_MAJ)); min = Math.max(min, corr(rot, KRUM_MIN)); }
   const mean = a => a.reduce((s, v) => s + v, 0) / a.length; const sd = a => { const u = mean(a); return Math.sqrt(mean(a.map(v => (v - u) ** 2))); };
@@ -39,7 +41,7 @@ const KEYS = ["db", "db90", "dbsd", "cen", "flat", "zcr", "roll", "onset", "flux
 const MODEL = {"e":{"mu":[-17.198,-11.684,4.8849,0.51096,0.29459,0.086361,0.83046,2.3521,275.83,0.72183,0.17788,0.0080111],"sd":[4.7687,4.1055,1.883,0.17103,0.11547,0.034855,0.1385,0.75946,155.48,0.21579,0.090197,0.14915],"w":[0.05632,0.008037,-0.002788,-0.06119,0.09176,0.06904,0.002696,0.02715,0.05245,0.01804,-0.02095,-0.007785],"b":0.5954},"d":{"mu":[-17.198,-11.684,4.8849,0.51096,0.29459,0.086361,0.83046,2.3521,275.83,0.72183,0.17788,0.0080111],"sd":[4.7687,4.1055,1.883,0.17103,0.11547,0.034855,0.1385,0.75946,155.48,0.21579,0.090197,0.14915],"w":[-0.002968,0.03923,0.04256,0.02407,-0.03677,0.006862,0.03901,0.03936,0.01674,0.009412,0.003232,0.003691],"b":0.6685},"v":{"mu":[-17.198,-11.684,4.8849,0.51096,0.29459,0.086361,0.83046,2.3521,275.83,0.72183,0.17788,0.0080111],"sd":[4.7687,4.1055,1.883,0.17103,0.11547,0.034855,0.1385,0.75946,155.48,0.21579,0.090197,0.14915],"w":[0.0463,-0.01599,0.006035,-0.0127,-0.01628,0.08719,0.05004,0.07498,-0.001074,0.01832,-0.05373,0.005106],"b":0.528}};
 const clamp = v => Math.max(0, Math.min(1, v));
 function estimate(d) {
-  if (!MODEL) return null; const out = { bpm: Math.round(d.bpm), est: 1 };
+  if (!MODEL) return null; const out = { bpm: d.bpm == null ? null : Math.round(d.bpm), est: 1 };
   for (const [k, m] of Object.entries(MODEL)) { let y = m.b; KEYS.forEach((f, i) => { y += m.w[i] * ((d[f] - m.mu[i]) / (m.sd[i] || 1)); }); out[k] = +clamp(y).toFixed(3); }
   return out;
 }

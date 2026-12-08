@@ -43,18 +43,25 @@ const HOLIDAY = /\b(christmas|xmas|navidad(?:es)?|navideñ[oa]s?|holiday|santa c
 const nn = Core.nameKey;
 const fitRange = (x, r, soft = .12) => { if (x == null || !r) return null; if (x >= r[0] && x <= r[1]) return 1; const d = x < r[0] ? r[0] - x : x - r[1]; return Math.exp(-((d / soft) ** 2)); };
 const bpmOf = b => (b == null ? null : b > 165 ? b / 2 : b < 68 ? b * 2 : b);
+/* a tempo range asked for: the measured tempo itself fits fully, and no tempo measured gives no answer (null), not a miss.
+   Written as numbers ("170-180 BPM"), half or double the measured tempo fits a little less (estimators often report one or the other,
+   and the filter, bpmOk, lets those through: the fit must not then score them as far off). Written as a word ("slow", "fast"), half
+   counts only for a low-energy song (felt slower) and double only for a high-energy one (a drum and bass track read at half speed) */
+const tempoFit = (b, r, word, e) => { if (!b || !r) return null; const own = fitRange(b, r, 8);
+  const half = !word || (e != null && e < .6) ? fitRange(b / 2, r, 8) : 0, dbl = !word || (e != null && e >= .75) ? fitRange(b * 2, r, 8) : 0;
+  return Math.max(own, .75 * Math.max(half, dbl)); };
 const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 /* a fair shuffle (Fisher–Yates), in place. Sorting with a random comparator isn't one: the first of 12 items came first 17% of the time, not 8% */
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 /* the songs the song-level sources start from: every starting song first, then approvals in random order */
-const seedSongs = (P, n) => [...P.refs, ...shuffle(P.ev.manual.slice())].slice(0, n);
+const seedSongs = (P, n) => { const seen = new Set(), out = []; for (const t of [...P.refs, ...shuffle(P.ev.manual.slice())]) { if (!t || seen.has(t.id)) continue; seen.add(t.id); out.push(t); } return out.slice(0, n); };
 /* a step that fails says so in the console instead of vanishing (the run carries on without it) */
 const stepFailed = name => e => { try { console.warn("MIXER: the " + name + " step failed:", (e && e.message) || e); } catch {} };
 const primary = t => Core.norm(Core.firstArtist(t.a));
 /* written rejection feedback counts like the matching preset reason (REC-004) */
 const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|needs? more (?:energy|punch)|punch|aburrid|suave|tranquil|apagad)/i, "Too mellow"], [/\b(too slow|slow|lent[oa])\b/i, "Too slow"],
-  [/\b(too (?:hard|loud|aggressive|intense|much)|too energetic|agresiv|pesad)/i, "Too energetic"], [/\b(too fast|rapid[oa])\b/i, "Too fast"], [/\b(overplayed|overdone|heard (?:it )?too much|quemad|trillad|tiktok|viral)/i, "Overplayed"],
-  [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* songs|repetitiv|repeat)/i, "Excessive artist repetition"],
+  [/\b(too (?:hard|loud|aggressive|intense)|too much energy|too energetic|agresiv|pesad)/i, "Too energetic"], [/\b(too fast|rapid[oa])\b/i, "Too fast"], [/\b(overplayed|overdone|heard (?:it )?too much|quemad|trillad|tiktok|viral)/i, "Overplayed"],
+  [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* songs|repetiti|repeat)/i, "Excessive artist repetition"],
   [/\b(too similar|redundant|duplicate|muy parecid[oa]s?|redundante|repetid[oa]s?)\b/i, "Too similar to existing songs"],
   /* the wrong version, like the preset "Incorrect version": only text that names one (live, remix, sped up, a clean or explicit edit, karaoke, a cover…) */
   /* only text that names a version: "another one" or "a different take" asks for another song, "not the original feel" is about mood */
@@ -62,7 +69,12 @@ const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|n
 /* a description written in Spanish ("canciones para el gym", "tipo Bad Bunny") */
 const inSpanish = text => /\b(canciones|musica|música|de los|para|del|años|que|con|sin|como|tipo|pa)\b/i.test(text || "");
 /* a rejection's reasons: its preset one and the ones its written feedback names. A song removed to lower the capacity gives none */
-const reasonsOf = r => { if (r.cut) return []; const out = r.reason ? [r.reason] : []; if (r.text) for (const [re, k] of TEXT_REASONS) if (re.test(r.text) && !out.includes(k)) out.push(k); return out; };
+/* a written reason counts only where it isn't negated: "not too slow", "no es lento", "nothing wrong with the tempo, just overplayed" */
+const NEG_BEFORE = /\b(not|no|isn'?t|wasn'?t|aren'?t|never|nothing|nada|ni|tampoco|sin)\b(?:\s+\S+){0,2}\s*$/i;
+const saysIt = (re, text) => { const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"); let m;
+  while ((m = g.exec(text))) { const before = text.slice(0, m.index).split(/[.,;:!?]|\b(?:but|pero|just|only|solo|sino)\b/i).pop();
+    if (!NEG_BEFORE.test(before)) return true; if (!m[0].length) g.lastIndex++; } return false; };
+const reasonsOf = r => { if (r.cut) return []; const out = r.reason ? [r.reason] : []; if (r.text) for (const [re, k] of TEXT_REASONS) if (saysIt(re, r.text) && !out.includes(k)) out.push(k); return out; };
 /* what a rejection is evidence about (see ROUTE); empty: nothing but the exclusion */
 const routesOf = r => new Set((r.reasons || reasonsOf(r)).filter(k => ROUTE.has(k)).map(k => ROUTE.get(k)).filter(Boolean));
 /* a complaint about the version: the song and its artist may be right, so nothing else is read from it. A preset reason picked with it
@@ -159,11 +171,14 @@ async function featuresFor(tracks, save) {
   if (need.length) {
     let m = new Map(); try { m = await ReccoBeats.features(need.map(t => t.isrc)); } catch {}
     /* "none" only for a song ReccoBeats was asked about and doesn't know (asked again after 30 days); after a failed request it stays unknown */
-    const upd = []; for (const t of need) { const f = m.get(t.isrc); if (f) t.f = f; else if (m.checked && !m.checked.has(t.isrc)) { t.f = { none: 1, tmp: 1 }; continue; } else t.f = { none: 1, at: Date.now() }; upd.push(t); }
+    /* sound counts as known only with sound values: a popularity figure alone (the audio request failed, the track request answered)
+       is kept, but the song is still "no sound yet", so its preview is analysed and ReccoBeats is asked again later */
+    const upd = []; for (const t of need) { const f = m.get(t.isrc), pop = f && f.pop != null ? { pop: f.pop } : {};
+      if (f && f.e != null) t.f = f; else if (m.checked && !m.checked.has(t.isrc)) { t.f = Object.assign({ none: 1, tmp: 1 }, pop); continue; } else t.f = Object.assign({ none: 1, at: Date.now() }, pop); upd.push(t); }
     const L = G.Listen || (typeof require !== "undefined" ? (() => { try { return require("./listen.js"); } catch { return null; } })() : null);
     const deaf = need.filter(t => t.f.none && t.prev && L); /* previews expire after a while: only fresh ones */
-    await Promise.all(deaf.filter(t => !t.prevAt || Date.now() - t.prevAt < 30 * 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp }, f); } }).catch(() => {})));
-    for (const t of need) if (t.f && t.f.tmp) delete t.f; /* unknown after a failed request: not saved, asked again next time */
+    await Promise.all(deaf.filter(t => !t.prevAt || Date.now() - t.prevAt < 30 * 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp, pop: t.f.pop }, f); } }).catch(() => {})));
+    for (const t of need) if (t.f && t.f.tmp) { const p = t.f.pop; delete t.f; if (p != null) t.pop = p; } /* unknown after a failed request: not saved, asked again next time */
     if (save && upd.length) save(upd);
   }
 }
@@ -322,7 +337,7 @@ async function buildProfile(ctx, say) {
   const apT = ev.manual.concat(refs), ap = { f: fl, hit: apT.filter(t => hitness(t) >= .5).length, obs: apT.filter(t => obscurity(t) >= .5).length, kinds: kinds(apT) };
   const tgt = {};
   if (f.energy && ENERGY[f.energy]) tgt.e = ENERGY[f.energy];
-  if (Array.isArray(f.bpm) && f.bpm[0]) tgt.bpm = f.bpm; else if (f.tempo && TEMPO[f.tempo]) tgt.bpm = TEMPO[f.tempo];
+  if (Array.isArray(f.bpm) && f.bpm[0]) tgt.bpm = f.bpm; else if (f.tempo && TEMPO[f.tempo]) { tgt.bpm = TEMPO[f.tempo]; tgt.bpmWord = true; }
   /* "aggressive" UK drill or phonk: the style is the intensity. Their beats measure as mid energy, so "hype" there means the genre's harder end, not 0.75+ */
   const HARD = /drill|grime|phonk|trap|rage|metal|punk|hardcore|hardstyle|gabber|drum ?(and|&|n) ?bass|dnb|dubstep|industrial|crunk|horrorcore|thrash|screamo|mosh|drift/i;
   const hardStyle = (f.keywords || []).some(k => HARD.test(k));
@@ -476,6 +491,19 @@ function songSim(t, P) {
     if (best != null && best < .45) x -= .4 * (.45 - best); }
   return x;
 }
+/* whether a song belongs to the years asked for: "in", "out", or "check" (ask MusicBrainz for its first release; only when canAsk).
+   start: when its lead artist's career began (a person's birth year + 20, a group's founding year), or null.
+   The first release, when found, decides on its own: a teenage debut and a late-career song are judged by their own year. Otherwise a
+   career that began after the era leaves out songs dated outside it; a song dated after the era by an artist active in it, and a
+   veteran's song dated inside it, are often reissues: checked when possible, and a veteran's left out when it can't be */
+function eraVerdict(t, start, era, canAsk) {
+  if (t.firstY) return t.firstY < era[0] || t.firstY > era[1] ? "out" : "in";
+  const inEra = t.y && t.y >= era[0] && t.y <= era[1];
+  if (start && start > era[1] && !inEra) return "out";
+  const reissue = start && start <= era[1] && t.y && t.y > era[1], veteran = start && start < era[0] - 30;
+  if (start && (start < era[0] - 10 || reissue)) return canAsk ? "check" : veteran ? "out" : "in";
+  return "in";
+}
 /* how much closeness to the starting songs counts: most with a handful of them (a new playlist), less once a long history sets the taste */
 const ssWeight = (P, broadTaste) => { const nA = (P.anchors || []).length; return !nA ? 0 : nA <= 4 ? 2.2 : nA <= 12 ? 1.6 : broadTaste ? .7 : 1; };
 /* what the shared direction and the request say about one candidate, the same in a recommendation run and in a random fill:
@@ -501,7 +529,7 @@ function fitOf(t, P) {
   const parts = [];
   if (P.tgt.e) parts.push(fitRange(f.e, P.tgt.e));
   if (P.tgt.slowJam) for (const [k, r] of Object.entries(P.tgt.slowJam)) parts.push(fitRange(f[k], r, .08));
-  if (P.tgt.bpm) { const b = bpmOf(f.bpm); parts.push(Math.max(fitRange(b, P.tgt.bpm, 8) || 0, P.tgt.bpm[1] <= 100 && f.e != null && f.e < .6 && b ? fitRange(b / 2, P.tgt.bpm, 8) : 0)); }
+  if (P.tgt.bpm) parts.push(tempoFit(f.bpm, P.tgt.bpm, !!P.tgt.bpmWord, f.e));
   const soft = xs => .4 * avg(xs) + .6 * Math.min(...xs);
   /* each mood's own dimensions must agree; several moods average ("party, feel-good" shouldn't demand both at full strength) */
   const mf = P.moodT.map(m => { const xs = Object.entries(m).map(([k, r]) => fitRange(k === "bpm" ? bpmOf(f.bpm) : f[k], r, k === "bpm" ? 10 : .12)).filter(x => x != null); return xs.length ? soft(xs) : null; }).filter(x => x != null);
@@ -524,7 +552,7 @@ function lean(xs, y, dir, m, apv) {
   const a = apv.filter(z => z != null && dir * (y - z) >= -m).length; return Math.min(3, s) * s / (s + a);
 }
 /* how much of a hit a song is, and how little known, 0–1 (Deezer's rank; the popularity score when known) */
-const popOf = t => (t.f && !t.f.none && t.f.pop != null ? t.f.pop : null);
+const popOf = t => (t.f && t.f.pop != null ? t.f.pop : t.pop != null ? t.pop : null); /* popularity is known with or without sound */
 const hitness = t => Math.max(clamp01(((t.rank || 0) - 500000) / 400000), popOf(t) != null ? clamp01((popOf(t) - 65) / 20) : 0);
 const obscurity = t => clamp01((200000 - (t.rank || 0)) / 140000) * (popOf(t) != null ? clamp01((45 - popOf(t)) / 10) : 1);
 /* the kind of version a recording is (live, remix, sped up…; else clean or explicit) */
@@ -736,13 +764,13 @@ async function stylesFor(tracks, { retry = false } = {}) {
   for (const t of tracks) { const id = t && (t.aid || [])[0]; if (!id || !t.t || ids.has(id)) continue; const a = ART.get(id); if (a && !(retry && !a.v && !a.mbq)) continue; ids.add(id); need.push(t); }
   if (!need.length) return;
   if (retry) need.forEach(t => { const a = ART.get(t.aid[0]); if (a) a.mbq = 1; });
-  const tmp = need.map((t, i) => ({ id: "s" + i, t: t.t, a: Core.firstArtist(t.a), mbid: t.mbid || null, ambids: t.ambids }));
+  const tmp = need.map(t => ({ id: t.id, t: t.t, a: Core.firstArtist(t.a), mbid: t.mbid || null, ambids: t.ambids }));
   let m; try { m = await Cat.LB.lookup(tmp); } catch { return; }
   const am = new Map(); tmp.forEach((x, i) => { const v = m.get(x.id); if (v && v.artists && v.artists[0]) am.set(need[i].aid[0], v.artists[0]); });
   /* songs ListenBrainz doesn't know yet (often brand-new ones): try the artist's best-known songs instead */
   const miss = need.filter(t => !am.has(t.aid[0])).slice(0, 10);
   if (miss.length) {
-    const alt = []; await Promise.all(miss.map(async t => { try { (await Deezer.top(t.aid[0], 2)).filter(x => (x.aid || [])[0] === t.aid[0] && x.t !== t.t).slice(0, 2).forEach(x => alt.push({ id: "m" + alt.length, t: x.t, a: Core.firstArtist(x.a), aid: x.aid })); } catch {} }));
+    const alt = []; await Promise.all(miss.map(async t => { try { (await Deezer.top(t.aid[0], 2)).filter(x => (x.aid || [])[0] === t.aid[0] && x.t !== t.t).slice(0, 2).forEach(x => { if (x.id && !alt.some(y => y.id === x.id)) alt.push({ id: x.id, t: x.t, a: Core.firstArtist(x.a), aid: x.aid }); }); } catch {} }));
     if (alt.length) { let m2 = new Map(); try { m2 = await Cat.LB.lookup(alt); } catch {} alt.forEach(x => { const v = m2.get(x.id); if (v && v.artists && v.artists[0] && !am.has(x.aid[0])) am.set(x.aid[0], v.artists[0]); }); }
   }
   /* still unknown: find the artist itself on MusicBrainz (1 request a second, so only a few per run) */
@@ -1050,12 +1078,13 @@ async function classicRun(ctx, opt) {
   /* one list of songs from each source and starting song; scores are made relative to the list's best, since each source counts
      differently. A song several sources or several starting songs point to adds up */
   const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, srcs: new Set() };
-    if (src === "table" && Number.isInteger(x.id)) g.id = x.id;
     g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.srcs.add(src); simAgg.set(k, g); };
   const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
-  const resolveSimSongs = async () => { const top = simOrder([...simAgg.values()], P.R.avoidHits).slice(0, 28); /* each costs one Deezer search */
-    await Promise.all(top.map(async g => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t) return; /* details are fetched later, only for the songs that get picked */
-      t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
+  /* each costs one Deezer search, so only the best 28; found songs keep the lookup order (not the order answers arrive in) */
+  const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 28), found = new Array(top.length);
+    await Promise.all(top.map(async (g, gi) => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t) return; /* details are fetched later, only for the songs that get picked */
+      t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (found by ${g.srcs.size} sources)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; found[gi] = t; } catch {} }));
+    found.forEach(t => { if (t) simSongs.push(t); }); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
   const tableJob = (async () => {
     const songs = seedSongs(P, 12); if (!songs.length || stop()) return;
@@ -1166,11 +1195,10 @@ async function classicRun(ctx, opt) {
   const eraCheck = async list => { await stylesFor(list.map(x => x.t)); const era = P.R.era; await firstYears(list);
     await Promise.all(list.map(async x => { const a = ART.get((x.t.aid || [])[0]) || {};
       /* ListenBrainz's "begin" is a birth year for a person and a founding year for a group: careers start about 20 years after birth */
-      const start = a.by ? a.by + (a.type === "Person" ? 20 : 0) : null;
-      if (start && (start > era[1] || start < era[0] - 30)) { x.eraOut = true; return; }
-      /* a song dated after the era by an artist who was already active in it is often a reissue: ask MusicBrainz for its first release */
-      const reissue = start && start <= era[1] && x.t.y && x.t.y > era[1];
-      if (start && (start < era[0] - 10 || reissue) && !x.t.firstY && eraBudget > 0) { eraBudget--; const y = await MusicBrainz.firstYear(x.t.t, x.t.a).catch(() => null); if (y && y < x.t.y) { x.t.y = y; if (y < era[0] || y > era[1]) x.eraOut = true; } } })); };
+      const start = a.by ? a.by + (a.type === "Person" ? 20 : 0) : null, v = eraVerdict(x.t, start, era, eraBudget > 0);
+      if (v === "out") { x.eraOut = true; return; } if (v !== "check") return;
+      eraBudget--; const y = await MusicBrainz.firstYear(x.t.t, x.t.a).catch(() => null);
+      if (y) { if (y < x.t.y) x.t.y = y; if (y < era[0] || y > era[1]) x.eraOut = true; } else if (eraVerdict(x.t, start, era, false) === "out") x.eraOut = true; })); };
   const alang = new Map(); const noteLang = t => { const L = t && t.lang; if (!L || L.src !== "lyrics" || !L.main) return; const a = primary(t); const c = alang.get(a) || { n: 0, by: {} }; c.n++; c.by[L.main] = (c.by[L.main] || 0) + 1; const [m, k] = Object.entries(c.by).sort((u, v) => v[1] - u[1])[0]; c.main = m; c.top = k; alang.set(a, c); };
   Object.keys(latest.rels).forEach(k => noteLang(ctx.getTrack(k)));
   /* how much closeness to the starting songs counts: most with a handful of them (a new playlist), less once a long history sets the taste */
@@ -1303,7 +1331,7 @@ async function classicRun(ctx, opt) {
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
         const off = S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12;
         if (no || off) offTag.add(i); } } catch {} })() : null;
-    const full = await Promise.all(picks.map(p => (p.t0.full && p.t0.y ? Promise.resolve(p.t0) : Deezer.track(p.t0.dz).then(t => (t ? Object.assign(t, { _why: p.t0._why }) : null)).catch(() => { fails++; return null; }))));
+    const full = await Promise.all(picks.map(p => (p.t0.full && p.t0.y ? Promise.resolve(p.t0) : Deezer.track(p.t0.dz).then(t => (t ? Object.assign(t, { _why: p.t0._why, _trust: p.t0._trust, _lead: p.t0._lead }) : null)).catch(() => { fails++; return null; }))));
     await tagCheck;
     full.forEach((t, k) => {
       if (!t) return; checked++; if (offTag.has(k)) return;
@@ -1325,25 +1353,29 @@ async function classicRun(ctx, opt) {
   if (!found && !checked && fails && !stop()) throw new Core.OpError("OFFLINE", "Couldn't reach Deezer to look for songs. Check your connection and try again. Nothing changed.");
   return { found, checked, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
-/* the order song-level finds are looked up in (each costs a Deezer search, so only the first 28 are): best first. When a request asks for
-   little-known songs ("hidden gems", "no hits"), the song table's less-listened songs go first: its ids count from the most-listened,
-   and past the first tenth (TAIL_ID) are the long tail. On held-out listening sessions, looking up those first found more of a
-   session's little-known songs than the usual order or the song embedding did (review, Dec 2026) */
-const TAIL_ID = 25000;
-const simOrder = (list, tailFirst) => { const by = (a, b) => b.s - a.s; if (!tailFirst) return list.slice().sort(by);
-  const tail = list.filter(g => g.id != null && g.id >= TAIL_ID).sort(by); return tail.concat(list.filter(g => !(g.id != null && g.id >= TAIL_ID)).sort(by)); };
+/* what one random fill takes, the waiting songs it picks and the new songs it finds alike: never the same recording twice, at most two
+   songs by one artist, and no more by an artist than the playlist's limit with the songs already on it (2 after "too much of one
+   artist" feedback, else 5). Both parts count against the same totals (before, the new songs didn't see the waiting ones picked) */
+function fillTaker(apBy, cap) {
+  const per = new Map(), taken = [];
+  return t => { const a = primary(t); if (taken.some(u => Core.sameRecording(u, t))) return false;
+    if ((per.get(a) || 0) >= 2 || (apBy.get(a) || 0) + (per.get(a) || 0) >= cap) return false;
+    per.set(a, (per.get(a) || 0) + 1); taken.push(t); return true; };
+}
 /* random fill ranks the waiting recommendations against the playlist as it is now, with the run's own measures: its current
    direction and request, approvals and rejections (FILL-007/008). With up to 12 starting and approved songs, a song recommended
    before the direction changed that is now far from it isn't filled in; with more, it ranks lower (as in a run).
-   Closeness compares each song's listener tags with every starting song's, which is slow on a phone for hundreds of songs: the
-   cheap measures rank first and only the best `keep` are compared, a few at a time so the page stays responsive */
+   Closeness compares each song's listener tags with every starting song's, which is slow on a phone for hundreds of songs: a first
+   ranking uses closeness on sound and lyrics alone (cheap) with the other measures, only the best `keep` get the full comparison, and
+   it yields every 30 ms so the page stays responsive */
 async function fillRank(pend, P, S, keep = Infinity) {
   const SSW = ssWeight(P, !S.strict && P.ev.manual.length >= 50);
   const refA = t => { const c = P.W.get((t.aid || [])[0]); return !!(c && c.tags && c.tags.has("ref")); };
+  const nearOnSound = t => { const D = P.dir; if (!D || !D.length) return 0; const r = dirFit(t, D); return r ? SSW * (r.fit - SS_MID) * Math.min(1, r.cover / .5) : (SSW >= 1.5 ? -.1 * SSW : 0); };
   const pre = pend.map(t => { const { fit, known, asked, est } = fitOf(t, P); const { pen, rp, ok } = penalties(t, P), ref = refA(t);
     return { t, fit, ok: ok && !(known && fit < fitFloor(P, asked, est, ref)),
-      s0: 1.4 * fit - pen - rp + (ref ? .3 : 0) + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0) }; })
-    .filter(x => x.ok).sort((a, b) => b.s0 - a.s0).slice(0, keep);
+      s0: 1.4 * fit - pen - rp + (ref ? .3 : 0) + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0), near: nearOnSound(t) }; })
+    .filter(x => x.ok).sort((a, b) => (b.s0 + b.near) - (a.s0 + a.near)).slice(0, keep);
   const out = []; let t0 = Date.now();
   for (const x of pre) {
     if (Date.now() - t0 > 30) { await new Promise(r => setTimeout(r, 0)); t0 = Date.now(); }
@@ -1366,18 +1398,16 @@ const Classic = {
     const pend = pend0.filter(t => !eligible(t, P.R, ctx.getTrack, { allowVersions: true }) && styleGate(styleFit((t.aid || [])[0], S), S, true));
     const apBy = new Map(); for (const id of P.pl.order) { const t = ctx.getTrack(id); if (t) apBy.set(primary(t), (apBy.get(primary(t)) || 0) + 1); }
     const sc = await fillRank(pend, P, S, Math.max(4 * slots, 40));
-    const pool = sc.slice(0, Math.max(slots * 2, slots + 5)); const picks = []; const per = new Map();
+    const pool = sc.slice(0, Math.max(slots * 2, slots + 5)); const picks = []; const took = fillTaker(apBy, P.pat.repetition ? 2 : 5);
     while (picks.length < slots && pool.length) {
       const ws = pool.map(x => Math.exp(x.s * 2)); const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, i = 0; for (; i < pool.length; i++) { r -= ws[i]; if (r <= 0) break; }
-      const x = pool.splice(Math.min(i, pool.length - 1), 1)[0]; const a = primary(x.t);
-      if ((per.get(a) || 0) >= 2 || (apBy.get(a) || 0) + (per.get(a) || 0) >= (P.pat.repetition ? 2 : 5)) continue;
-      per.set(a, (per.get(a) || 0) + 1); picks.push({ id: x.t.id });
+      const x = pool.splice(Math.min(i, pool.length - 1), 1)[0]; if (took(x.t)) picks.push({ id: x.t.id });
     }
     const fresh = [];
     if (picks.length < slots && !(opt.stopped && opt.stopped())) {
       say("Looking for more songs that fit…");
       try { await this.generate(ctx, { target: slots - picks.length, onProgress: say, stopped: opt.stopped,
-        onBatch: async list => { const ok = list.filter(x => !fresh.some(y => Core.sameRecording(y.t, x.t))); fresh.push(...ok); return { added: ok.length, addedIds: ok.map(x => x.t.id) }; } }); } catch (e) { if (e.code !== "NO_SEEDS") throw e; }
+        onBatch: async list => { const ok = list.filter(x => took(x.t)); fresh.push(...ok); return { added: ok.length, addedIds: ok.map(x => x.t.id) }; } }); } catch (e) { if (e.code !== "NO_SEEDS") throw e; }
     }
     return { picks, fresh };
   }
@@ -1669,7 +1699,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, fillRank, requestFit, simOrder, TAIL_ID, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, fillRank, fillTaker, requestFit, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

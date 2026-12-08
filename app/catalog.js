@@ -14,7 +14,10 @@ function memo(key, max = 6000) {
   return { get: k => load().get(k), set: (k, v) => { load().delete(k); load().set(k, v); save(); } };
 }
 /* "-2": languages found by franc; the word-list answers stored before it are dropped */
-const LANGS = memo("mixer-langs-2"), YEARS = memo("mixer-years"), MBIDS = memo("mixer-mbids");
+/* recording IDs by the song's own catalog ID ("dz:…"); the first version also cached throwaway batch keys ("s0"), so it's left behind */
+const LANGS = memo("mixer-langs-2"), YEARS = memo("mixer-years"), MBIDS = memo("mixer-mbids-2");
+const realId = id => typeof id === "string" && /^[a-z]+:./.test(id);
+try { if (BROWSER && G.localStorage) G.localStorage.removeItem("mixer-mbids"); } catch {}
 /* lyric themes per song (app/themes.js): 9 numbers 0–99 in Themes.KEYS order, then how the song treats them (graphic level 0–3,
    or -1 unknown; seven tone markers and "you"/"me" per 100 words, ×10); 0 = looked up, nothing to read */
 const THEMES = memo("mixer-themes-2", 5000);
@@ -193,8 +196,8 @@ const songFile = (dir, file) => (netAsk(), BROWSER ? fetch(`data/songs/${dir}/${
 const SONG_K = new Map(), SONG_N = new Map();
 /* as lbsongs.base: brackets (full-width too), a ～x～ / -x- / open-bracket tail, a " - " tail and "feat." come off; an en or em dash
    tail stays (usually part of the title); a bare "with" is part of the title ("Stay With Me") */
-const songBase = t => { const b = String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " "), u = b.replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ");
-  return (songNorm(u) ? u : b).replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim(); }; /* a title that is all tail ("＊〜アスタリスク〜") keeps it */
+const songBase = t => { const b0 = String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " "), b = songNorm(b0) ? b0 : String(t || ""), u = b.replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ");
+  return (songNorm(u) ? u : b).replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim(); }; /* a title that is all brackets or all tail ("【reila】", "＊〜アスタリスク〜") keeps them */
 /* a title or artist as the song table keys it: Latin accents folded (Core.fold), "&" as "and", then letters, digits, marks and "$".
    Marks are kept, so scripts that write vowels and voicing with them stay apart (がっこう ≠ かっこう, दिल ≠ दल); as lbsongs.songkey */
 const songNorm = s => Core.fold(s).replace(/&/g, "and").replace(/[^\p{L}\p{N}\p{M}$]/gu, "");
@@ -234,7 +237,7 @@ const LB = {
   key: t => Core.norm(Core.baseTitle(t.t) || t.t) + "|" + Core.norm(Core.firstArtist(t.a)),
   /* tracks → Map(track.id → {rec, artists}) ; tries the first artist, then the full credit */
   async lookup(tracks) {
-    for (const t of tracks) if (t && !t.mbid && t.id) { const c = MBIDS.get(t.id); if (c) { t.mbid = c[0]; t.ambids = c[1] || []; } }
+    for (const t of tracks) if (t && !t.mbid && realId(t.id)) { const c = MBIDS.get(t.id); if (c) { t.mbid = c[0]; t.ambids = c[1] || []; } }
     const out = new Map(); const todo = tracks.filter(t => t && t.t && t.a && !t.mbid); out.failed = new Set(); /* ids whose request failed */
     for (const t of tracks) if (t && t.mbid) out.set(t.id, { rec: t.mbid, artists: t.ambids || [] });
     const title = t => String(t.t).replace(/\s*[\(\[](feat|ft|with)\.?\s[^\)\]]*[\)\]]/ig, "").trim();
@@ -243,7 +246,7 @@ const LB = {
       for (let i = 0; i < left.length; i += 40) {
         const chunk = left.slice(i, i + 40);
         let res = []; try { res = await lbxLimit(() => postJSON(`${LBX}/acr-lookup/json`, chunk.map(t => ({ artist_credit_name: pass(t), recording_name: title(t) })))); } catch { chunk.forEach(t => out.failed.add(t.id)); continue; }
-        for (const r of res || []) { const t = chunk[r.index]; if (t && r.recording_mbid) { out.set(t.id, { rec: r.recording_mbid, artists: r.artist_mbids || [] }); t.mbid = r.recording_mbid; t.ambids = r.artist_mbids || []; if (t.id) MBIDS.set(t.id, [t.mbid, t.ambids]); } }
+        for (const r of res || []) { const t = chunk[r.index]; if (t && r.recording_mbid) { out.set(t.id, { rec: r.recording_mbid, artists: r.artist_mbids || [] }); t.mbid = r.recording_mbid; t.ambids = r.artist_mbids || []; if (realId(t.id)) MBIDS.set(t.id, [t.mbid, t.ambids]); } }
       }
       if (pass === undefined) break;
     }
@@ -510,7 +513,7 @@ async function languageOf0(t, deep) {
   if (ly && ly.instrumental) { noteThemes(t, null); return (t.lang = { main: null, langs: [], src: "instrumental" }); }
   const d = ly && ly.text ? detectLang(ly.text) : null;
   /* the lyrics are here anyway: what they're about, for free. A quick lookup that found nothing settles nothing (a full search may) */
-  if (ly || deep) noteThemes(t, d && ly && ly.text && Th() ? ly.text : null, d && d.main);
+  if ((ly && ly.text) || deep) noteThemes(t, d && ly && ly.text && Th() ? ly.text : null, d && d.main);
   if (d) return (t.lang = { main: d.main, langs: d.langs, src: "lyrics" });
   const g = guessLang(t.t); return (t.lang = g ? { main: g, langs: [g], src: "title", deep } : { main: null, langs: [], src: "unknown", deep });
 }
@@ -524,7 +527,8 @@ async function themesOf(t, deep = true) {
   const c = t.id ? THEMES.get(t.id) : undefined; if (c !== undefined) { t.trt = unpackTr(c); return (t.th = unpackTh(c)); }
   const ly = await LRCLIB.lyrics(t, deep); if (ly === undefined) return null; /* couldn't check right now: try again another time */
   if (!ly) { if (deep) noteThemes(t, null); return null; } /* a quick lookup's miss isn't "no lyrics": a full search may still find them */
-  if (ly.instrumental || !ly.text) { noteThemes(t, null); return null; }
+  if (ly.instrumental) { noteThemes(t, null); return null; }
+  if (!ly.text) { if (deep) noteThemes(t, null); return null; } /* an entry with no text after a quick lookup settles nothing */
   const d = detectLang(ly.text); if (d && (!t.lang || t.lang.src !== "lyrics")) { t.lang = { main: d.main, langs: d.langs, src: "lyrics" }; if (t.id) LANGS.set(t.id, t.lang); }
   noteThemes(t, d ? ly.text : null, d && d.main); return t.th;
 }

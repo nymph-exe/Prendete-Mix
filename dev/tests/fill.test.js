@@ -75,11 +75,17 @@ const r9 = await E.fillRank(waiting, profile(big), S, 40); const ms = Date.now()
 ok("only the best `keep` are compared in full", r9.length <= 40, r9.length);
 ok("the page gets its turn while it works (it yields)", ticks > 0 || ms < 30, { ticks, ms });
 
-/* hidden gems: the song table's little-known finds are looked up first (ids count from the most-listened; past TAIL_ID is the long tail) */
-const finds = [{ t: "Hit", s: 3, id: 120 }, { t: "Tail A", s: 1, id: E.TAIL_ID + 5 }, { t: "Other source", s: 2.5 }, { t: "Tail B", s: 2, id: E.TAIL_ID + 900 }];
-ok("usual order: best first, whatever the source", E.simOrder(finds, false).map(g => g.t).join() === "Hit,Other source,Tail B,Tail A", E.simOrder(finds, false).map(g => g.t));
-ok("hidden gems: the table's long-tail finds first, best first among them, then the rest", E.simOrder(finds, true).map(g => g.t).join() === "Tail B,Tail A,Hit,Other source", E.simOrder(finds, true).map(g => g.t));
-ok("the list itself isn't reordered", finds.map(g => g.t).join() === "Hit,Tail A,Other source,Tail B");
+/* the first, cheap ranking also sees closeness: 60 songs recommended before the direction changed and 10 after, with no sound profile
+   to tell them apart otherwise (review, 8 Dec: the 40 kept were all old ones, so nothing could be filled in) */
+const oldOnes = Array.from({ length: 60 }, () => song({ e: .84, d: .8, v: .58, ac: .06, sc: .22 }, { sex: .66, party: .62 }, "explicit"));
+const newOnes = Array.from({ length: 10 }, () => song({ e: .23, d: .33, v: .31, ac: .8, sc: .06 }, { love: .78 }, "clean"));
+const r10 = await E.fillRank([...oldOnes, ...newOnes], profile(quiet), S, 40);
+ok("after a direction change, the fill's cut keeps the songs that fit it now (10 of 10), not the oldest", newOnes.every(t => ids(r10).includes(t.id)) && !ids(r10).some(x => oldOnes.some(t => t.id === x)), { kept: r10.length, newKept: newOnes.filter(t => ids(r10).includes(t.id)).length });
+
+/* the waiting songs a fill picks and the new songs it finds share one count per artist and one duplicate check */
+{ const take = E.fillTaker(new Map([["artist 9", 4]]), 5), s1 = (t, a) => ({ id: "x" + Math.random(), t, a });
+  const got = [take(s1("Song A", "Artist 9")), take(s1("Song B", "Artist 9")), take(s1("Song C", "Artist 8")), take(s1("Song C", "Artist 8")), take(s1("Song D", "Artist 8")), take(s1("Song E", "Artist 8"))];
+  ok("one more song by an artist already near the limit, the same recording never twice, at most two per artist in one fill", got.join() === "true,false,true,false,true,false", got); }
 
 /* the same terms as a recommendation run: requestFit gives one answer for both */
 const q = E.requestFit(farther, profile(loud), 2.2);
