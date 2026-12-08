@@ -40,4 +40,28 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
   eq("genre words in Japanese, Korean and Russian script are read", [r1.traits.keywords.includes("city pop"), r1.traits.languages.includes("ja"), r2.traits.keywords.includes("k-pop"), r3.traits.keywords.includes("hip hop"), r3.traits.languages.includes("ru")], [true, true, true, true, true]); }
 { const e = s0 => JSON.stringify(R.read(s0).traits.era);
   eq("“nothing after 2010” is up to 2010; “nothing older than 2015” is 2015 on", [e("hip hop, nothing after 2010"), e("nada después de 2010"), e("nothing older than 2015"), e("pre-2010 rap"), e("2005 or earlier")], ["[1900,2010]", "[1900,2010]", "[2015," + new Date().getFullYear() + "]", "[1900,2010]", "[1900,2005]"]); }
+/* names in other scripts (1 Dec 2026): a pasted "Title - Artist" counts as a song when neither side has Latin capitals */
+{ const songs = t => R.read(t).references.map(x => [x.title, x.artist]);
+  eq("Cyrillic: Кино - Группа крови is a song (order checked in the catalog)", songs("música como Кино - Группа крови"), [["Кино", "Группа крови"]]);
+  eq("Hangul: 좋은 날 - 아이유 is a song", songs("좋은 날 - 아이유 for a rainy day"), [["좋은 날", "아이유"]]);
+  eq("Arabic: تملي معاك - عمرو دياب is a song", songs("تملي معاك - عمرو دياب"), [["تملي معاك", "عمرو دياب"]]);
+  eq("still no song from plain lowercase words", songs("chill - relaxing music for studying"), []);
+  /* a genre and a description in another script is a request, not a song (Dec 2026 review) */
+  eq("a genre on either side of the dash isn't a song: 힙합 - 신나는 노래, シティポップ - 夏の夜に聴きたい曲, راب - أغاني حماسية",
+    [songs("힙합 - 신나는 노래"), songs("シティポップ - 夏の夜に聴きたい曲"), songs("راب - أغاني حماسية")], [[], [], []]);
+  eq("…and those genres are still read as genres", [R.read("힙합 - 신나는 노래").traits.keywords, R.read("シティポップ - 夏の夜に聴きたい曲").traits.keywords], [["hip hop"], ["city pop"]]);
+  eq("a title that contains a genre word stays whole: ロックンロール・ウィドウ - 山口百恵", songs("ロックンロール・ウィドウ - 山口百恵"), [["ロックンロール・ウィドウ", "山口百恵"]]);
+  eq("capitalised Cyrillic genre and description is a request too: Рэп - Для тренировки, Рок - Для дороги",
+    [songs("Рэп - Для тренировки"), R.read("Рэп - Для тренировки").traits.keywords, songs("Рок - Для дороги")], [[], ["hip hop"], []]);
+  eq("titles keep their own words: Рок-н-ролл мёртв - Аквариум, Feliz Navidad - José Feliciano, 인디언 인형처럼 - 나미",
+    [songs("Рок-н-ролл мёртв - Аквариум"), songs("navidad: Feliz Navidad - José Feliciano"), songs("인디언 인형처럼 - 나미")], [[["Рок-н-ролл мёртв", "Аквариум"]], [["Feliz Navidad", "José Feliciano"]], [["인디언 인형처럼", "나미"]]]);
+  eq("a pair with no capitals in a caseless script is only tentative, and a Latin-capital pair isn't",
+    [R.read("雨の日 - しっとり").references.map(x => !!x.tentative), R.read("좋은 날 - 아이유").references.map(x => !!x.tentative), R.read("Кино - Группа крови").references.map(x => !!x.tentative)], [[true], [true], [false]]);
+  eq("a dash inside quotes belongs to the title, and quotes round a title come off: \"Wonderwall - Remastered\" by Oasis, \"Feliz Navidad\" - José Feliciano",
+    [R.read('tipo "Despacito - Remix" de Luis Fonsi').references.map(x => [x.title, x.artist]), songs('"Feliz Navidad" - José Feliciano')], [[["Despacito - Remix", "Luis Fonsi"]], [["Feliz Navidad", "José Feliciano"]]]);
+  eq("after Hangul, an exclusion is still read in the right place: 밤편지 - 아이유, sin Daddy Yankee", R.read("밤편지 - 아이유, sin Daddy Yankee").excludeArtists, ["Daddy Yankee"]);
+  eq("a private-use character in the text doesn't hide the request after it", R.read("Gasolina - Daddy Yankee \uE000\nsomething with more rock please").traits.keywords, ["rock"]);
+  eq("a genre word inside another word isn't that genre (урок, ロックンロール)", [R.read("урок музыки").traits.keywords, R.read("ロックンロール・ウィドウ - 山口百恵").traits.keywords], [[], []]); }
+{ const k = t => R.read(t).traits.keywords;
+  eq("Vietnamese genres typed with or without marks (đ folds to d)", [k("nhạc đỏ và nhạc vàng").sort(), k("nhac do va nhac vang").sort()], [["nhạc vàng", "nhạc đỏ"], ["nhạc vàng", "nhạc đỏ"]]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

@@ -26,5 +26,15 @@ const fnv = k => { let h = 0x811c9dc5; for (const b of new TextEncoder().encode(
   ok("a missing file (404) is 'not in the table', and remembered", miss === null && asked === n2, { miss, asked: asked - n1 });
   mode = "down"; const s1 = await C.Similar.of("Made Up Artist"); mode = "up"; const s2 = await C.Similar.of("Made Up Artist");
   ok("similar artists: a failed download is tried again", s1 === null && s2 && s2.similar[0].name === "Other A", { s1, s2 });
+  /* failed requests are counted per run (Dec 2026): a run sees its own failures, and is told when another run overlapped it */
+  { mode = "down"; const used = new Set([C.Similar.shard(C.Similar.key("Made Up Artist"))]); const names = [];
+    for (let i = 0; names.length < 3; i++) { const n = "Run Artist " + i, sh = C.Similar.shard(C.Similar.key(n)); if (!used.has(sh)) { used.add(sh); names.push(n); } }
+    const miss = async n => { try { await C.Similar.of(n); } catch (e) { /* counted */ } };
+    const r1 = C.netRun(); await miss(names[0]); const a = r1.get();
+    const r2 = C.netRun(); await miss(names[1]); r1.end(); await miss(names[2]); const b1 = r1.get(), b2 = r2.get(); r2.end();
+    const r3 = C.netRun(); const c = r3.get(); r3.end();
+    ok("a run counts its own failed requests", a.failed === 1 && a.asked === 1 && !a.shared, a);
+    ok("two runs at once are both marked shared; a finished run stops counting", b1.shared && b2.shared && b1.failed === 2 && b2.failed === 2 && b2.asked === 2, { b1, b2 });
+    ok("a run that starts after the others ended starts from zero, not shared", c.failed === 0 && c.asked === 0 && !c.shared, c); mode = "up"; }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

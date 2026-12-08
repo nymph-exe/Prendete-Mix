@@ -58,7 +58,7 @@ function toast(msg, ms = 4200) {
 }
 const langName = t => (t && t.lang && t.lang.src === "lyrics" && t.lang.langs.length ? t.lang.langs.map(l => (Catalog.LANG_NAMES || {})[l] || l).join(" + ") : t && t.lang && t.lang.src === "instrumental" ? "Instrumental" : "");
 function hue(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
-function placeholder(t) { const d = h("div", { class: "ph", "aria-hidden": "true", text: (t.t || "♪").replace(/^[^A-Za-z0-9À-ÿ]+/, "").charAt(0).toUpperCase() || "♪" }); const a = hue(t.id || t.t); d.style.background = `linear-gradient(135deg,hsl(${a} 70% 42%),hsl(${(a + 40) % 360} 80% 28%))`; return d; }
+function placeholder(t) { const d = h("div", { class: "ph", "aria-hidden": "true", text: Array.from(String(t.t || "").replace(/^[^\p{L}\p{N}]+/u, ""))[0]?.toUpperCase() || "♪" }); const a = hue(t.id || t.t); d.style.background = `linear-gradient(135deg,hsl(${a} 70% 42%),hsl(${(a + 40) % 360} 80% 28%))`; return d; }
 function coverEl(t) { const src = https(t.cov); if (!src) return placeholder(t); const im = h("img", { src, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" }); im.addEventListener("error", () => im.replaceWith(placeholder(t)), { once: true }); return im; }
 function download(name, data, type) { const b = new Blob([data], { type }); const u = URL.createObjectURL(b); const a = h("a", { href: u, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
 const clone = o => (typeof structuredClone === "function" ? structuredClone(o) : JSON.parse(JSON.stringify(o)));
@@ -90,6 +90,21 @@ const DB = (() => {
       t.oncomplete = () => res(); t.onerror = () => rej(new Core.OpError("SAVE", "Couldn't save the change" + (t.error && /quota/i.test(t.error.name) ? ": this browser is out of space." : ". Try again."))); t.onabort = t.onerror;
     });
   }
+  /* one record read and written back in the same IndexedDB transaction (with ops alongside), so no other tab's write can land in
+     between, with or without Web Locks; fn(stored) must not wait on anything. Resolves with what was written. The localStorage
+     fallback can't promise that across tabs: there only the Web Lock keeps two tabs' saves apart. */
+  function update(ops, store, key, fn) {
+    if (mode === "ls") { let cur; try { const v = localStorage.getItem(LP + store + ":" + key); cur = v == null ? undefined : JSON.parse(v); } catch {}
+      let next; try { next = fn(cur); } catch (e) { return Promise.reject(e); } return tx(ops.concat([{ store, key, value: next }])).then(() => next); }
+    return new Promise((res, rej) => {
+      let t, next, err = null; try { if (!db) throw new Error("closed"); t = db.transaction(["kv", "tracks"], "readwrite"); } catch (e) { return rej(new Core.OpError("SAVE", "Couldn't save. Reload the page and try again.")); }
+      const rq = t.objectStore(store).get(key);
+      rq.onsuccess = () => { try { next = fn(rq.result); } catch (e) { err = e; try { t.abort(); } catch {} return; }
+        for (const o of ops) { const st = t.objectStore(o.store); if (o.del) st.delete(o.key); else if (o.store === "tracks") st.put(o.value); else st.put(o.value, o.key); }
+        t.objectStore(store).put(next, key); };
+      t.oncomplete = () => res(next); t.onerror = () => rej(err || new Core.OpError("SAVE", "Couldn't save the change" + (t.error && /quota/i.test(t.error.name) ? ": this browser is out of space." : ". Try again."))); t.onabort = t.onerror;
+    });
+  }
   /* one record: { found, value }; a read that fails counts as "not known" rather than "deleted" */
   function get(store, key) {
     if (mode === "ls") { try { const v = localStorage.getItem(LP + store + ":" + key); return Promise.resolve(v == null ? { found: false } : { found: true, value: JSON.parse(v) }); } catch { return Promise.resolve({ found: true, value: undefined, failed: true }); } }
@@ -97,7 +112,7 @@ const DB = (() => {
   }
   /* the open connection has to be closed or deleting the database waits forever */
   function close() { if (db) { try { db.close(); } catch {} db = null; } }
-  return { open, all, get, tx, close, get mode() { return mode; } };
+  return { open, all, get, tx, update, close, get mode() { return mode; } };
 })();
 
 /* ---------- state ---------- */
@@ -107,7 +122,53 @@ function slimTrack(t) { const c = Object.assign({}, t); delete c._why; return c;
 /* other open tabs of the app hear about every saved change, so a stale tab can't overwrite a newer one */
 const BC = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("mixer") : null;
 function announce(m) { try { if (BC) BC.postMessage(m); } catch {} }
-function saveMeta() { return DB.tx([{ store: "kv", key: "meta", value: S.meta }]).then(r => { announce({ t: "meta" }); return r; }); }
+/* Settings are saved by merging: only what this tab changed since it last read them is written over what's stored (read and
+   repaired the way startup repairs them), so two tabs changing different settings at the same moment both keep theirs. Lists merge
+   by entry (an artist added to "Never suggest" in one tab and another removed in the other both stick), objects key by key at any
+   depth; the same setting changed in both: the later wins. Changes made while a save is under way stay as unsaved changes. */
+let META_BASE = null; const metaCopy = m => JSON.parse(JSON.stringify(m === undefined ? null : m));
+function metaBase(m) { META_BASE = metaCopy(m); }
+/* A removal in the other tab beats an edit made inside the same thing here: a key removed there stays removed while this tab saves
+   its memo or a refreshed token; an artist un-banned there stays un-banned though this tab linked it. Something this tab replaced
+   whole (a new key, another Client ID, an artist banned again) is this tab's own and stays. */
+const metaName = x => (typeof x === "string" ? x.trim().toLowerCase() : x && typeof x === "object" && typeof x.name === "string" ? x.name.trim().toLowerCase() : null);
+/* two list entries are the same thing: linked ones by their catalog ids (two artists can share a name), otherwise by name */
+const metaIds = x => (x && typeof x === "object" ? [].concat(x.dz || [], x.mb || []).map(String) : []);
+const metaSame = (a, b) => { const ia = metaIds(a), ib = metaIds(b); if (ia.length && ib.length) return ia.some(i => ib.includes(i)); const n = metaName(a); return n != null && n === metaName(b); };
+function mergeMeta(base, mine, fresh) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), obj = x => !!x && typeof x === "object" && !Array.isArray(x);
+  if (same(mine, base)) return metaCopy(fresh);
+  if (Array.isArray(mine) && Array.isArray(base) && Array.isArray(fresh)) { const k = x => JSON.stringify(x), B = new Set(base.map(k)), M = new Set(mine.map(k)), F = new Set(fresh.map(k));
+    /* an entry changed on one side whose earlier form the other side removed stays removed, whichever side saved first */
+    const goneThere = x => base.some(b => metaSame(b, x) && !fresh.some(f => metaSame(b, f))), goneHere = x => base.some(b => metaSame(b, x) && !mine.some(m => metaSame(b, m)));
+    return fresh.filter(x => !M.has(k(x)) && !B.has(k(x)) && !goneHere(x)).concat(mine.filter(x => F.has(k(x)) || (!B.has(k(x)) && !goneThere(x)))).map(metaCopy); }
+  if (obj(mine) && obj(base) && obj(fresh)) { const out = metaCopy(fresh);
+    /* the same thing: the same key, else the same Client ID, else the same name (a cleared token doesn't make it another thing) */
+    const sameThing = (b, m) => { if (!obj(b) || !obj(m)) return false; const f = ["key", "id", "name"].find(f => b[f] != null); return !f || same(b[f], m[f]); };
+    for (const key of new Set([...Object.keys(mine), ...Object.keys(base)])) { if (same(mine[key], base[key])) continue;
+      if (!(key in mine)) { if (!(key in fresh && sameThing(base[key], fresh[key]) === false && obj(fresh[key]))) delete out[key]; continue; } /* removed here; something new there stays */
+      if (key in base && !(key in fresh) && sameThing(base[key], mine[key])) continue; /* removed there, only edited inside here */
+      out[key] = key in fresh && key in base ? mergeMeta(base[key], mine[key], fresh[key]) : metaCopy(mine[key]); }
+    return out; }
+  return metaCopy(mine);
+}
+/* into S.meta in place; list entries equal to ones already there stay the same objects (the ban editor finds its entries by identity) */
+function adoptMeta(next) { for (const k of Object.keys(S.meta)) if (!(k in next)) delete S.meta[k];
+  for (const k of Object.keys(next)) { const cur = S.meta[k], nx = next[k];
+    if (Array.isArray(cur) && Array.isArray(nx)) { const pool = new Map(); cur.forEach(x => { const j = JSON.stringify(x); if (!pool.has(j)) pool.set(j, x); }); cur.splice(0, cur.length, ...nx.map(x => pool.get(JSON.stringify(x)) || x)); }
+    else S.meta[k] = nx; } }
+/* extra: other writes that must land in the same transaction (a new or deleted playlist with the order that lists it).
+   The stored settings are read, merged and written in one transaction; the lock also keeps this tab's saves in order. */
+function saveMeta(extra = []) {
+  const run = async () => {
+    const mine = metaCopy(S.meta), base = metaCopy(META_BASE);
+    const next = await DB.update(extra, "kv", "meta", stored => base && stored && typeof stored === "object" ? mergeMeta(base, mine, fixMeta(metaCopy(stored))) : mine);
+    /* in memory, the order lists only playlists this tab has (or is saving now): one another tab added shows up when its own message does */
+    const known = id => S.pls.has(id) || (mine.order || []).includes(id), here = Object.assign({}, next, { order: (next.order || []).filter(known) });
+    adoptMeta(mergeMeta(mine, metaCopy(S.meta), here)); metaBase(here); announce({ t: "meta" });
+  };
+  return typeof navigator !== "undefined" && navigator.locks && navigator.locks.request ? navigator.locks.request("mixer-meta", run) : run();
+}
 function saveTracks(list) { list.forEach(t => S.tr.set(t.id, t)); DB.tx(list.map(t => ({ store: "tracks", value: slimTrack(t) }))).catch(() => {}); }
 /* Every playlist change goes through mutate(): clone → apply → validate invariants → persist atomically → swap in.
    A failed save leaves the previous state untouched (OPS-003, OPS-015). Calls run one at a time. */

@@ -19,5 +19,8 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   }
   ok("a remix isn't looked up", (await T.of("Someone Like You (Remix)", "Adele")) === null);
   ok("a song nobody listed gives nothing", (await T.of("Zzz Not A Real Song Qq", "Nobody At All")) === null);
+  /* a title with a word that is also a version word is looked up, not refused as a version (Dec 2026) */
+  { const hit = await T.of("Cover Me Up", "Jason Isbell"), live = await T.of("Cover Me Up (Live)", "Jason Isbell");
+    ok("“Cover Me Up” by Jason Isbell is found; its live version isn't looked up as the song", hit && hit.similar.length > 0 && live === null, { hit: !!hit, live }); }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

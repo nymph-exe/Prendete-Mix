@@ -109,10 +109,10 @@ async function deletePlaylist(id) {
   const pl = S.pls.get(id); if (!pl) return;
   const ok = await confirmSheet({ title: `Delete “${pl.name}”?`, text: "This removes the playlist with its recommendations, rejections and feedback. It can't be undone, so save a backup first if you might want it back. Other playlists keep all their songs.", ok: "Delete playlist" }); if (!ok) return;
   const j = S.jobs.get(id); if (j) j.stop = true;
-  const order = S.meta.order.filter(x => x !== id); const metaNext = Object.assign({}, S.meta, { order });
-  try { await DB.tx([{ store: "kv", key: "pl:" + id, del: true }, { store: "kv", key: "snap:" + id, del: true }, { store: "kv", key: "meta", value: metaNext }]); }
-  catch (e) { return toast(e.message || "Couldn't delete. Nothing changed."); }
-  S.pls.delete(id); S.snaps.delete(id); S.meta.order = order; S.reports.delete(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
+  const was = S.meta.order.slice(); S.meta.order = was.filter(x => x !== id);
+  try { await saveMeta([{ store: "kv", key: "pl:" + id, del: true }, { store: "kv", key: "snap:" + id, del: true }]); }
+  catch (e) { if (!S.meta.order.includes(id)) S.meta.order.splice(Math.min(Math.max(was.indexOf(id), 0), S.meta.order.length), 0, id); return toast(e.message || "Couldn't delete. Nothing changed."); }
+  S.pls.delete(id); S.snaps.delete(id); S.reports.delete(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
 }
 
 /* ---------- global settings ---------- */
@@ -259,7 +259,9 @@ async function restoreBackup(file) {
   const ops = [...S.pls.keys()].map(k => ({ store: "kv", key: "pl:" + k, del: true })).concat([...S.snaps.keys()].map(k => ({ store: "kv", key: "snap:" + k, del: true })),
     data.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), data.snaps.map(([k, v]) => ({ store: "kv", key: "snap:" + k, value: v })), data.tracks.map(t => ({ store: "tracks", value: t })), [{ store: "kv", key: "meta", value: meta }],
     addR.map(x => ({ store: "kv", key: "assess:" + x.id, value: x })), addR.length ? [{ store: "kv", key: "assess:index", value: mine.map(x => x.id).concat(addR.map(x => x.id)) }] : []);
-  try { await DB.tx(ops); } catch (e) { return toast(e.message || "Couldn't restore. Nothing changed."); }
+  /* under the settings lock, so a settings save in another tab lands before the restore or after it, never in between */
+  const write = () => DB.tx(ops);
+  try { await (navigator.locks && navigator.locks.request ? navigator.locks.request("mixer-meta", write) : write()); } catch (e) { return toast(e.message || "Couldn't restore. Nothing changed."); }
   announce({ t: "reload" }); toast("Backup restored."); setTimeout(() => { location.hash = "#/"; location.reload(); }, 600);
 }
 async function eraseAll() {
@@ -291,11 +293,11 @@ async function startJob(id, kind) {
   const job = { kind, msg: kind === "fill" ? "Getting ready to fill…" : "Getting ready…", stop: false, epoch: pl.epoch, found: 0 }; S.jobs.set(id, job); S.reports.delete(id);
   const say = t => { job.msg = t; const e = $("#jobmsg"); if (e && S.route.id === id && !job.stop) e.textContent = t; };
   /* requests that failed during this run: a shortfall then may be the network's doing, not a sign that nothing else fits */
-  const net0 = Catalog.net ? Catalog.net() : null;
-  const netNote = short => { if (!net0 || !short) return ""; const n = Catalog.net(), f = n.failed - net0.failed, a = n.asked - net0.asked;
-    return f > 0 ? ` ${plural(f, "request")} to Deezer or the song table failed during this run (of ${a}), so songs that fit may have been missed. Try again in a little while.` : ""; };
+  refresh(id); /* before the run is counted, so a throw here can't leave it open */
+  const net = Catalog.netRun ? Catalog.netRun() : null;
+  const netNote = short => { if (!net || !short) return ""; const n = net.get();
+    return n.failed > 0 ? ` ${plural(n.failed, "request")} to Deezer or the song table failed during this run (of ${n.asked}${n.shared ? ", counting another run that was going at the same time" : ""}), so songs that fit may have been missed. Try again in a little while.` : ""; };
   const ctx = { latest: () => S.pls.get(id) || null, getTrack, never: S.meta.never, saveTracks, ai: eng.ai, stopped: () => job.stop || !S.pls.has(id) };
-  refresh(id);
   try {
     if (kind === "fill") {
       const slots = Core.counts(S.pls.get(id)).available;
@@ -340,7 +342,7 @@ async function startJob(id, kind) {
     if (!S.pls.has(id) || (e && e.code === "GONE")) return;
     const msg = e && e.code === "STALE" ? "The playlist was reset while that was running, so its results were dropped." : e instanceof Core.OpError ? e.message : "Something unexpected went wrong. Try again.";
     report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg, { err: !job.found });
-  } finally { S.jobs.delete(id); if (S.pls.has(id)) refresh(id); }
+  } finally { if (net) net.end(); S.jobs.delete(id); if (S.pls.has(id)) refresh(id); }
 }
 
 /* ---------- quiet background job: language tags for songs already in playlists (lyrics via LRCLIB) ---------- */
@@ -377,15 +379,19 @@ async function heard(m) {
   if (!m || !S.meta) return;
   if (m.t === "assess") { if (typeof asHeard === "function") asHeard(m); return; }
   if (m.t === "reload") return setTimeout(() => location.reload(), 800);
-  if (m.t === "meta") { const r = await DB.get("kv", "meta"); if (!r.found || !r.value) return; const fresh = fixMeta(r.value);
-    for (const k of Object.keys(fresh)) { if (Array.isArray(S.meta[k]) && Array.isArray(fresh[k])) S.meta[k].splice(0, S.meta[k].length, ...fresh[k]); else S.meta[k] = fresh[k]; }
-    S.meta.order = S.meta.order.filter(id => S.pls.has(id)); Catalog.SETTINGS.country = S.meta.country; Catalog.SETTINGS.lastfm = S.meta.keys.lastfm || null; spotifySetup();
+  if (m.t === "meta") {
+    /* another tab saved settings: take them, keeping this tab's own changes that aren't saved yet */
+    const sync = async () => { const r = await DB.get("kv", "meta"); if (!r.found || !r.value) return false; const fresh = fixMeta(r.value); fresh.order = fresh.order.filter(id => S.pls.has(id));
+      adoptMeta(META_BASE ? mergeMeta(META_BASE, S.meta, fresh) : fresh); metaBase(fresh); return true; };
+    const got = navigator.locks && navigator.locks.request ? await navigator.locks.request("mixer-meta", sync) : await sync(); if (!got) return;
+    Catalog.SETTINGS.country = S.meta.country; Catalog.SETTINGS.lastfm = S.meta.keys.lastfm || null; spotifySetup();
     if ((S.route.v === "settings" || S.route.v === "home") && !typing()) render(); return; }
-  if (m.t === "del") { S.pls.delete(m.id); S.meta.order = S.meta.order.filter(x => x !== m.id); if ((S.route.v === "home" || (S.route.v === "pl" && S.route.id === m.id)) && !typing()) render(); return; }
+  /* a playlist added or deleted in another tab is that tab's saved change to the order, not this tab's: the baseline gets it too */
+  if (m.t === "del") { S.pls.delete(m.id); S.meta.order = S.meta.order.filter(x => x !== m.id); if (META_BASE && Array.isArray(META_BASE.order)) META_BASE.order = META_BASE.order.filter(x => x !== m.id); if ((S.route.v === "home" || (S.route.v === "pl" && S.route.id === m.id)) && !typing()) render(); return; }
   if (m.t === "pl") { const r = await DB.get("kv", "pl:" + m.id); if (!r.found || !r.value) return; let pl; try { pl = Core.checkShape(r.value); } catch { return; }
     const missing = Object.keys(pl.rels).filter(x => !S.tr.has(x));
     for (const x of missing) { const t = await DB.get("tracks", x); const ok = t.found && Core.checkTrack(t.value); if (ok) S.tr.set(ok.id, ok); }
-    S.pls.set(m.id, pl); if (!S.meta.order.includes(m.id)) S.meta.order.unshift(m.id);
+    S.pls.set(m.id, pl); if (!S.meta.order.includes(m.id)) S.meta.order.unshift(m.id); if (META_BASE && Array.isArray(META_BASE.order) && !META_BASE.order.includes(m.id)) META_BASE.order.unshift(m.id);
     if (!typing()) refresh(m.id); }
 }
 if (BC) BC.onmessage = e => { heard(e.data).catch(() => {}); };
@@ -414,8 +420,10 @@ async function boot() {
     $("#view").replaceChildren(h("main", { class: "wrap" }, h("div", { class: "note err", text: "Couldn't set up the app: " + (e.message || e) + ". Check your connection and try again." }), btn("Try again", "red", () => location.reload())));
     return;
   }
-  const old = S.meta && ("autoNext" in S.meta || "loopV" in S.meta); S.meta = fixMeta(S.meta); if (old) saveMeta().catch(() => {});
-  S.meta.order = S.meta.order.filter(id => S.pls.has(id)).concat([...S.pls.keys()].filter(id => !S.meta.order.includes(id)));
+  const old = S.meta && ("autoNext" in S.meta || "loopV" in S.meta); S.meta = fixMeta(S.meta); metaBase(S.meta);
+  /* the order repaired against the playlists actually here: a change of this tab's, saved with the next save (and now when it differs) */
+  const ord = S.meta.order.filter(id => S.pls.has(id)).concat([...S.pls.keys()].filter(id => !S.meta.order.includes(id)));
+  if (old || ord.join() !== S.meta.order.join()) { S.meta.order = ord; saveMeta().catch(() => {}); }
   Catalog.SETTINGS.country = S.meta.country; Catalog.SETTINGS.lastfm = S.meta.keys.lastfm || null;
   spotifySetup(); spotifyReturn().catch(() => {});
   S.route = parseRoute(); render(true);
