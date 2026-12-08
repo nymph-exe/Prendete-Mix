@@ -193,8 +193,8 @@ const songFile = (dir, file) => (netAsk(), BROWSER ? fetch(`data/songs/${dir}/${
 const SONG_K = new Map(), SONG_N = new Map();
 /* as lbsongs.base: brackets (full-width too), a ～x～ / -x- / open-bracket tail, a " - " tail and "feat." come off; an en or em dash
    tail stays (usually part of the title); a bare "with" is part of the title ("Stay With Me") */
-const songBase = t => String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ")
-  .replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim();
+const songBase = t => { const b = String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " "), u = b.replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ");
+  return (songNorm(u) ? u : b).replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim(); }; /* a title that is all tail ("＊〜アスタリスク〜") keeps it */
 /* a title or artist as the song table keys it: Latin accents folded (Core.fold), "&" as "and", then letters, digits, marks and "$".
    Marks are kept, so scripts that write vowels and voicing with them stay apart (がっこう ≠ かっこう, दिल ≠ दल); as lbsongs.songkey */
 const songNorm = s => Core.fold(s).replace(/&/g, "and").replace(/[^\p{L}\p{N}\p{M}$]/gu, "");
