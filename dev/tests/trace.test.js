@@ -29,5 +29,5 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     const c = E.runTrace("pl-3"); c.note("sources", { radio: 3 }); c.note("sources", { radio: 4 });
     ok("a run made of parts keeps each part's sources", Array.isArray(E.traceOf("pl-3").sources) && E.traceOf("pl-3").sources.length === 2, E.traceOf("pl-3").sources);
   }
-  console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
-})();
+  console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
+})().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

@@ -64,7 +64,7 @@ GitHub Pages publishes `index.html`, `app/`, `data/` and `vendor/`. `dev/` stays
 | `vendor/franc.min.js` | franc 6.2.0 language detection (MIT) |
 | `vendor/ort/` | ONNX Runtime Web 1.31.1, single-threaded WebAssembly build (MIT) |
 | `vendor/models/` | Discogs-EffNet (MTG, Universitat Pompeu Fabra), CC BY-NC-ND 4.0: non-commercial use only |
-| `dev/tests/` | `node dev/tests/<name>.test.js`: core rules, reader, genre matching, robustness, "Never suggest", similar artists, Last.fm, Spotify, lyric themes, Listen (`npm install meyda` first), the song table, the blind assessment. `dev/tests/browser/`: Playwright runs against a local copy (how-to in `lib.js`) |
+| `dev/tests/` | `node dev/tests/run.js` runs them all offline with Node alone (add a git ref, e.g. `main`, to also check that every changed app script got a new `?v=`); one file: `node dev/tests/<name>.test.js`. Core rules, reader, genre matching, robustness, "Never suggest", similar artists, Last.fm, Spotify, lyric themes, Listen (with the vendored Meyda), the song table, the blind assessment, the run trace. `dev/tests/browser/`: Playwright runs against a local copy (how-to in `lib.js`) |
 | `dev/tools/kbwide.js` | `node dev/tools/kbwide.js` rebuilds the wide tier from Deezer's related artists |
 | `dev/tools/kbauto.js` | `node dev/tools/kbauto.js` rebuilds the auto tier from ListenBrainz genre tags and Deezer |
 | `dev/tools/lbsim.py` | Rebuilds `data/similar/` from the ListenBrainz statistics dump (how-to in the file) |
