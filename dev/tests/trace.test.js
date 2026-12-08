@@ -12,6 +12,14 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("only \"no reggaetón\": a reggaetón artist is ruled out (it passed: the check was skipped)", sfR.no === true, sfR);
   ok("…a trap artist is checked and clear", !sfT.no && sfT.clear === true, sfT);
   ok("…an artist nothing tags stays unchecked", E.styleFit(990003, only).known === false && !E.styleFit(990003, only).clear);
+  /* review: an artist's tags can arrive after the song was picked; the checks drop it then, in every mode, and never count it as checked */
+  const loose = { want: [], broad: [], notS: ["reggaeton"], taste: [["latin", 1]], ref: .3, strict: false, info: true };
+  const tR = { id: "dz:1", aid: [990001] }, tT = { id: "dz:2", aid: [990002] }, tU = { id: "dz:3", aid: [990003] };
+  ok("at the checks, a reggaetón lead artist is out without named styles too", E.styleOkAt && E.styleOkAt(tR, loose) === false && E.styleOkAt(tT, loose) === true);
+  ok("…and with only \"no reggaetón\"", E.styleOkAt && E.styleOkAt(tR, only) === false && E.styleOkAt(tU, only) === true);
+  const ev = (t, tagged) => E.styleEvidence && E.styleEvidence(t, only, new Set(tagged || []));
+  ok("evidence: the artist is that style → out, never \"checked\"", ev(tR) === "out", ev(tR));
+  ok("evidence: the song's own tags → song; the artist only → artist; nothing → none", ev(tT, ["dz:2"]) === "song" && ev(tT) === "artist" && ev(tU) === "none", [ev(tT, ["dz:2"]), ev(tT), ev(tU)]);
   const none = { want: [], broad: [], notS: [], taste: [], ref: .3, strict: false, info: false };
   ok("no style anywhere: nothing is checked, as before", E.styleFit(990001, none).known === false && !E.styleFit(990001, none).clear);
 
@@ -28,6 +36,9 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     ok("other playlists keep theirs", E.traceOf("pl-2") === null);
     const c = E.runTrace("pl-3"); c.note("sources", { radio: 3 }); c.note("sources", { radio: 4 });
     ok("a run made of parts keeps each part's sources", Array.isArray(E.traceOf("pl-3").sources) && E.traceOf("pl-3").sources.length === 2, E.traceOf("pl-3").sources);
+    const d = E.runTrace("pl-4", "fill search"); d.note("sources", { radio: 1 });
+    ok("one part: still a list; a fill's search says so", Array.isArray(E.traceOf("pl-4").sources) && E.traceOf("pl-4").kind === "fill search" && E.traceOf("pl-3").kind === "run", E.traceOf("pl-4"));
+    ok("a playlist's trace can be dropped (deleted playlist, AI run)", E.dropTrace && (E.dropTrace("pl-4"), E.traceOf("pl-4") === null));
   }
   /* audit 2.9: a suggested song's reason counts its sources for one starting song, not across all of them */
   if (typeof E.simWhy !== "function") ok("the reason for a suggested song can be checked", false, "no simWhy");

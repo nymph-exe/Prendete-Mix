@@ -100,9 +100,12 @@ function saveDirection(id, st) {
 async function undoReset(id) {
   const snap = S.snaps.get(id); if (!snap) return;
   const ok = await confirmSheet({ title: "Undo the last reset?", text: "Brings back the songs, recommendations, rejections, direction and status from just before the reset. Anything done since the reset is replaced.", ok: "Undo reset" }); if (!ok) return;
-  const cur = S.pls.get(id); if (!cur) return; const j = S.jobs.get(id); if (j) j.stop = true;
-  const back = clone(snap); back.epoch = cur.epoch + 1; back.updatedAt = Date.now(); back.history = cur.history.concat([{ at: Date.now(), type: "undo-reset" }]);
-  try { Core.validate(back); await DB.tx([{ store: "kv", key: "pl:" + id, value: back }, { store: "kv", key: "snap:" + id, del: true }]); S.pls.set(id, back); S.snaps.delete(id); announce({ t: "pl", id }); toast("Reset undone."); render(); }
+  if (!S.pls.get(id)) return; const j = S.jobs.get(id); if (j) j.stop = true;
+  /* through mutate, like every other change: it starts from the newest saved copy, so its history is kept and the new epoch is past any
+     other tab's (a run that tab started before can't save into the restored playlist) */
+  try { await mutate(id, p => { const back = clone(snap); back.epoch = p.epoch + 1; back.history = p.history.concat([{ at: Date.now(), type: "undo-reset" }]);
+      for (const k of Object.keys(p)) delete p[k]; Object.assign(p, back); }, { also: [{ store: "kv", key: "snap:" + id, del: true }], quiet: true });
+    S.snaps.delete(id); toast("Reset undone."); render(); }
   catch (e) { toast(e.message || "Couldn't undo. Nothing changed."); }
 }
 async function deletePlaylist(id) {
@@ -112,7 +115,7 @@ async function deletePlaylist(id) {
   const was = S.meta.order.slice(); S.meta.order = was.filter(x => x !== id);
   try { await saveMeta([{ store: "kv", key: "pl:" + id, del: true }, { store: "kv", key: "snap:" + id, del: true }]); }
   catch (e) { if (!S.meta.order.includes(id)) S.meta.order.splice(Math.min(Math.max(was.indexOf(id), 0), S.meta.order.length), 0, id); return toast(e.message || "Couldn't delete. Nothing changed."); }
-  S.pls.delete(id); S.snaps.delete(id); S.reports.delete(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
+  S.pls.delete(id); S.snaps.delete(id); S.reports.delete(id); if (Engines.dropTrace) Engines.dropTrace(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
 }
 
 /* ---------- global settings ---------- */
@@ -290,6 +293,7 @@ async function startJob(id, kind) {
   const pl = S.pls.get(id); if (!pl) return; if (S.jobs.has(id)) return toast("Already working on this playlist.");
   const eng = engineFor(pl);
   if (eng.err) return report(id, eng.err, { err: true, action: h("span", {}, h("a", { class: "lnk", href: "#/settings", text: "Open Settings" }), " · ", h("button", { class: "lnk", type: "button", text: "Use Classic for this playlist", onclick: () => act(() => mutate(id, p => { p.engine = { mode: "classic" }; Core.log(p, "engine", { mode: "classic" }); }), "Switched to Classic.").then(() => { S.reports.delete(id); render(); }) })) });
+  if (Engines.dropTrace) Engines.dropTrace(id); /* the trace shows this job or nothing: an AI run leaves no older Classic trace behind */
   const job = { kind, msg: kind === "fill" ? "Getting ready to fill…" : "Getting ready…", stop: false, epoch: pl.epoch, rev: pl.dirRev || 0, found: 0 }; S.jobs.set(id, job); S.reports.delete(id);
   const say = t => { job.msg = t; const e = $("#jobmsg"); if (e && S.route.id === id && !job.stop) e.textContent = t; };
   /* requests that failed during this run: a shortfall then may be the network's doing, not a sign that nothing else fits */

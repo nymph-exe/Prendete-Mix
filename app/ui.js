@@ -95,7 +95,8 @@ const DB = (() => {
      them, called after fn (so they can depend on what it decided). Resolves with what was written. The localStorage fallback can't
      promise that across tabs: there only the Web Lock keeps two tabs' saves apart. */
   function update(ops, store, key, fn) {
-    if (mode === "ls") { let cur; try { const v = localStorage.getItem(LP + store + ":" + key); cur = v == null ? undefined : JSON.parse(v); } catch {}
+    /* a stored copy that can't be read is "not known" (null), as in get: never "missing", which would read as deleted */
+    if (mode === "ls") { let cur; try { const v = localStorage.getItem(LP + store + ":" + key); cur = v == null ? undefined : JSON.parse(v); } catch { cur = null; }
       let next, more; try { next = fn(cur); more = typeof ops === "function" ? ops() : ops; } catch (e) { return Promise.reject(e); } return tx(more.concat([{ store, key, value: next }])).then(() => next); }
     return new Promise((res, rej) => {
       let t, next, err = null; try { if (!db) throw new Error("closed"); t = db.transaction(["kv", "tracks"], "readwrite"); } catch (e) { return rej(new Core.OpError("SAVE", "Couldn't save. Reload the page and try again.")); }
@@ -172,18 +173,19 @@ function saveMeta(extra = []) {
 }
 function saveTracks(list) { list.forEach(t => S.tr.set(t.id, t)); DB.tx(list.map(t => ({ store: "tracks", value: slimTrack(t) }))).catch(() => {}); }
 /* Every playlist change goes through mutate(): clone → apply → validate invariants → persist atomically → swap in.
-   A failed save leaves the previous state untouched (OPS-003, OPS-015). Calls run one at a time. */
+   A failed save leaves the previous state untouched (OPS-003, OPS-015). Calls run one at a time. opt.also: more writes in the same
+   transaction (undo-reset deletes its snapshot there). */
 let chain = Promise.resolve();
 function mutate(id, fn, opt = {}) {
   const run = async () => {
     const mine = S.pls.get(id); if (!mine) throw new Core.OpError("GONE", "This playlist no longer exists.");
     /* the newest saved copy is read, checked, changed and written back in one transaction: another tab may have changed or deleted
        this playlist, and without Web Locks it could otherwise save in between (two tabs approving at once lost 9 of 20 changes) */
-    let result, next, tr = [], gone = false;
+    let result, next, tr = [], gone = false, fresher = null;
     try {
-      await DB.update(() => tr.map(t => ({ store: "tracks", value: slimTrack(t) })), "kv", "pl:" + id, stored => {
+      await DB.update(() => tr.map(t => ({ store: "tracks", value: slimTrack(t) })).concat(opt.also || []), "kv", "pl:" + id, stored => {
         if (stored === undefined) { gone = true; throw new Core.OpError("GONE", "This playlist was deleted in another tab."); }
-        let cur = mine; if (stored && (stored.updatedAt || 0) > (mine.updatedAt || 0)) { try { cur = Core.checkShape(stored); } catch {} }
+        let cur = mine; if (stored && (stored.updatedAt || 0) > (mine.updatedAt || 0)) { try { cur = fresher = Core.checkShape(stored); } catch {} }
         if (opt.epoch != null && cur.epoch !== opt.epoch) throw new Core.OpError("STALE", "This playlist was reset while that was running, so the results were dropped.");
         if (opt.rev != null && (cur.dirRev || 0) !== opt.rev) throw new Core.OpError("STALE", "The direction changed while that was running, so the rest of its results weren't saved. Recalibrate to use the new one.");
         /* checked again once this save holds the lock: Stop may have been pressed while it waited */
@@ -192,7 +194,7 @@ function mutate(id, fn, opt = {}) {
         tr = (typeof opt.tracks === "function" ? opt.tracks(result, next) : opt.tracks || []).filter(Boolean);
         return next;
       });
-    } catch (e) { if (gone) S.pls.delete(id); throw e; }
+    } catch (e) { if (gone) S.pls.delete(id); else if (fresher) S.pls.set(id, fresher); /* a newer copy read on the way stays, even when this change can't be saved */ throw e; }
     tr.forEach(t => { S.tr.set(t.id, t); S.tmp.delete(t.id); }); S.pls.set(id, next); announce({ t: "pl", id });
     if (!opt.quiet) refresh(id);
     return result;

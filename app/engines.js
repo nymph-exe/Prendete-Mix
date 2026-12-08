@@ -947,6 +947,16 @@ function styleFit(id, S) {
   const fit = wf != null ? (tf != null ? (1 - tw) * wf + tw * tf : wf) : bf != null && tf != null ? .4 * bf + .6 * tf : bf != null ? bf : tf;
   return { fit, known: true, wf, top: V[0][0], n: V.length };
 }
+/* the last word on style at the checks, whatever path the song came by: a lead artist of a ruled-out style is out in every mode (its tags
+   may only have arrived after the song was picked: era checks, the next group's look-ups, another part of the run); with named styles,
+   an off-style lead artist is out too */
+function styleOkAt(t, S) { const sf = styleFit((t.aid || [])[0], S); if (sf.no) return false; if (!S.strict) return true; return !sf.known || styleGate(sf, S, true); }
+/* how a song was checked against a ruled-out style: "song" (its own listener tags cleared it), "artist" (only what's known about its
+   artist: tags, the scene map, or the sound of one of its songs), "none" (nothing to go on), "out" (its artist is that style) */
+function styleEvidence(t, S, songTagged) {
+  if (!(S.notS || []).length) return null; const sf = styleFit((t.aid || [])[0], S); if (sf.no) return "out";
+  return songTagged && songTagged.has(t.id) ? "song" : sf.known || sf.clear ? "artist" : "none";
+}
 /* hard style gate: off-genre artists are skipped; artists with no tags pass only when they came in through a source we trust */
 function styleGate(sf, S, trusted) {
   if (!S.info) return !sf.no;
@@ -1016,7 +1026,7 @@ function viewOf(pl, w, parts) {
 async function blendParts(ctx, opt, parts) {
   const say = opt.onProgress || (() => {}), target = opt.target, n = parts.length;
   const share = parts.map((_, i) => Math.floor(target / n) + (i < target % n ? 1 : 0)), got = parts.map(() => 0); let found = 0, checked = 0, errs = [];
-  const trace = runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null); let styleCheck = null;
+  const trace = runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null, opt.traceKind); let styleCheck = null;
   say(`${n} different starting points (${parts.map(w => w.label).join(" · ")}): finding songs for each…`);
   const run = (w, i, k) => classicRun(Object.assign({}, ctx, { latest: () => viewOf(ctx.latest(), w, parts) }),
     Object.assign({}, opt, { target: k, part: w.label, trace, onProgress: m => { if (!found) say(m.startsWith("Finding songs") ? m.replace(/\d+\/\d+/, `0/${target}`) : m); },
@@ -1041,7 +1051,7 @@ function takenKeys(pl, getTrack) { const cut = Core.cutIds(pl);
 /* one Classic run: from the playlist's starting points to the songs it adds. Classic.generate decides whether the playlist is one run or several parts */
 async function classicRun(ctx, opt) {
   const say = opt.onProgress || (() => {}), stop = () => opt.stopped && opt.stopped();
-  const TR = opt.trace || runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null);
+  const TR = opt.trace || runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null, opt.traceKind);
   /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags; only on what's
      known about its artist (its tags, the scene map, or the sound of one of its songs); or not at all. Songs found to be that style aren't added */
   const SE = { song: 0, artist: 0, none: 0 }, songTagged = new Set();
@@ -1234,7 +1244,7 @@ async function classicRun(ctx, opt) {
   const txtLang = inSpanish(P.R.dir.text) ? "es" : "en";
   const seedLangs = new Set(P.ev.manual.concat(P.refs).map(t => sceneLang((t.aid || [])[0])).concat((P.R.dir.artists || []).map(a => sceneLang(a.id))).filter(Boolean));
   const flush = async (last) => {
-    if (!buf.length) return; const b = buf; buf = []; TR.add("checked", b.length);
+    if (!buf.length) return; const b = buf; buf = []; TR.add("entered checks", b.length);
     say(`Checking energy, mood${needLang ? " and language" : ""}… ${found}/${target} found`);
     /* languages are only waited for when the direction has language rules; otherwise they fill in afterwards */
     /* everything a song can be checked on, asked at once: sound (ReccoBeats, or the preview), first release year, and when there are
@@ -1243,7 +1253,7 @@ async function classicRun(ctx, opt) {
       nA ? Promise.race([songTagsFor(b.map(x => x.t), { lastfm: 4 }), Core.sleep(6000)]) : null,
       nA && Cat.Spotify && Cat.Spotify.ready() ? Promise.race([Cat.Spotify.matchAll(b.map(x => x.t)), Core.sleep(6000)]).catch(() => null) : null]);
     if (b.some(x => x.t.isrc && !x.t.f)) await featuresFor(b.map(x => x.t), ctx.saveTracks); /* an ISRC Spotify just supplied: its sound data too */
-    if (P.R.era) { const inEra = b.filter(x => !x.eraOut); TR.add("drop:years", b.length - inEra.length); b.length = 0; inEra.forEach(x => b.push(x)); if (!b.length) return; }
+    if (P.R.era) { const inEra = b.filter(x => !x.eraOut); TR.add("drop:era", b.length - inEra.length); b.length = 0; inEra.forEach(x => b.push(x)); if (!b.length) return; }
     /* the starting songs have lyrics that say something (flirty, heartbroken, flexing…): the candidates closest in sound get their lyrics read too */
     /* (lyrics come one or two a second: at most 6 per batch and 24 per run, and a batch waits at most 5 s; songs read before are instant) */
     if (thOn && Cat.themesOf && thBudget > 0) { const pre = b.filter(x => x.t.th === undefined).map(x => ({ x, s: (songSim(x.t, P) ?? .5) + .3 * (x.as / maxScore) })).sort((u, v) => v.s - u.s);
@@ -1262,7 +1272,7 @@ async function classicRun(ctx, opt) {
     } else langsFor(b.map(x => x.t), ctx.saveTracks, false).catch(() => {}); /* fills in afterwards */
     /* last word on style: whatever path a song came by, an off-style lead artist doesn't get in */
     if (S.strict) { const unk = b.filter(x => !(ART.get((x.t.aid || [])[0]) || {}).v); if (unk.length) { MBQ.n = Math.max(MBQ.n, Math.min(4, unk.length)); await stylesFor(unk.map(x => x.t), { retry: true }); } }
-    const styleOk = x => { if (!S.strict) return true; const sf = styleFit((x.t.aid || [])[0], S); return !sf.known || styleGate(sf, S, true); };
+    const styleOk = x => styleOkAt(x.t, S);
     for (const x of b) { const f = x.t.f; TR.add(!f || f.none ? "sound:none" : f.est ? "sound:estimated" : "sound:measured"); TR.add(x.t.th ? "lyrics:read" : x.t.th === null ? "lyrics:none" : "lyrics:unasked"); }
     const sc = b.filter(x => { if (x.eraOut) { TR.add("drop:years"); return false; } if (!styleOk(x)) { TR.add(styleFit((x.t.aid || [])[0], S).no ? "drop:ruled-out style" : "drop:style"); return false; } const why = eligible(x.t, P.R, ctx.getTrack); if (why) { TR.add("drop:" + why); return false; } return true; }).map(x => { const { fit, known, asked, est } = fitOf(x.t, P); const { pen, rp, ok: penOk } = penalties(x.t, P);
       const negP = P.doubt.has(primary(x.t)) ? .5 : 0;
@@ -1294,17 +1304,19 @@ async function classicRun(ctx, opt) {
     const okd = sc.filter(x => x.ok).sort((a, b) => b.s - a.s); const per = new Map(); const keep = [];
     const room = Math.min(target - found, last ? okd.length : Math.max(1, Math.ceil(okd.length * .7)));
     TR.add("passed", okd.length);
-    for (const x of okd) { if (keep.length >= room) break; const a = primary(x.t); if ((per.get(a) || 0) >= capOf(x.t) || (inPl.get(a) || 0) + (per.get(a) || 0) >= plCap) { TR.add("passed, held back: artist limit"); continue; } per.set(a, (per.get(a) || 0) + 1); keep.push(x); }
+    for (const x of okd) { if (keep.length >= room) { TR.add("held back after passing: batch full"); continue; } const a = primary(x.t); if ((per.get(a) || 0) >= capOf(x.t) || (inPl.get(a) || 0) + (per.get(a) || 0) >= plCap) { TR.add("held back after passing: artist limit"); continue; } per.set(a, (per.get(a) || 0) + 1); keep.push(x); }
     if (!keep.length) return;
     /* the reason: where the song was found, then what it continues of the starting songs and where it differs (from the stored comparison only) */
     const dirWhy = t => { const d = t._dir; if (!d) return null;
       return [d.cont.length ? `Shares: ${d.cont.join(", ")}.` : "", d.diff.length ? `Differs: ${d.diff.join(", ")}.` : ""].filter(Boolean).join(" ") || null; };
-    const evOf = t => !S.notS.length ? null : songTagged.has(t.id) ? "song" : (() => { const sf = styleFit((t.aid || [])[0], S); return sf.known || sf.clear ? "artist" : "none"; })();
-    const unchecked = `Not checked for ${S.notS.join(" or ")}: nothing tags this song or its artist`;
+    const EV = new Map(keep.map(x => [x.t.id, styleEvidence(x.t, S, songTagged)])), evOf = t => EV.get(t.id);
+    /* 4. nothing was known: the song's tags are only looked up for runs with named styles, and artist look-ups can fail or run out */
+    const unchecked = `Not checked for ${S.notS.join(" or ")}: no style information was available for this song or its artist`;
     const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f);
       const why = dw ? [x.why ? x.why.replace(/\.?$/, ".") : "", dw].filter(Boolean).join(" ") : [x.why, v].filter(Boolean).join(", ") || null;
       return { t: x.t, why: evOf(x.t) === "none" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked + "." : why }; })); /* a pick with no reason used to read "null" */
-    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { SE[ev]++; TR.add("ruled-out style: " + (ev === "song" ? "checked on the song" : ev === "artist" ? "checked on the artist only" : "not checked")); } } });
+    TR.add("held back after passing: not saved", keep.length - (r.added || 0));
+    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev && SE[ev] != null) { SE[ev]++; TR.add("ruled-out style: " + (ev === "song" ? "checked on the song" : ev === "artist" ? "checked on the artist only" : "not checked")); } } });
     found += r.added; TR.added(keep.filter(x => r.addedIds && r.addedIds.includes(x.t.id)).map(x => ({ id: x.t.id, src: SRC.get(x.t.id) || "artist", ss: x.ss == null ? null : +x.ss.toFixed(3), s: +x.s.toFixed(3) })));
     keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { inPl.set(primary(x.t), (inPl.get(primary(x.t)) || 0) + 1); if (x.wi >= 0) WC[x.wi] = (WC[x.wi] || 0) + 1; } });
   };
@@ -1402,14 +1414,14 @@ function simWhy(g) {
    passed and which were added, with timings. For judging discovery and ranking separately (audit, Dec 2026). Kept in memory for each
    playlist's last run only; never uploaded or shown. Holds catalog IDs and counts, no titles, lyrics or request text */
 const TRACES = new Map();
-function runTrace(plId) {
-  const t0 = Date.now(), T = { at: t0, counts: {}, added: [], firstAddedMs: null, ms: null, found: 0, target: 0 };
+function runTrace(plId, kind) {
+  const t0 = Date.now(), T = { at: t0, kind: kind || "run", counts: {}, added: [], firstAddedMs: null, ms: null, found: 0, target: 0 };
   if (plId) TRACES.set(plId, T);
-  return { note: (k, v) => { T[k] = T[k] === undefined ? v : [].concat(T[k], [v]); }, add: (k, n = 1) => { T.counts[k] = (T.counts[k] || 0) + n; },
+  return { note: (k, v) => { (T[k] = T[k] || []).push(v); }, add: (k, n = 1) => { T.counts[k] = (T.counts[k] || 0) + n; },
     added: list => { if (list.length && T.firstAddedMs == null) T.firstAddedMs = Date.now() - t0; T.added.push(...list); },
     done: (found, target) => { T.found = found; T.target = target; T.ms = Date.now() - t0; }, get: () => T };
 }
-const traceOf = plId => TRACES.get(plId) || null;
+const traceOf = plId => TRACES.get(plId) || null, dropTrace = plId => TRACES.delete(plId);
 /* random fill ranks the waiting recommendations against the playlist as it is now, with the run's own measures: its current
    direction and request, approvals and rejections (FILL-007/008). With up to 12 starting and approved songs, a song recommended
    before the direction changed that is now far from it isn't filled in; with more, it ranks lower (as in a run).
@@ -1454,7 +1466,7 @@ const Classic = {
     const fresh = [];
     if (picks.length < slots && !(opt.stopped && opt.stopped())) {
       say("Looking for more songs that fit…");
-      try { await this.generate(ctx, { target: slots - picks.length, onProgress: say, stopped: opt.stopped,
+      try { await this.generate(ctx, { target: slots - picks.length, traceKind: "fill search", onProgress: say, stopped: opt.stopped,
         onBatch: async list => { const ok = list.filter(x => took(x.t)); fresh.push(...ok); return { added: ok.length, addedIds: ok.map(x => x.t.id) }; } }); } catch (e) { if (e.code !== "NO_SEEDS") throw e; }
     }
     return { picks, fresh };
@@ -1747,7 +1759,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, simWhy, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
