@@ -62,8 +62,13 @@ function versionTags(t, query) { const s = String(t || "").toLowerCase(), deco =
 /* the title without bracketed parts, a " - …" tail or a bare "feat." credit. A bare "with" stays: it's part of titles like "Stay With Me"
    (a credit "with" comes in brackets, which are removed anyway). The song table's builder (dev/tools/lbsongs.py base) and its
    lookups (catalog.songBase) use the same rule */
+/* an en or em dash tail is dropped from a title only when it names a version or an edition ("– Live at Knebworth", "— 2011 Remaster"):
+   otherwise it is part of the title, and songs that differ only there are different songs ("Of Matter – Proxy" and "– Retrospect",
+   a sonata's movements). A " - " tail is dropped as before */
+const editionTail = x => VTAGS.some(([, re]) => re.test(String(x).toLowerCase())) || /\b(remaster(ed)?|re-?recorded|edit|version|ver\.?|mix|mono|stereo|deluxe|bonus|single|live|acoustic|demo|instrumental)\b/i.test(x);
 function baseTitle(t) {
-  return norm(String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ").replace(/\s+[-–—]\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
+  return norm(String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ")
+    .replace(/\s+[–—]\s+(.*)$/, (m, x) => (editionTail(x) ? "" : m)).replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }
 function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clean") ? m.exp : ""; }
 function sameRecording(a, b) {

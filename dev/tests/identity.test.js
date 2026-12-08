@@ -51,6 +51,12 @@ ok("search merge: cuts minutes apart stay apart", Cat.clash({ dur: 200 }, { dur:
   ok("the same recording written with full-width brackets or an en dash: 151 Rum (Live) / （Live）, Wonderwall - / – Live at Knebworth",
     C.sameRecording({ t: "151 Rum (Live)", a: "JID" }, { t: "151 Rum （Live）", a: "JID" }) && C.sameRecording({ t: "Wonderwall - Live at Knebworth", a: "Oasis" }, { t: "Wonderwall – Live at Knebworth", a: "Oasis" }));
   ok("ASCII ~Live~ and an open (Live tail are the same recording as (Live)", C.sameRecording({ t: "Song ~Live~", a: "Artist 1" }, { t: "Song (Live)", a: "Artist 1" }) && C.sameRecording({ t: "Song (Live", a: "Artist 1" }, { t: "Song (Live)", a: "Artist 1" }));
+  ok("songs that differ only after an en dash are different songs: Of Matter – Proxy / Of Matter – Retrospect (TesseracT), a sonata's movements",
+    !C.sameRecording({ t: "Of Matter – Proxy", a: "TesseracT" }, { t: "Of Matter – Retrospect", a: "TesseracT" })
+    && !C.sameRecording({ t: "Piano Sonata No. 14 – I. Adagio sostenuto", a: "Ludwig van Beethoven" }, { t: "Piano Sonata No. 14 – III. Presto agitato", a: "Ludwig van Beethoven" })
+    && !C.sameRecording({ t: "Undone – The Sweater Song", a: "Weezer" }, { t: "Undone", a: "Weezer" }));
+  ok("…while a version or edition after an en or em dash is still the same song: Wonderwall – Live at Knebworth, Song — 2011 Remaster",
+    C.sameRecording({ t: "Wonderwall – Live at Knebworth", a: "Oasis" }, { t: "Wonderwall - Live at Knebworth", a: "Oasis" }) && C.sameRecording({ t: "Song — 2011 Remaster", a: "Artist 1" }, { t: "Song", a: "Artist 1" }));
   ok("a typed search names versions anywhere: \"bohemian rhapsody instrumental\", \"wonderwall live\"",
     C.versionTags("bohemian rhapsody instrumental", true).join() === "instrumental" && C.versionTags("wonderwall live", true).join() === "live" && vt("wonderwall live") === "",
     [C.versionTags("bohemian rhapsody instrumental", true), C.versionTags("wonderwall live", true)]);
