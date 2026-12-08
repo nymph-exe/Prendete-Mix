@@ -181,7 +181,7 @@ function mutate(id, fn, opt = {}) {
     if (!saved.found) { S.pls.delete(id); throw new Core.OpError("GONE", "This playlist was deleted in another tab."); }
     if (saved.value && (saved.value.updatedAt || 0) > (cur.updatedAt || 0)) { try { cur = Core.checkShape(saved.value); S.pls.set(id, cur); } catch {} }
     if (opt.epoch != null && cur.epoch !== opt.epoch) throw new Core.OpError("STALE", "This playlist was reset while that was running, so the results were dropped.");
-    if (opt.rev != null && (cur.dirRev || 0) !== opt.rev) throw new Core.OpError("STALE", "The direction changed while that was running, so its results were dropped. Recalibrate to use the new one.");
+    if (opt.rev != null && (cur.dirRev || 0) !== opt.rev) throw new Core.OpError("STALE", "The direction changed while that was running, so the rest of its results weren't saved. Recalibrate to use the new one.");
     /* checked again once this save holds the lock: Stop may have been pressed while it waited */
     if (opt.cancelled && opt.cancelled()) throw new Core.OpError("STOPPED", "Stopped before this was saved.");
     const next = clone(cur); const result = fn(next); Core.validate(next); next.updatedAt = Date.now();

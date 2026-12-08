@@ -43,13 +43,16 @@ const HOLIDAY = /\b(christmas|xmas|navidad(?:es)?|navideñ[oa]s?|holiday|santa c
 const nn = Core.nameKey;
 const fitRange = (x, r, soft = .12) => { if (x == null || !r) return null; if (x >= r[0] && x <= r[1]) return 1; const d = x < r[0] ? r[0] - x : x - r[1]; return Math.exp(-((d / soft) ** 2)); };
 const bpmOf = b => (b == null ? null : b > 165 ? b / 2 : b < 68 ? b * 2 : b);
-/* a tempo range asked for: the measured tempo itself fits fully, and no tempo measured gives no answer (null), not a miss.
-   Written as numbers ("170-180 BPM"), half or double the measured tempo fits a little less (estimators often report one or the other,
-   and the filter, bpmOk, lets those through: the fit must not then score them as far off). Written as a word ("slow", "fast"), half
-   counts only for a low-energy song (felt slower) and double only for a high-energy one (a drum and bass track read at half speed) */
-const tempoFit = (b, r, word, e) => { if (!b || !r) return null; const own = fitRange(b, r, 8);
-  const half = !word || (e != null && e < .6) ? fitRange(b / 2, r, 8) : 0, dbl = !word || (e != null && e >= .75) ? fitRange(b * 2, r, 8) : 0;
-  return Math.max(own, .75 * Math.max(half, dbl)); };
+/* a tempo range asked for, and no tempo measured gives no answer (null), not a miss.
+   Written as numbers ("170-180 BPM"): the measured tempo fits fully, and half or double of it fits a little less (.75). Tempo
+   estimates are often half or double the felt tempo, and the filter (bpmOk) lets those through, so the fit mustn't then score them
+   as far off; a song measured at 85-90 BPM can thus pass for 170-180.
+   Written as a word ("slow", "mid", "fast"): as before, the tempo folded into 68-165 BPM (a slow song can read 140, half time), half of
+   that for a low-energy song on a slow request, and, new, the measured tempo itself for a high-energy song above 165 BPM, so a 200 BPM
+   punk song is fast rather than "100" */
+const tempoFit = (b, r, word, e) => { if (!b || !r) return null;
+  if (!word) return Math.max(fitRange(b, r, 8), .75 * Math.max(fitRange(b / 2, r, 8), fitRange(b * 2, r, 8)));
+  const fb = bpmOf(b); return Math.max(fitRange(fb, r, 8), r[1] <= 100 && e != null && e < .6 ? fitRange(fb / 2, r, 8) : 0, b > 165 && e != null && e >= .7 ? fitRange(b, r, 8) : 0); };
 const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 /* a fair shuffle (Fisher–Yates), in place. Sorting with a random comparator isn't one: the first of 12 items came first 17% of the time, not 8% */
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -61,7 +64,7 @@ const primary = t => Core.norm(Core.firstArtist(t.a));
 /* written rejection feedback counts like the matching preset reason (REC-004) */
 const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|needs? more (?:energy|punch)|punch|aburrid|suave|tranquil|apagad)/i, "Too mellow"], [/\b(too slow|slow|lent[oa])\b/i, "Too slow"],
   [/\b(too (?:hard|loud|aggressive|intense)|too much energy|too energetic|agresiv|pesad)/i, "Too energetic"], [/\b(too fast|rapid[oa])\b/i, "Too fast"], [/\b(overplayed|overdone|heard (?:it )?too much|quemad|trillad|tiktok|viral)/i, "Overplayed"],
-  [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* songs|repetiti|repeat)/i, "Excessive artist repetition"],
+  [/\b(too niche|obscure|nobody knows|desconocid)/i, "Excessively niche"], [/\b(same artist|too many .* (?:songs|tracks)|(?:artist|artista)s? repe|repeat(?:ed|ing)? artist|mismo artista|mucho de (?:el|la) mism[oa])/i, "Excessive artist repetition"],
   [/\b(too similar|redundant|duplicate|muy parecid[oa]s?|redundante|repetid[oa]s?)\b/i, "Too similar to existing songs"],
   /* the wrong version, like the preset "Incorrect version": only text that names one (live, remix, sped up, a clean or explicit edit, karaoke, a cover…) */
   /* only text that names a version: "another one" or "a different take" asks for another song, "not the original feel" is about mood */
@@ -70,7 +73,7 @@ const TEXT_REASONS = [[/\b(mellow|boring|slow burn|sleepy|no energy|low energy|n
 const inSpanish = text => /\b(canciones|musica|música|de los|para|del|años|que|con|sin|como|tipo|pa)\b/i.test(text || "");
 /* a rejection's reasons: its preset one and the ones its written feedback names. A song removed to lower the capacity gives none */
 /* a written reason counts only where it isn't negated: "not too slow", "no es lento", "nothing wrong with the tempo, just overplayed" */
-const NEG_BEFORE = /\b(not|no|isn'?t|wasn'?t|aren'?t|never|nothing|nada|ni|tampoco|sin)\b(?:\s+\S+){0,2}\s*$/i;
+const NEG_BEFORE = /\b(not|no|isn'?t|wasn'?t|aren'?t|don'?t|doesn'?t|didn'?t|never|nothing|nada|ni|tampoco|sin)\b(?:\s+\S+){0,2}\s*$/i;
 const saysIt = (re, text) => { const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"); let m;
   while ((m = g.exec(text))) { const before = text.slice(0, m.index).split(/[.,;:!?]|\b(?:but|pero|just|only|solo|sino)\b/i).pop();
     if (!NEG_BEFORE.test(before)) return true; if (!m[0].length) g.lastIndex++; } return false; };
@@ -157,7 +160,7 @@ function eligible(t, R, getTrack, opts = {}) {
   if (R.explicit === "clean" && xp(t) === "explicit") return "explicit";
   if (R.explicit === "explicit" && t.exp === "clean") return "clean";
   if (R.era && t.y && (t.y < R.era[0] || t.y > R.era[1])) return "era";
-  if (R.avoidHits && ((t.rank || 0) > (R.gems ? 560000 : 750000) || (t.f && t.f.pop >= (R.gems ? 75 : 85)))) return "hit";
+  if (R.avoidHits && ((t.rank || 0) > (R.gems ? 560000 : 750000) || (popOf(t) || 0) >= (R.gems ? 75 : 85))) return "hit";
   if (langVerdict(t, R) === "no") return "language";
   if (!bpmOk(t, R)) return "tempo";
   return null;
@@ -167,7 +170,7 @@ function eligible(t, R, getTrack, opts = {}) {
 /* audio features: ReccoBeats when it knows the song; otherwise Listen estimates them from the 30-second preview */
 const lsLimit = (() => { let n = 0; const q = []; const next = () => { if (n >= 3 || !q.length) return; n++; const [fn, res] = q.shift(); fn().then(res, () => res(null)).finally(() => { n--; next(); }); }; return fn => new Promise(res => { q.push([fn, res]); next(); }); })();
 async function featuresFor(tracks, save) {
-  const need = tracks.filter(t => t && t.isrc && (!t.f || (t.f.none && !t.f.tmp && !(t.f.at > Date.now() - 30 * 864e5))));
+  const need = tracks.filter(t => t && t.isrc && (!t.f || (t.f.none && !t.f.tmp && !(t.f.at > Date.now() - 30 * 864e5)) || (!t.f.none && t.f.e == null))); /* (popularity alone isn't sound) */
   if (need.length) {
     let m = new Map(); try { m = await ReccoBeats.features(need.map(t => t.isrc)); } catch {}
     /* "none" only for a song ReccoBeats was asked about and doesn't know (asked again after 30 days); after a failed request it stays unknown */
@@ -519,7 +522,7 @@ function requestFit(t, P, SSW) {
   /* unless hits are unwanted, a scene's well-known songs are the safer picks */
   const hot = P.R.avoidHits ? .6 * Math.max(0, Math.min(1, ((t.rank || 0) - (P.R.gems ? 250000 : 450000)) / 400000)) : P.R.preferHits ? 0
     : P.niche ? .7 * Math.max(0, Math.min(1, ((t.rank || 0) - P.niche) / 300000)) : -.25 * Math.min(1, (t.rank || 0) / 700000);
-  const okReq = !far && !(P.R.avoidHits && t.f && t.f.pop >= 85) && !homeOut(t, P) && !(P.R.crowd && t.rank && t.rank < (P.home ? 450000 : 250000)) && !(P.home && CLASSICAL.test(t.t));
+  const okReq = !far && !(P.R.avoidHits && (popOf(t) || 0) >= 85) && !homeOut(t, P) && !(P.R.crowd && t.rank && t.rank < (P.home ? 450000 : 250000)) && !(P.home && CLASSICAL.test(t.t));
   return { ss, cover, ssB, far, yearP: .12 * Math.min(4, yd), crowdB, hot, okReq };
 }
 /* below this sound fit a song whose sound is known doesn't get in (a little lower for a reference artist, and when the sound was estimated) */
@@ -1198,7 +1201,7 @@ async function classicRun(ctx, opt) {
       const start = a.by ? a.by + (a.type === "Person" ? 20 : 0) : null, v = eraVerdict(x.t, start, era, eraBudget > 0);
       if (v === "out") { x.eraOut = true; return; } if (v !== "check") return;
       eraBudget--; const y = await MusicBrainz.firstYear(x.t.t, x.t.a).catch(() => null);
-      if (y) { if (y < x.t.y) x.t.y = y; if (y < era[0] || y > era[1]) x.eraOut = true; } else if (eraVerdict(x.t, start, era, false) === "out") x.eraOut = true; })); };
+      if (y) { const first = x.t.y ? Math.min(y, x.t.y) : y; x.t.y = first; if (first < era[0] || first > era[1]) x.eraOut = true; } else if (eraVerdict(x.t, start, era, false) === "out") x.eraOut = true; })); };
   const alang = new Map(); const noteLang = t => { const L = t && t.lang; if (!L || L.src !== "lyrics" || !L.main) return; const a = primary(t); const c = alang.get(a) || { n: 0, by: {} }; c.n++; c.by[L.main] = (c.by[L.main] || 0) + 1; const [m, k] = Object.entries(c.by).sort((u, v) => v[1] - u[1])[0]; c.main = m; c.top = k; alang.set(a, c); };
   Object.keys(latest.rels).forEach(k => noteLang(ctx.getTrack(k)));
   /* how much closeness to the starting songs counts: most with a handful of them (a new playlist), less once a long history sets the taste */

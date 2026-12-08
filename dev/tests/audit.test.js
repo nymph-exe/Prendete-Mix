@@ -13,7 +13,8 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   const fNone = E.fitOf({ f: { e: .8 } }, P([120, 130]));
   ok("no tempo measured casts no vote (was a known 0)", fNone.known === false && fNone.fit === .5, fNone);
   ok("\"fast\": a 200 BPM song fits (it was halved to 100 and scored as slow)", E.fitOf({ f: { bpm: 200, e: .9 } }, P([118, 250], true)).fit === 1);
-  ok("\"slow\": a 140 BPM song counts as half time only when it's low in energy", E.fitOf({ f: { bpm: 140, e: .4 } }, P([0, 96], true)).fit > .7 && E.fitOf({ f: { bpm: 140, e: .8 } }, P([0, 96], true)).fit < .05);
+  ok("\"slow\": a 140 BPM song counts as half time only when it's low in energy (as before)", E.fitOf({ f: { bpm: 140, e: .4 } }, P([0, 96], true)).fit === 1 && E.fitOf({ f: { bpm: 140, e: .8 } }, P([0, 96], true)).fit < .05);
+  ok("\"fast\": a 106 BPM song doesn't pass for fast just for being energetic (review: double tempo isn't read for words)", E.fitOf({ f: { bpm: 106, e: .8 } }, P([118, 250], true)).fit < .2);
 
   /* 2.4 a starting song that is also an approval is one seed, not two */
   const seeds = E.seedSongs({ refs: [{ id: "r1" }, { id: "m1" }], ev: { manual: [{ id: "m1" }, { id: "m2" }] } }, 12).map(t => t.id);
@@ -22,7 +23,9 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   /* 2.4 written reasons: negation and "too much" */
   const R = t => E.reasonsOf({ text: t });
   ok("\"not too slow\" isn't \"Too slow\"", R("not too slow").length === 0, R("not too slow"));
-  ok("\"too much repetition\" is about repetition, not energy", R("too much repetition").join() === "Excessive artist repetition", R("too much repetition"));
+  ok("\"too much repetition\" isn't about energy, and doesn't say which artist repeats", R("too much repetition").length === 0, R("too much repetition"));
+  ok("\"the beat is repetitive\" isn't artist repetition; \"too many Drake songs\" is", R("the beat is repetitive").length === 0 && R("too many Drake songs").join() === "Excessive artist repetition", [R("the beat is repetitive"), R("too many Drake songs")]);
+  ok("\"it doesn't feel slow\" isn't \"Too slow\"", R("it doesn't feel slow").length === 0, R("it doesn't feel slow"));
   ok("a negation covers its own clause only: \"it is not slow but too loud\"", R("it is not slow but too loud").join() === "Too energetic", R("it is not slow but too loud"));
   ok("…in Spanish too: \"no es lento, pero sí muy agresivo\"", R("no es lento, pero sí muy agresivo").join() === "Too energetic", R("no es lento, pero sí muy agresivo"));
   ok("\"not the original version\" still names a version", R("not the original version").join() === "Incorrect version", R("not the original version"));
@@ -41,6 +44,10 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     const u = { id: "dz:771002", t: "Song 2", a: "Artist 2" }; Cat.LRCLIB.lyrics = async (t, deep) => (deep ? { text: "cuerpo cama piel caliente pegados perreo noche ".repeat(8) } : { text: "" });
     const q = await Cat.themesOf(u, false), f2 = await Cat.themesOf(u, true);
     ok("…nor does a quick theme lookup", q === null && u.th && f2 && Object.keys(f2).length > 0, { q, f2 });
+    /* …and the empty entry isn't asked about again on every quick lookup */
+    const w = { id: "dz:771006", t: "Song 6", a: "Artist 6" }; let n = 0; Cat.LRCLIB.lyrics = async (t, deep) => { n++; return deep ? null : { text: "" }; };
+    await Cat.languageOf(w, false); delete w.lang; await Cat.languageOf(w, false); delete w.lang; await Cat.themesOf(w, false);
+    ok("an empty entry found by a quick lookup is asked about once, not on every run", n === 1, n);
     Cat.LRCLIB.lyrics = real; }
 
   /* 2.11 recording lookups: a throwaway batch key is never cached, so the next batch's song isn't given the last one's recording */
@@ -62,6 +69,11 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     const u = { id: "dz:771005", isrc: "XX0000000002", t: "Song 5", a: "Artist 5" };
     await E.featuresFor([u], () => {});
     ok("…and without a preview the song stays unknown (asked again later), not \"known with no sound\"", !u.f && u.pop === 61, { f: u.f, pop: u.pop });
+    /* a song stored before this fix with popularity alone is asked again */
+    const old = { id: "dz:771007", isrc: "XX0000000003", t: "Song 7", a: "Artist 7", f: { pop: 40, sp: "https://open.spotify.com/track/y" } }; let asked = 0;
+    Cat.ReccoBeats.features = async isrcs => { asked++; const m = new Map(isrcs.map(i => [i, { e: .6, d: .5, v: .4, bpm: 100, pop: 40 }])); m.checked = new Set(isrcs); return m; };
+    await E.featuresFor([old], () => {});
+    ok("a song stored with popularity alone is asked again and gets its sound", asked === 1 && old.f.e === .6, { asked, f: old.f });
     Cat.ReccoBeats.features = real; globalThis.Listen = realL; }
 
   /* 2.6 every direction edit is a new revision (a run started on the old one can't save into the new one) */
@@ -75,7 +87,9 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("different movements and parts stay different: Movement - I / - II, Movement (I) / (II), Song (Pt. 1) / (Pt. 2)", !same("Movement - I", "Movement - II") && !same("Movement (I)", "Movement (II)") && !same("Song (Pt. 1)", "Song (Pt. 2)"));
   ok("credits, editions and film tails are the same song: (feat. X), (with X), - Radio Edit, – From \"Frozen\", — From A Star Is Born Soundtrack",
     same("Song (feat. Artist 2)", "Song") && same("Song (with Artist 2)", "Song") && same("Song - Radio Edit", "Song") && same("Let It Go – From \"Frozen\"", "Let It Go") && same("Shallow — From A Star Is Born Soundtrack", "Shallow"));
-  ok("a re-recording named for its artist is a recording of its own: Love Story (Taylor's Version)", !C.sameRecording({ t: "Love Story (Taylor's Version)", a: "Taylor Swift" }, { t: "Love Story", a: "Taylor Swift" }));
+  ok("a re-recording such as Love Story (Taylor's Version) still counts as the same song, so a playlist doesn't get both", C.sameRecording({ t: "Love Story (Taylor’s Version)", a: "Taylor Swift" }, { t: "Love Story", a: "Taylor Swift" }));
+  ok("editions the review found split still match their song: (REMASTERIZADO), (Stripped), (Directo), (w/ X), (Take 2)", same("Mi Razón de Ser (REMASTERIZADO)", "Mi Razón de Ser") && same("Without Me (Stripped)", "Without Me")
+    && same("Song (Directo)", "Song") && same("Song (w/ Artist 2)", "Song") && same("Song (Take 2)", "Song"));
 
   /* table keys: a title that is all brackets keeps them (the builder does the same on its next build) */
   ok("a title that is all brackets keeps them as its key: 【reila】", Cat.SongTable.key("【reila】", "the GazettE") === "reila|thegazette", Cat.SongTable.key("【reila】", "the GazettE"));

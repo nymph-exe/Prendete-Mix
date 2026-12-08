@@ -65,16 +65,20 @@ function versionTags(t, query) { const s = String(t || "").toLowerCase(), deco =
 /* an en or em dash tail is dropped from a title only when it names a version or an edition ("– Live at Knebworth", "— 2011 Remaster"):
    otherwise it is part of the title, and songs that differ only there are different songs ("Of Matter – Proxy" and "– Retrospect",
    a sonata's movements). A " - " tail is dropped as before */
-/* a credit ("feat. X", "with X", "prod. X", "From 'Frozen'") or a version or edition ("Live", "2011 Remaster", "Radio Edit", "Bonus
-   Track"): what such a bracket or tail names is the same song. Anything else in a bracket or after a dash is part of the title, so
-   "Movement (I)" and "Movement (II)", "Song (Pt. 2)", "Song (Interlude)", "Of Matter – Proxy" and "Undone - The Sweater Song" are
-   songs of their own. A re-recording named for its artist ("Taylor's Version") is a recording of its own too */
-const CREDIT = /^\s*(feat\.?|ft\.?|featuring|with|con|w\/|prod\.?|produced by|from|de la pel[ií]cula|music from|theme from|tema de)\b/i;
-const editionTail = x => { const s = String(x); if (/\b\w+'?s version\b/i.test(s) && !/\b(album|radio|single|original|extended|clean|explicit|short|long|club)'?s? version\b/i.test(s)) return false;
-  return CREDIT.test(s) || VTAGS.some(([, re]) => re.test(s.toLowerCase())) || /\b(remaster(ed)?|re-?recorded|edit|version|ver\.?|mix|mono|stereo|deluxe|bonus( track)?|singles?|live|acoustic|demo|instrumental|clean|explicit|censored|soundtrack|o\.?s\.?t|recorded|sessions?|(19|20)\d{2})\b/i.test(s); };
+/* what a bracket or a tail after a dash names. Most name a credit, a version or an edition ("feat. X", "Remastered 2011", "Stripped",
+   "From 'Frozen'") and come off, as they always did. A part stays part of the title, because it names a song of its own ("Pt. 2",
+   "(II)", "Movement - I", "Interlude"). (A re-recording such as "Taylor's Version" still counts as the same song, so a playlist
+   doesn't get both.)
+   After an en or em dash only a credit, version or edition comes off: there the tail is usually a subtitle ("Of Matter – Proxy") */
+const apos = s => String(s).replace(/[’‘`´]/g, "'");
+const partOf = x => { const s = apos(x).trim(); return /^(pt\.?|part|parte|movement|mvt\.?|act|chapter|cap[ií]tulo|vol\.?|volume)\s*[\divxlc]+\b/i.test(s) || /^([ivxlc]+|\d{1,2})\.?$/i.test(s) || /^(interlude|intro|outro|reprise|skit)$/i.test(s); };
+const keepPart = partOf;
+const CREDIT = /^\s*(?:(?:feat\.?|ft\.?|featuring|with|con|prod\.?|produced by|from|de la pel[ií]cula|music from|theme from|tema de)\b|w\/)/i;
+const editionTail = x => { const s = apos(x); if (keepPart(s)) return false;
+  return CREDIT.test(s) || VTAGS.some(([, re]) => re.test(s.toLowerCase())) || /\b(remaster(ed)?|remasterizad[oa]|re-?recorded|edit|version|versi[oó]n|ver\.?|mix(ed)?|mono|stereo|deluxe|bonus( track)?|singles?|live|directo|acoustic|stripped|demo|instrumental|clean|explicit|censored|soundtrack|banda sonora|o\.?s\.?t|recorded|sessions?|(19|20)\d{2})\b/i.test(s); };
 function baseTitle(t) {
-  return norm(String(t || "").replace(/\s*[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]/g, (m, x) => (editionTail(x) ? " " : m)).replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【]([^\)\]）］】]*)$/, (m, a, b2, c) => (editionTail(a || b2 || c || "") ? " " : m))
-    .replace(/\s+[-–—]\s+(.*)$/, (m, x) => (editionTail(x) ? "" : m)).replace(/\s(feat|ft)\.?\s.*$/i, ""));
+  return norm(String(t || "").replace(/\s*[\(\[（［【]([^\)\]）］】]*)[\)\]）］】]/g, (m, x) => (keepPart(x) ? m : " ")).replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【]([^\)\]）］】]*)$/, (m, a, b2, c) => (keepPart(a || b2 || c || "") ? m : " "))
+    .replace(/\s+[–—]\s+(.*)$/, (m, x) => (editionTail(x) ? "" : m)).replace(/\s+-\s+(.*)$/, (m, x) => (keepPart(x) ? m : "")).replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }
 function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clean") ? m.exp : ""; }
 function sameRecording(a, b) {

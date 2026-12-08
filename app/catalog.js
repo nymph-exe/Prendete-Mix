@@ -508,12 +508,13 @@ async function languageOf(t, deep = true) {
   const r = await languageOf0(t, deep); if (r && t.id) LANGS.set(t.id, r); return r;
 }
 async function languageOf0(t, deep) {
+  if (!deep && quickEmpty(t)) { const g = guessLang(t.t); return (t.lang = g ? { main: g, langs: [g], src: "title", deep } : { main: null, langs: [], src: "unknown", deep }); }
   const ly = await LRCLIB.lyrics(t, deep);
   if (ly === undefined) return null;
   if (ly && ly.instrumental) { noteThemes(t, null); return (t.lang = { main: null, langs: [], src: "instrumental" }); }
   const d = ly && ly.text ? detectLang(ly.text) : null;
   /* the lyrics are here anyway: what they're about, for free. A quick lookup that found nothing settles nothing (a full search may) */
-  if ((ly && ly.text) || deep) noteThemes(t, d && ly && ly.text && Th() ? ly.text : null, d && d.main);
+  if ((ly && ly.text) || deep) noteThemes(t, d && ly && ly.text && Th() ? ly.text : null, d && d.main); else if (ly && t.id) QUICK_EMPTY.set(t.id, Date.now());
   if (d) return (t.lang = { main: d.main, langs: d.langs, src: "lyrics" });
   const g = guessLang(t.t); return (t.lang = g ? { main: g, langs: [g], src: "title", deep } : { main: null, langs: [], src: "unknown", deep });
 }
@@ -522,13 +523,15 @@ async function languageOf0(t, deep) {
 function noteThemes(t, text, lang) { const v = text && Th() ? Th().of(text, lang) : null, r = v && Th().treatment ? Th().treatment(text, lang) : null;
   t.th = v || null; t.trt = r || null; if (t.id) THEMES.set(t.id, packTh(v, r)); }
 /* what a song's lyrics are about: from the cache, or LRCLIB (which also settles its language when that's still open) */
+/* songs whose quick lookup found an entry with no text: not asked again quickly for six hours (a full search still runs) */
+const QUICK_EMPTY = new Map(); const quickEmpty = t => t.id && Date.now() - (QUICK_EMPTY.get(t.id) || 0) < 6 * 3600e3;
 async function themesOf(t, deep = true) {
-  if (t.th !== undefined) return t.th; if (!Th()) return null;
+  if (t.th !== undefined) return t.th; if (!Th()) return null; if (!deep && quickEmpty(t)) return null;
   const c = t.id ? THEMES.get(t.id) : undefined; if (c !== undefined) { t.trt = unpackTr(c); return (t.th = unpackTh(c)); }
   const ly = await LRCLIB.lyrics(t, deep); if (ly === undefined) return null; /* couldn't check right now: try again another time */
   if (!ly) { if (deep) noteThemes(t, null); return null; } /* a quick lookup's miss isn't "no lyrics": a full search may still find them */
   if (ly.instrumental) { noteThemes(t, null); return null; }
-  if (!ly.text) { if (deep) noteThemes(t, null); return null; } /* an entry with no text after a quick lookup settles nothing */
+  if (!ly.text) { if (deep) noteThemes(t, null); else if (t.id) QUICK_EMPTY.set(t.id, Date.now()); return null; } /* an entry with no text after a quick lookup settles nothing */
   const d = detectLang(ly.text); if (d && (!t.lang || t.lang.src !== "lyrics")) { t.lang = { main: d.main, langs: d.langs, src: "lyrics" }; if (t.id) LANGS.set(t.id, t.lang); }
   noteThemes(t, d ? ly.text : null, d && d.main); return t.th;
 }
