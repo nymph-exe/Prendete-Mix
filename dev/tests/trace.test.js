@@ -1,0 +1,33 @@
+// Run trace and ruled-out styles (no network). Each case failed before this change.
+const APP = __dirname + "/../../app";
+globalThis.Core = require(APP + "/core.js"); globalThis.Catalog = require(APP + "/catalog.js"); globalThis.Themes = require(APP + "/themes.js");
+const E = require(APP + "/engines.js");
+let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console.log(c ? "ok  " : "FAIL", n, c ? "" : JSON.stringify(got)); };
+(async () => {
+  /* a ruled-out style is applied even when nothing else in the direction describes a style ("algo para bailar, sin reggaetón") */
+  E.ART.set(990001, { v: [["reggaeton", 1], ["latin", .8], ["urbano latino", .7]], at: Date.now() });
+  E.ART.set(990002, { v: [["latin trap", 1], ["trap", .9], ["hip hop", .6]], at: Date.now() });
+  const only = { want: [], broad: [], notS: ["reggaeton"], taste: [], ref: .3, strict: false, info: false };
+  const sfR = E.styleFit(990001, only), sfT = E.styleFit(990002, only);
+  ok("only \"no reggaetón\": a reggaetón artist is ruled out (it passed: the check was skipped)", sfR.no === true, sfR);
+  ok("…a trap artist is checked and clear", !sfT.no && sfT.clear === true, sfT);
+  ok("…an artist nothing tags stays unchecked", E.styleFit(990003, only).known === false && !E.styleFit(990003, only).clear);
+  const none = { want: [], broad: [], notS: [], taste: [], ref: .3, strict: false, info: false };
+  ok("no style anywhere: nothing is checked, as before", E.styleFit(990001, none).known === false && !E.styleFit(990001, none).clear);
+
+  /* the trace: one per playlist, the last run's only; IDs and counts, nothing else */
+  ok("the engine keeps a trace of its last run", typeof E.runTrace === "function" && typeof E.traceOf === "function");
+  if (E.runTrace) {
+    const a = E.runTrace("pl-1"); a.add("checked", 5); a.add("drop:years", 2); a.add("passed", 3); a.added([{ id: "dz:1", src: "artist", ss: .9, s: 2 }]); a.done(1, 10);
+    const T = E.traceOf("pl-1");
+    ok("counts and the added songs are kept", T.counts.checked === 5 && T.counts.passed === 3 && T.added.length === 1 && T.found === 1 && T.target === 10, T);
+    ok("checked = dropped + passed", T.counts.checked === T.counts["drop:years"] + T.counts.passed);
+    ok("timings are kept", typeof T.ms === "number" && typeof T.firstAddedMs === "number", T);
+    const b = E.runTrace("pl-1"); b.add("checked", 1);
+    ok("a new run replaces the last one", E.traceOf("pl-1").counts.checked === 1 && !E.traceOf("pl-1").added.length);
+    ok("other playlists keep theirs", E.traceOf("pl-2") === null);
+    const c = E.runTrace("pl-3"); c.note("sources", { radio: 3 }); c.note("sources", { radio: 4 });
+    ok("a run made of parts keeps each part's sources", Array.isArray(E.traceOf("pl-3").sources) && E.traceOf("pl-3").sources.length === 2, E.traceOf("pl-3").sources);
+  }
+  console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
+})();
