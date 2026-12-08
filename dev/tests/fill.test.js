@@ -23,32 +23,67 @@ const wasLoud = [song({ e: .82, d: .82, v: .6, ac: .08, sc: .25 }, { sex: .65, p
 const nowQuiet = [song({ e: .22, d: .32, v: .32, ac: .82, sc: .05 }, { love: .75 }, "clean"), song({ e: .28, d: .36, v: .3, ac: .78, sc: .1 }, { love: .8, sad: .2 }, "clean")];
 const pend = [...wasLoud, ...nowQuiet];
 
-const before = E.fillRank(pend, profile(loud), S), after = E.fillRank(pend, profile(quiet), S);
+(async () => {
+const before = await E.fillRank(pend, profile(loud), S), after = await E.fillRank(pend, profile(quiet), S);
 ok("with the loud direction, the loud recommendations are filled and the quiet ones aren't", ids(before).sort().join() === wasLoud.map(t => t.id).sort().join(), ids(before));
 ok("after the direction changed, recommendations now far from it aren't filled in", !ids(after).some(x => wasLoud.some(t => t.id === x)), ids(after));
 ok("…and the ones that fit the new direction are", nowQuiet.every(t => ids(after).includes(t.id)), ids(after));
 
 /* closer songs rank first: among songs that all pass, the one nearest the starting songs leads */
 const near = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit"), farther = song({ e: .66, d: .62, v: .45, ac: .25, sc: .3 }, { sex: .35, party: .3 }, "explicit");
-const r = E.fillRank([farther, near], profile(loud), S);
+const r = await E.fillRank([farther, near], profile(loud), S);
 ok("the waiting song closest to the direction ranks first", r.length === 2 && r[0].t.id === near.id, r.map(x => [x.t.id, +x.s.toFixed(2)]));
 
 /* a song nothing can be measured on isn't dropped, but it ranks below one that was checked and fits */
 const blank = song(null, null, "");
-const r2 = E.fillRank([blank, near], profile(loud), S);
+const r2 = await E.fillRank([blank, near], profile(loud), S);
 ok("a song nothing could be measured on stays eligible, below a checked one that fits", r2.length === 2 && r2[0].t.id === near.id, r2.map(x => x.t.id));
 
 /* the request still counts: years asked for, and well-known songs for a crowd */
 const old = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit", { y: 1979 }), recent = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit", { y: 2019 });
-const r3 = E.fillRank([old, recent], profile(loud, { yr: { lo: 2015, hi: 2023 } }), S);
+const r3 = await E.fillRank([old, recent], profile(loud, { yr: { lo: 2015, hi: 2023 } }), S);
 ok("a song from the years asked for ranks above one decades off", r3[0].t.id === recent.id, r3.map(x => [x.t.id, +x.s.toFixed(2)]));
 const obscure = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit", { rank: 120000 }), hit = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit", { rank: 820000 });
 const crowdP = profile(loud); crowdP.R.crowd = true;
-const r4 = E.fillRank([obscure, hit], crowdP, S);
+const r4 = await E.fillRank([obscure, hit], crowdP, S);
 ok("\"hits everyone knows\": a little-known song isn't filled in", ids(r4).join() === hit.id, ids(r4));
+
+/* past 12 starting and approved songs a run no longer leaves far songs out, it ranks them lower: so does the fill */
+const many = [...loud, ...Array.from({ length: 12 }, () => song({ e: .8, d: .8, v: .55, ac: .1, sc: .25 }, { sex: .6, party: .6 }, "explicit"))];
+const r5 = await E.fillRank([...nowQuiet, near], profile(many), S);
+ok("with more than 12 anchors, a far song stays eligible but ranks below a close one", r5.length === 3 && r5[0].t.id === near.id, r5.map(x => [x.t.id, +x.s.toFixed(2)]));
+
+/* a song by one of the reference artists counts as in a run: a lower sound-fit floor and a small lift */
+const refSong = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit"), plain = song({ e: .83, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit");
+const refP = profile(loud, { W: new Map([[refSong.aid[0], { tags: new Set(["ref"]) }]]) });
+const r6 = await E.fillRank([plain, refSong], refP, S);
+ok("a reference artist's song gets the run's lift", r6[0].t.id === refSong.id && r6[0].s > r6[1].s + .25, r6.map(x => [x.t.id, +x.s.toFixed(2)]));
+const lowFit = (t, fit) => Object.assign(t, { f: Object.assign({}, t.f, { e: fit }) });
+const tgtP = (W) => profile(loud, { tgt: { e: [.75, .95] }, W });
+const shaky = lowFit(song({ e: .5, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit"), .63), shakyRef = lowFit(song({ e: .5, d: .82, v: .58, ac: .07, sc: .25 }, { sex: .65, party: .65 }, "explicit"), .63);
+const fitA = E.fitOf(shaky, tgtP(new Map())).fit;
+const r7 = await E.fillRank([shaky], tgtP(new Map()), S), r8 = await E.fillRank([shakyRef], tgtP(new Map([[shakyRef.aid[0], { tags: new Set(["ref"]) }]])), S);
+ok("a sound fit between the reference floor and the usual one passes only for a reference artist's song", fitA > .3 && fitA < .42 && r7.length === 0 && r8.length === 1, { fitA, r7: r7.length, r8: r8.length });
+
+/* hundreds of waiting songs against 40 tagged anchors: only the best few are compared, and the page gets its turn in between */
+const tags = ["reggaeton", "latin trap", "dembow", "perreo", "latin pop", "urbano latino", "trap", "hip hop", "dancehall", "moombahton"];
+const tgOf = () => tags.slice().sort(() => Math.random() - .5).slice(0, 8).map((t, i) => [t, 1 - i * .1]);
+const big = Array.from({ length: 40 }, () => Object.assign(song({ e: .8, d: .8, v: .55, ac: .1, sc: .25 }, { sex: .6, party: .6 }, "explicit"), { tg: tgOf() }));
+const waiting = Array.from({ length: 240 }, () => Object.assign(song({ e: .8, d: .8, v: .55, ac: .1, sc: .25 }, { sex: .6, party: .6 }, "explicit"), { tg: tgOf() }));
+let ticks = 0; const iv = setInterval(() => ticks++, 0); const t0 = Date.now();
+const r9 = await E.fillRank(waiting, profile(big), S, 40); const ms = Date.now() - t0; clearInterval(iv);
+ok("only the best `keep` are compared in full", r9.length <= 40, r9.length);
+ok("the page gets its turn while it works (it yields)", ticks > 0 || ms < 30, { ticks, ms });
+
+/* hidden gems: the song table's little-known finds are looked up first (ids count from the most-listened; past TAIL_ID is the long tail) */
+const finds = [{ t: "Hit", s: 3, id: 120 }, { t: "Tail A", s: 1, id: E.TAIL_ID + 5 }, { t: "Other source", s: 2.5 }, { t: "Tail B", s: 2, id: E.TAIL_ID + 900 }];
+ok("usual order: best first, whatever the source", E.simOrder(finds, false).map(g => g.t).join() === "Hit,Other source,Tail B,Tail A", E.simOrder(finds, false).map(g => g.t));
+ok("hidden gems: the table's long-tail finds first, best first among them, then the rest", E.simOrder(finds, true).map(g => g.t).join() === "Tail B,Tail A,Hit,Other source", E.simOrder(finds, true).map(g => g.t));
+ok("the list itself isn't reordered", finds.map(g => g.t).join() === "Hit,Tail A,Other source,Tail B");
 
 /* the same terms as a recommendation run: requestFit gives one answer for both */
 const q = E.requestFit(farther, profile(loud), 2.2);
 ok("the run and the fill share one measure of closeness", q && typeof q.ssB === "number" && q.okReq === true && q.ss != null, q);
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exit(1);
+})();

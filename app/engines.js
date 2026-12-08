@@ -1050,9 +1050,10 @@ async function classicRun(ctx, opt) {
   /* one list of songs from each source and starting song; scores are made relative to the list's best, since each source counts
      differently. A song several sources or several starting songs point to adds up */
   const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, srcs: new Set() };
+    if (src === "table" && Number.isInteger(x.id)) g.id = x.id;
     g.s += ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.srcs.add(src); simAgg.set(k, g); };
   const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
-  const resolveSimSongs = async () => { const top = [...simAgg.values()].sort((a, b) => b.s - a.s).slice(0, 28); /* each costs one Deezer search */
+  const resolveSimSongs = async () => { const top = simOrder([...simAgg.values()], P.R.avoidHits).slice(0, 28); /* each costs one Deezer search */
     await Promise.all(top.map(async g => { if (stop()) return; try { const t = await Deezer.find(g.t, g.a); if (!t) return; /* details are fetched later, only for the songs that get picked */
       t._why = g.srcs.size > 1 ? `Listeners of “${g.from.t}” also play it (${g.srcs.size} sources agree)` : g.src === "lfm" ? `Last.fm listeners of “${g.from.t}” also play it` : g.src === "table" ? `Listeners who love “${g.from.t}” also love it` : `Listeners of “${g.from.t}” also play it`; t._trust = true; t._lead = true; simSongs.push(t); } catch {} })); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
@@ -1324,14 +1325,32 @@ async function classicRun(ctx, opt) {
   if (!found && !checked && fails && !stop()) throw new Core.OpError("OFFLINE", "Couldn't reach Deezer to look for songs. Check your connection and try again. Nothing changed.");
   return { found, checked, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
-/* random fill ranks the waiting recommendations against the playlist as it is now, the way a recommendation run does: its current
-   direction and request, approvals and rejections (FILL-007/008). A song recommended before the direction changed that is now far
-   from it isn't filled in; one that still fits is weighed by how well. */
-function fillRank(pend, P, S) {
+/* the order song-level finds are looked up in (each costs a Deezer search, so only the first 28 are): best first. When a request asks for
+   little-known songs ("hidden gems", "no hits"), the song table's less-listened songs go first: its ids count from the most-listened,
+   and past the first tenth (TAIL_ID) are the long tail. On held-out listening sessions, looking up those first found more of a
+   session's little-known songs than the usual order or the song embedding did (review, Dec 2026) */
+const TAIL_ID = 25000;
+const simOrder = (list, tailFirst) => { const by = (a, b) => b.s - a.s; if (!tailFirst) return list.slice().sort(by);
+  const tail = list.filter(g => g.id != null && g.id >= TAIL_ID).sort(by); return tail.concat(list.filter(g => !(g.id != null && g.id >= TAIL_ID)).sort(by)); };
+/* random fill ranks the waiting recommendations against the playlist as it is now, with the run's own measures: its current
+   direction and request, approvals and rejections (FILL-007/008). With up to 12 starting and approved songs, a song recommended
+   before the direction changed that is now far from it isn't filled in; with more, it ranks lower (as in a run).
+   Closeness compares each song's listener tags with every starting song's, which is slow on a phone for hundreds of songs: the
+   cheap measures rank first and only the best `keep` are compared, a few at a time so the page stays responsive */
+async function fillRank(pend, P, S, keep = Infinity) {
   const SSW = ssWeight(P, !S.strict && P.ev.manual.length >= 50);
-  return pend.map(t => { const { fit, known, asked, est } = fitOf(t, P); const { pen, rp, ok } = penalties(t, P), rq = requestFit(t, P, SSW);
-    return { t, fit, ss: rq.ss, s: 1.4 * fit + rq.ssB - pen - rp - rq.hot - rq.yearP + rq.crowdB + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0),
-      ok: ok && rq.okReq && !(known && fit < fitFloor(P, asked, est, false)) }; }).filter(x => x.ok).sort((a, b) => b.s - a.s);
+  const refA = t => { const c = P.W.get((t.aid || [])[0]); return !!(c && c.tags && c.tags.has("ref")); };
+  const pre = pend.map(t => { const { fit, known, asked, est } = fitOf(t, P); const { pen, rp, ok } = penalties(t, P), ref = refA(t);
+    return { t, fit, ok: ok && !(known && fit < fitFloor(P, asked, est, ref)),
+      s0: 1.4 * fit - pen - rp + (ref ? .3 : 0) + (P.W.has((t.aid || [])[0]) ? .2 : 0) + (S.info ? .8 * styleScore(styleFit((t.aid || [])[0], S), S) : 0) }; })
+    .filter(x => x.ok).sort((a, b) => b.s0 - a.s0).slice(0, keep);
+  const out = []; let t0 = Date.now();
+  for (const x of pre) {
+    if (Date.now() - t0 > 30) { await new Promise(r => setTimeout(r, 0)); t0 = Date.now(); }
+    const rq = requestFit(x.t, P, SSW); if (!rq.okReq) continue;
+    out.push({ t: x.t, fit: x.fit, ss: rq.ss, s: x.s0 + rq.ssB - rq.hot - rq.yearP + rq.crowdB });
+  }
+  return out.sort((a, b) => b.s - a.s);
 }
 const Classic = {
   id: "classic", label: "Classic",
@@ -1346,7 +1365,7 @@ const Classic = {
     const S = await styleProfile(P, ctx, null); await stylesFor(pend0);
     const pend = pend0.filter(t => !eligible(t, P.R, ctx.getTrack, { allowVersions: true }) && styleGate(styleFit((t.aid || [])[0], S), S, true));
     const apBy = new Map(); for (const id of P.pl.order) { const t = ctx.getTrack(id); if (t) apBy.set(primary(t), (apBy.get(primary(t)) || 0) + 1); }
-    const sc = fillRank(pend, P, S);
+    const sc = await fillRank(pend, P, S, Math.max(4 * slots, 40));
     const pool = sc.slice(0, Math.max(slots * 2, slots + 5)); const picks = []; const per = new Map();
     while (picks.length < slots && pool.length) {
       const ws = pool.map(x => Math.exp(x.s * 2)); const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, i = 0; for (; i < pool.length; i++) { r -= ws[i]; if (r <= 0) break; }
@@ -1650,7 +1669,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, fillRank, requestFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, fillRank, requestFit, simOrder, TAIL_ID, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
