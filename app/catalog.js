@@ -186,13 +186,15 @@ const Similar = {
    songs by other artists that the same listeners keep among their all-time favourites. A song is its title (no brackets,
    " - …" or "feat.") and lead artist. Two small files per lookup: the song's entry, then the names of its neighbours */
 /* the table's version: its files are fetched under it, so a browser never mixes cached files of an older table (whose song numbers differ) with new ones */
-const SONG_V = "3";
+const SONG_V = "4";
 /* a missing file (404) is "not in the table"; any other failure throws, so it's neither remembered nor mistaken for that */
 const songFile = (dir, file) => (netAsk(), BROWSER ? fetch(`data/songs/${dir}/${file}?v=${SONG_V}`).then(r => (r.ok ? r.json() : r.status === 404 ? null : Promise.reject(Object.assign(new Error("song table file " + r.status), { code: "TABLE" }))))
   : Promise.resolve().then(() => JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../data/songs", dir, file), "utf8")))).catch(e => { netFail(); throw e; });
 const SONG_K = new Map(), SONG_N = new Map();
-const songBase = t => String(t || "").replace(/\s*[\(\[][^\)\]]*[\)\]]/g, " ").replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim(); /* as lbsongs.base: a bare "with" is part of the title. Full-width brackets and
-   en/em dash tails stay until the next table build strips them on both sides (Core.baseTitle already does) */
+/* as lbsongs.base: brackets (full-width too), a ～x～ / -x- / open-bracket tail, a " - " tail and "feat." come off; an en or em dash
+   tail stays (usually part of the title); a bare "with" is part of the title ("Stay With Me") */
+const songBase = t => String(t || "").replace(/\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]/g, " ").replace(/\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$/, " ")
+  .replace(/\s+-\s+.*$/, "").replace(/\s(feat|ft)\.?\s.*$/i, "").trim();
 /* a title or artist as the song table keys it: Latin accents folded (Core.fold), "&" as "and", then letters, digits, marks and "$".
    Marks are kept, so scripts that write vowels and voicing with them stay apart (がっこう ≠ かっこう, दिल ≠ दल); as lbsongs.songkey */
 const songNorm = s => Core.fold(s).replace(/&/g, "and").replace(/[^\p{L}\p{N}\p{M}$]/gu, "");

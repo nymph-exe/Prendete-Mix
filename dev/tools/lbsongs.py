@@ -51,8 +51,12 @@ def fold(s):  # as Core.fold in app/core.js: Latin accents off (only U+0300-036F
     s = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", s)).lower(); return re.sub("[øßæœłđðþı]", lambda m: FOLD[m.group()], s)
 def songkey(s):  # as songNorm in app/catalog.js: folded, "&" as "and", then letters, digits, marks and "$" (marks kept: がっこう ≠ かっこう)
     return "".join(c for c in fold(s).replace("&", "and") if unicodedata.category(c)[0] in "LNM" or c == "$")
-def base(t):  # as Core.baseTitle, before normalising (a bare "with" is part of a title: "Stay With Me")
-    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", " ", t); t = re.sub(r"\s+-\s+.*$", "", t); return re.sub(r"\s(feat|ft)\.?\s.*$", "", t, flags=re.I).strip()
+def base(t):  # the song table's key title (a bare "with" is part of a title: "Stay With Me"): brackets (full-width too), a ～x～ / -x- /
+    # open-bracket tail, a " - " tail and "feat." come off. An en or em dash tail stays: it is usually part of the title ("Of Matter –
+    # Proxy"), and a version written after one is left out of the table by is_version anyway
+    t = re.sub(r"\s*[\(\[（［【][^\)\]）］】]*[\)\]）］】]", " ", t)
+    t = re.sub(r"\s*[～〜~]([^～〜~]+)[～〜~]\s*$|\s+-(\S[^-]*\S)-\s*$|\s*[\(\[（［【][^\)\]）］】]*$", " ", t)
+    t = re.sub(r"\s+-\s+.*$", "", t); return re.sub(r"\s(feat|ft)\.?\s.*$", "", t, flags=re.I).strip()
 SPLIT = r";|,|&| x | feat\.? | ft\.? "  # as Core.firstArtist in the app, so both sides make the same key
 def lead(a): return re.split(SPLIT + r"| × | featuring ", a, flags=re.I)[0].strip()
 ART = {}  # artist MusicBrainz ID → name, from the same dump's top-artist lists: credits join names many ways ("A × B", "A y B")

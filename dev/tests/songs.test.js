@@ -22,5 +22,11 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   /* a title with a word that is also a version word is looked up, not refused as a version (Dec 2026) */
   { const hit = await T.of("Cover Me Up", "Jason Isbell"), live = await T.of("Cover Me Up (Live)", "Jason Isbell");
     ok("“Cover Me Up” by Jason Isbell is found; its live version isn't looked up as the song", hit && hit.similar.length > 0 && live === null, { hit: !!hit, live }); }
+  /* titles that contain "live", "acoustic", "instrumental"… as ordinary words were left out of tables built before Dec 2026 */
+  { const got = await Promise.all([["Live Forever", "Oasis"], ["Who Wants to Live Forever", "Queen"], ["Long Live", "Taylor Swift"], ["Live and Let Die", "Wings"]].map(([t, a]) => T.of(t, a)));
+    ok("songs with “live” in the title are in the table: Live Forever, Who Wants to Live Forever, Long Live, Live and Let Die", got.every(r => r && r.similar.length >= 5), got.map(r => (r ? r.similar.length : null))); }
+  /* a subtitle after an en dash is part of the title; a version after one isn't looked up as the song */
+  { const a = await T.of("Of Matter – Proxy", "TesseracT"), b = await T.of("Undone – The Sweater Song", "Weezer"), v = await T.of("Wonderwall – Live at Knebworth", "Oasis");
+    ok("en-dash titles are found whole (Of Matter – Proxy, Undone – The Sweater Song); a live version after an en dash isn't the song", !!a && !!b && v === null, { a: !!a, b: !!b, v }); }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
