@@ -27,7 +27,7 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   console.log("     song tags: asked", c["song tags: asked"], "matched", c["song tags: matched"], "enough to read", c["song tags: enough to read"] || 0,
     "| dropped for them", c["before checks: song tagged as the ruled-out style"] || 0, "| cleared only by them", c["ruled-out style: cleared only because its own tags don't name it"] || 0);
   ok("every added song is counted by how it was cleared", n("ruled-out style:") === r.added, [n("ruled-out style:"), r.added]);
-  ok("the report says how songs were cleared", /cleared|not checked/.test(r.status), r.status);
+  ok("the report says how songs were cleared", /cleared|checked by|not checked/.test(r.status), r.status);
   ok("songs were heard before being added", (c["ear: heard"] || 0) > 0 && typeof c["ear ms"] === "number", c);
   ok("some added songs were cleared by their own sound", (c["ruled-out style: cleared by how the song itself sounds"] || 0) > 0, c);
   ok("the report names the sound check", /how the song itself sounds/.test(r.status), r.status);
