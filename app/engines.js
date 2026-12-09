@@ -976,6 +976,34 @@ const exclusionOut = ev => !!ev && (ev.state === "present" || ev.state === "conf
 /* which checks the song's own listener tags can run: a ruled-out style can always be looked for (it was skipped when no style was named,
    audit R2); whether the song fits a named style or the playlist's taste needs something to compare with */
 const recTagChecks = (S, broadTaste) => ({ exclude: !!(S.notS || []).length, fit: !!(S.strict || (broadTaste && S.taste.length)) });
+/* Shadow mode (audit PR 4): the song's own audio reading of a ruled-out style, by the same rule the artist reading uses (a matching
+   tag among the top 3 with weight >= .6), computed next to today's decision and written to the run's trace. It decides nothing.
+   One style pair has passed its own test so far (reggaeton vs Latin trap, on other people's playlists: the song's audio read it
+   right far more often than its artist did); a pair acts on it only after passing its own. Off unless a run asks for it
+   (opt.shadow, or "mixer.shadow" = "1" in this browser's storage), because each song costs a preview download and a second of model time. */
+const audioFlag = (V, S) => !!V && V.slice(0, 3).some(([t, w]) => w >= .6 && S.notS.some(n => tagSim(n, t) >= .9));
+function shadowOn(opt) { if (opt && opt.shadow) return true; try { return !!(G.localStorage && G.localStorage.getItem("mixer.shadow") === "1"); } catch { return false; } }
+/* sets: { kept: songs added, out: songs the artist reading left out }; budget: { n } songs to listen to, shared by the run */
+async function shadowAudio(sets, S, TR, snd, budget) {
+  if (!(S.notS || []).length) return null;
+  const t0 = Date.now(), add = k => TR.add("shadow audio: " + k);
+  if (!snd || !snd.fromUrl) { add("no model"); return null; }
+  if (snd.ready) try { await snd.ready(); } catch { add("no model"); return null; }
+  /* added and left-out songs taken in turn, so a small budget hears both kinds of disagreement */
+  const K = (sets.kept || []).map(t => [t, "in"]), O = (sets.out || []).map(t => [t, "out"]), all = [];
+  for (let i = 0; i < Math.max(K.length, O.length); i++) { if (K[i]) all.push(K[i]); if (O[i]) all.push(O[i]); }
+  let n = 0;
+  for (const [t, now] of all) {
+    if (!t.prev) { add("no preview"); continue; }
+    if (budget.n <= 0) { add("over budget"); continue; } budget.n--; n++;
+    let top = null; try { top = await snd.fromUrl(t.prev, 8); } catch { add("failed"); continue; }
+    const V = top ? vecOf(soundTags(top)) : null; if (!V) { add("failed"); continue; }
+    const audio = audioFlag(V, S) ? "present" : "not flagged", agree = (now === "in") === (audio === "not flagged");
+    add(agree ? "agrees" : now === "in" ? "would leave out" : "would keep");
+    TR.note("shadow", { id: t.id, now, audio, top: top.slice(0, 3).map(x => `${x.style} ${(+x.p).toFixed(2)}`) });
+  }
+  const ms = Date.now() - t0; TR.add("shadow audio ms", ms); return { ms, listened: n };
+}
 /* hard style gate: off-genre artists are skipped; artists with no tags pass only when they came in through a source we trust */
 function styleGate(sf, S, trusted) {
   if (!S.info) return !sf.no;
@@ -1074,6 +1102,8 @@ async function classicRun(ctx, opt) {
   /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags; only on what's
      known about its artist (its tags, the scene map, or the sound of one of its songs); or not at all. Songs found to be that style aren't added */
   const SE = { artist: 0, none: 0 }, recEv = new Map();
+  /* shadow mode (off unless asked): songs added and songs left out by the artist reading, listened to after each batch is saved */
+  const SH = shadowOn(opt) ? { out: [], q: Promise.resolve(), budget: { n: 12 } } : null;
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
   const S = await styleProfile(P, ctx, say); MBQ.n = 6;
   if (!P.W.size && !P.pool.length && !S.want.length && !(S.scenes && S.scenes.size)) {
@@ -1293,7 +1323,7 @@ async function classicRun(ctx, opt) {
     if (S.strict) { const unk = b.filter(x => !(ART.get((x.t.aid || [])[0]) || {}).v); if (unk.length) { MBQ.n = Math.max(MBQ.n, Math.min(4, unk.length)); await stylesFor(unk.map(x => x.t), { retry: true }); } }
     const styleOk = x => styleOkAt(x.t, S);
     for (const x of b) { const f = x.t.f; TR.add(!f || f.none ? "sound:none" : f.est ? "sound:estimated" : "sound:measured"); TR.add(x.t.th ? "lyrics:read" : x.t.th === null ? "lyrics:none" : "lyrics:unasked"); }
-    const sc = b.filter(x => { if (x.eraOut) { TR.add("drop:era"); return false; } if (!styleOk(x)) { TR.add(styleFit((x.t.aid || [])[0], S).no ? "drop:ruled-out style" : "drop:style"); return false; } const why = eligible(x.t, P.R, ctx.getTrack); if (why) { TR.add("drop:" + why); return false; } return true; }).map(x => { const { fit, known, asked, est } = fitOf(x.t, P); const { pen, rp, ok: penOk } = penalties(x.t, P);
+    const sc = b.filter(x => { if (x.eraOut) { TR.add("drop:era"); return false; } if (!styleOk(x)) { const no = styleFit((x.t.aid || [])[0], S).no; TR.add(no ? "drop:ruled-out style" : "drop:style"); if (no && SH) SH.out.push(x.t); return false; } const why = eligible(x.t, P.R, ctx.getTrack); if (why) { TR.add("drop:" + why); return false; } return true; }).map(x => { const { fit, known, asked, est } = fitOf(x.t, P); const { pen, rp, ok: penOk } = penalties(x.t, P);
       const negP = P.doubt.has(primary(x.t)) ? .5 : 0;
       const elsewhere = !S.strict && !broadTaste && S.scenes && S.scenes.size >= 1 && (() => { const m = kbOf((x.t.aid || [])[0]).filter(handM); return m.length && !m.some(y => S.scenes.has(y.key)); })() ? .45 : 0;
       /* an artist from a scene sung in another language (French rap on a plain "hip hop" request) when nothing in the request points there */
@@ -1337,6 +1367,8 @@ async function classicRun(ctx, opt) {
     TR.add("held back after passing: not saved", keep.length - (r.added || 0));
     keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : null; if (k) SE[k]++;
       TR.add("ruled-out style: " + (k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : ev.state)); } } });
+    if (SH && (S.notS || []).length) { const kept = keep.filter(x => r.addedIds && r.addedIds.includes(x.t.id)).map(x => x.t), out = SH.out.splice(0);
+      SH.q = SH.q.then(() => shadowAudio({ kept, out }, S, TR, G.Sound, SH.budget)).catch(stepFailed("shadow audio")); }
     found += r.added; TR.added(keep.filter(x => r.addedIds && r.addedIds.includes(x.t.id)).map(x => ({ id: x.t.id, src: SRC.get(x.t.id) || "artist", ss: x.ss == null ? null : +x.ss.toFixed(3), s: +x.s.toFixed(3) })));
     keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { inPl.set(primary(x.t), (inPl.get(primary(x.t)) || 0) + 1); if (x.wi >= 0) WC[x.wi] = (WC[x.wi] || 0) + 1; } });
   };
@@ -1781,7 +1813,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY);
