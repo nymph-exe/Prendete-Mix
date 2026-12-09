@@ -42,6 +42,7 @@ function pseudoArtist(name) { const n = String(name || "").trim().toLowerCase().
 /* the request asks for what re matches: "no joke songs" and "no christmas songs" rule them out, they don't ask for them (the reader
    knows negation; without it, a plain match) */
 const asks = (text, re) => { const t = String(text || ""); return G.Reader && G.Reader.mentions ? G.Reader.mentions(t, re) === "yes" : saysIt(re, t); };
+const SLOWJAM = /\bslow[- ]?jams?\b|\blentos?\b|\bslow dance\b|\bbaladas? lentas?\b/i;
 const NOVELTY = /\b(parody|parodies|meme|memes|novelty|joke songs?|funny songs?|kids|children|niños|infantil)\b/i;
 const OCCASION = /\b(wedding|boda|road ?trip|karaoke|sing-?along|bbq|barbecue|carne asada|graduation|graduaci[oó]n|quincea[nñ]era|birthday|cumplea[nñ]os|baby shower|pool party|beach party|house party|family party|fiesta familiar)\b/i;
 const CROWD = /\b(wedding|boda|road ?trip|karaoke|sing-?along|family|familia|graduation|graduaci[oó]n|quincea[nñ]era|bbq|barbecue|carne asada|reunion|reuni[oó]n)\b/i;
@@ -356,7 +357,7 @@ async function buildProfile(ctx, say) {
   const calm = m => { const t = MOODS[m]; return t && t.e && t.e[0] === 0 ? Object.assign({}, t, { e: [0, +(t.e[1] * .75).toFixed(2)] }) : t; };
   const moodT = moods.map(m => (hardStyle && (m === "Hype" || m === "Workout") ? { e: [.55, 1] } : softStyle && /^(Chill|Sad|Romantic|Focus)$/.test(m) ? calm(m) : MOODS[m])).filter(Boolean); if (R.instrumental) moodT.push({ ins: [.5, 1] }); /* no vocals: ReccoBeats' instrumentalness */
   /* "slow jams": uptempo R&B measures the same energy, but it's far more danceable and upbeat ("Family Affair": 0.93 danceability, 0.97 valence) */
-  if (/\bslow[- ]?jams?\b|\blentos?\b|\bslow dance\b|\bbaladas? lentas?\b/i.test(R.dir.text || "")) tgt.slowJam = { d: [0, .8], v: [0, .75] }; /* a requirement like energy, not a mood that others can make up for */
+  if (asks(R.dir.text, SLOWJAM)) tgt.slowJam = { d: [0, .8], v: [0, .75] }; /* a requirement like energy, not a mood that others can make up for */
   if (hardStyle && tgt.e && tgt.e[0] >= .65) tgt.e = [.55, 1]; else if (softStyle && tgt.e && tgt.e[0] === 0) tgt.e = [0, +(tgt.e[1] * .75).toFixed(2)];
   /* release years the user tends to approve here (with 15+ approvals): far outside them ranks lower */
   const ys = ev.manual.map(t => t.y).filter(Boolean).sort((a, b) => a - b); const yr = ys.length >= 15 ? { lo: ys[Math.floor(ys.length * .15)], hi: ys[Math.floor(ys.length * .85)] } : null;
@@ -1844,7 +1845,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { asks, SLOWJAM, styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY, FUSION);

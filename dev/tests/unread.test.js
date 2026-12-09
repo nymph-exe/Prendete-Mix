@@ -80,6 +80,15 @@ ok("“nothing too loud” is said back with its “nothing”", un("chill r&b, 
   ok("ß doesn't shift what's said back", u.includes("nothing sad") && u.some(x => /\bloss\b/.test(x)) && !u.some(x => /^othing|^oss/.test(x)), u); }
 for (const q of ["trap argentino 2020 en adelante", "reggaeton del 2015 para adelante", "indie 2018 onwards"]) {
   const r = R.read(q), y = +q.match(/\d{4}/)[0]; ok("“a year en adelante / onwards” runs to now (it read as that year alone): " + q, r.traits.era && r.traits.era[0] === y && r.traits.era[1] >= 2026 && !r.unread.length, [r.traits.era, r.unread]); }
+for (const [q, w] of [["pop, no reggaeton or sad songs", "sad"], ["rap, nothing in english or too slow", "slow"], ["sin reggaeton ni canciones tristes", "tristes"]])
+  ok(`the second thing ruled out is said back when no rule uses it: ${q}`, (un(q) || []).some(x => x.includes(w)), un(q));
+ok("“canciones tristes” (plural) is the sad feel", R.read("canciones tristes para llorar").traits.moods.includes("Sad"), R.read("canciones tristes para llorar").traits);
+ok("“canciones melancólicas” is too", R.read("canciones melancólicas").traits.moods.includes("Sad"), R.read("canciones melancólicas").traits);
+ok("“sin canciones tristes” isn't an artist called “tristes”", !R.read("pop sin canciones tristes").excludeArtists.length, R.read("pop sin canciones tristes").excludeArtists);
+{ const r = R.read("Straße songs, no ballads, like Bonez MC");
+  ok("names after a ß keep their first letter (“Bonez MC”, not “onez MC”)", r.referenceArtists.includes("Bonez MC") && !r.excludeArtists.some(n => /^allads/.test(n)), [r.referenceArtists, r.excludeArtists]); }
+ok("“sin voz de mujer, solo instrumentales” has no stray name", !R.read("sin voz de mujer, solo instrumentales").excludeArtists.some(n => /\bes$/.test(n.trim())), R.read("sin voz de mujer, solo instrumentales").excludeArtists);
+ok("“pa' la disco” isn't the genre pala either", !R.read("perreo pa' la disco").traits.keywords.includes("pala"), R.read("perreo pa' la disco").traits);
 ok("a ruled-out phrase is said back once, not again in pieces", JSON.stringify(un("gym playlist, no slow jams")) === '["no slow jams"]', un("gym playlist, no slow jams"));
 ok("“party songs, no slow jams” isn't slow", R.read("party songs, no slow jams").traits.tempo !== "slow", R.read("party songs, no slow jams").traits);
 ok("“slow jams for the night” still is", R.read("slow jams for the night").traits.tempo === "slow", R.read("slow jams for the night").traits);
@@ -92,6 +101,15 @@ ok("a reader helper says whether a phrase is asked for or ruled out", typeof R.m
   ok("“no joke songs” keeps joke songs out (it used to let them in)", ru("pop, no joke songs").novelty === false, ru("pop, no joke songs"));
   ok("“funny songs for kids” lets them in", ru("funny songs for kids").novelty === true, ru("funny songs for kids"));
   ok("“no christmas songs” keeps seasonal songs out", ru("no christmas songs, cozy winter jazz").holiday === false, ru("no christmas songs, cozy winter jazz"));
-  ok("“christmas songs for the family” lets them in", ru("christmas songs for the family").holiday === true, ru("christmas songs for the family")); }
+  ok("“christmas songs for the family” lets them in", ru("christmas songs for the family").holiday === true, ru("christmas songs for the family"));
+  /* second review: a "no" earlier in the clause doesn't rule out a phrase several words later */
+  ok("“no sad songs at the wedding please”: still a wedding", R.mentions("no sad songs at the wedding please", /wedding/) === "yes");
+  ok("“sin groserías para la boda de mi hermana”: still a wedding", R.mentions("sin groserías para la boda de mi hermana", /boda/) === "yes");
+  ok("“no explicit lyrics on these christmas songs”: still christmas", ru("no explicit lyrics on these christmas songs").holiday === true, ru("no explicit lyrics on these christmas songs"));
+  ok("“joke songs are fine”: allowed means asked for", ru("joke songs are fine").novelty === true, ru("joke songs are fine"));
+  ok("“nada de canciones navideñas”: ruled out", ru("nada de canciones navideñas").holiday === false, ru("nada de canciones navideñas"));
+  ok("“party songs, no slow jams” doesn't ask the engine for slow jams", E.asks("party songs, no slow jams", E.SLOWJAM) === false);
+  ok("“boda, sin baladas lentas” doesn't either", E.asks("boda, sin baladas lentas", E.SLOWJAM) === false);
+  ok("“slow jams for the night” does", E.asks("slow jams for the night", E.SLOWJAM) === true); }
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exit(1);

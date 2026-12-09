@@ -28,7 +28,7 @@ const MOODS = [
   [/\b(workout|gym|training|running|cardio|entreno|entrenar|ejercicio|correr)\b/, "Workout"],
   [/\b(chill|chilling|relax\w*|calm|laid[- ]back|lo-?fi|tranquil[oa]|easy listening|unwind|sunday morning)\b/, "Chill"],
   [/\b(romantic|romantic[oa]|love songs?|canciones de amor|date night|enamorad[oa]s?|cita|slow jams?|baladas?|ballads?)\b/, "Romantic"],
-  [/\b(sad|triste|heartbreak|heartbroken|despecho|melanchol\w*|crying|llorar|breakup|ruptura)\b/, "Sad"],
+  [/\b(sad|tristes?|heartbreak|heartbroken|despecho|melanchol\w*|melancol\w*|crying|llorar|breakup|ruptura)\b/, "Sad"],
   [/\b(dark|oscur[oa]|moody|sinister|eerie|gloomy)\b/, "Dark"],
   [/\b(feel[- ]good|happy|feliz|alegre|sunny|summer|verano|playa|beach|cheerful|good vibes|buena vibra|buen rollo|positive|positiv[oa])\b/, "Feel-good"],
   [/\b(sexy|sensual|seductive|bellac[oa]|intimate|intim[oa])\b/, "Sensual"],
@@ -41,8 +41,8 @@ const TEMPO = [[/\b(fast|rapid[oa]s?|uptempo|up-tempo|quick|acelerad[oa]s?)\b(?!
 const LANGS = [[/\b(spanish|espanol|castellano|en espanol|latin lyrics)\b/, "es"], [/\b(english|ingles|en ingles)\b/, "en"], [/\b(portuguese|portugues|em portugues)\b/, "pt"],
   [/\b(french|frances|francais)\b/, "fr"], [/\b(italian|italiano)\b/, "it"], [/\b(german|aleman|deutsch)\b/, "de"], [/\b(korean|coreano|k-?pop)\b/, "ko"], [/\b(japanese|japones|j-?pop)\b/, "ja"],
   [/\b(chinese|chino|mandarin|c-?pop)\b/, "zh"], [/\b(russian|ruso)\b/, "ru"], [/\b(arabic|arabe)\b/, "ar"], [/\b(hindi|bollywood)\b/, "hi"]];
-const FUNCW = new Set("pa pal la el lo los las de del al a en y o u e un una mi tu su se te me que".split(" "));
-const INSTR = /\b(instrumentals?|instrumentales|(?:no|without|sin) (?:vocals?|lyrics|singing|words|letras?|voz|vocales|cantar|palabras)\b(?!\s+(?:about|that|with|on|sobre|de|que|con|vulgar\w*|explicit\w*|groser\w*|fuertes?|mal[ao]s?|suci[ao]s?|obscen\w*|sexual\w*|violent\w*|fe[ao]s?)\b))/;
+const FUNCW = new Set("pa pa' pal la el lo los las de del al a en y o u e un una mi tu su se te me que".split(" "));
+const INSTR = /\b(instrumentales|instrumentals?|(?:no|without|sin) (?:vocals?|lyrics|singing|words|letras?|voz|vocales|cantar|palabras)\b(?!\s+(?:about|that|with|on|sobre|de|que|con|vulgar\w*|explicit\w*|groser\w*|fuertes?|mal[ao]s?|suci[ao]s?|obscen\w*|sexual\w*|violent\w*|fe[ao]s?)\b))/;
 const ANYLANG = /\b(any language|all languages|any languages|cualquier idioma|todos los idiomas|whatever language|any lang)\b/;
 const BILINGUAL = /\b(spanglish|bilingual|bilingue)\b/;
 const HITS_AVOID = /\b(overplayed|over-played|mainstream|top 40|radio hits?|viral|tiktok|snippets?|too popular|super popular|quemad[oa]s?|trillad[oa]s?)\b/;
@@ -307,14 +307,14 @@ function readText(text) {
   /* "no vocals", "sin letra": the instrumental trait, never a name to look up (low and raw line up character for character) */
   { const g = new RegExp(INSTR.source, "g"); let mm; while ((mm = g.exec(low))) for (let k = mm.index; k < mm.index + mm[0].length; k++) { const r = FM ? FM[k] : k; if (r < masked.length) masked[r] = " "; } }
   for (const d of DASHED) { const r = ctxRole(d.s); push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", d.free ? { title: d.title, artist: "", free: true } : Object.assign({ title: d.title, artist: d.artist, artists: d.artists, either: true }, d.tentative ? { tentative: true } : {})); for (let k = d.s; k < d.e; k++) masked[k] = " "; }
-  const rest = masked.join(""); const restLow = deacc(rest);
+  const rest = masked.join(""); const restLow = deacc(rest), restSlice = rawSlicer(rest, foldMap(rest, restLow)); /* ß → ss: positions differ */
   const byre = /([\p{L}\d'’$!¡?¿&. ]{2,50}?)\s+by\s+([\p{L}\d'’$!&. ]{2,40}?)(?=\s*(?:[,.;\n!?]|$| and | or | but ))/gu;
   while ((m = byre.exec(rest))) { const t0 = m[1].replace(/^.*\b(?:like|such as|include|including|add|must have|has to have|no|not|without|sin|tipo|como|with)\s+/i, "").trim(); if (!t0 || lexiconWord(t0) || t0.split(/\s+/).length > 7) continue;
     if (/^(songs?|music|tracks|stuff|anything|something|canciones)$/i.test(t0)) continue; const r = ctxRole(m.index + m[0].indexOf(t0)); push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", { title: t0, artist: m[2].trim() }); }
   const cueNames = (re, kind) => { const g = new RegExp(re.source, "g"); let mm;
     while ((mm = g.exec(restLow))) { const st = mm.index + mm[0].length; const c = cls.find(c => st >= c.s && st <= c.e) || { e: restLow.length }; let end = c.e;
       const nxt = restLow.slice(st, end).search(/\b(like|similar to|such as|but|pero|must|include|without|except|no |not |sin |also|tambien|with|con |for |para |that |que |who |which )/); if (nxt > 0) end = st + nxt;
-      const chunkRaw = rest.slice(st, end); for (const n of splitNames(chunkRaw)) { if (/\sby\s/i.test(n)) continue; if (kind === "excludeArtists") push("excludeArtists", n); else if (kind === "include") push("referenceArtists", n); else push("referenceArtists", n); } } };
+      const chunkRaw = restSlice(st, end); for (const n of splitNames(chunkRaw)) { if (/\sby\s/i.test(n)) continue; if (kind === "excludeArtists") push("excludeArtists", n); else if (kind === "include") push("referenceArtists", n); else push("referenceArtists", n); } } };
   cueNames(CUE_REF, "referenceArtists"); cueNames(CUE_EX, "excludeArtists"); cueNames(CUE_MUST, "include");
   const vre = /([^.;!?\n]{2,90}?)\s+(?:vibes|type beat|type of|style|energy|wave)\b/gu;
   while ((m = vre.exec(rest))) { if (/\b(high|low|medium|mid|good|great|big|positive|chill|calm|party|summer|same|more|less|full|max|maximum|alta|baja|buena|mucha)\s*$/i.test(m[1])) continue; const chunk = m[1].replace(/^.*\b(?:like|with|some|more|that|those|esa|ese|con|tipo)\s+/i, "").replace(/^[a-záéíóúñü'\s]+(?=[A-ZÁÉÍÓÚÑÜ$])/, ""); const r = ctxRole(m.index + m[0].length - 1);
@@ -338,7 +338,7 @@ function readText(text) {
      qualify an earlier word whose "no" a rule did take ("sin baladas lentas": "sin baladas" rules out ballads) */
   const ruled = SPANS.slice(), over = (a, b) => ruled.some(([s, e]) => s < b && e > a), seenNeg = new Set(), said = [];
   for (const x of NEGHITS) { const a = x.i, b = a + x.m[0].length, k = a + ":" + b; if (seenNeg.has(k)) continue; seenNeg.add(k);
-    if (over(a, b) || said.some(([s, e]) => s <= a && e >= b)) continue; if (x.negAt >= 0 && over(x.negAt + 1, a)) { said.push([a, b]); continue; }
+    if (over(a, b) || said.some(([s, e]) => s <= a && e >= b)) continue; if (x.negAt >= 0 && ruled.some(([s, e]) => s > x.negAt && e <= a && /^\s*$/.test(low.slice(e, a)))) { said.push([a, b]); continue; }
     dropNeg(x); said.push([x.negAt >= 0 && a - x.negAt <= 24 ? x.negAt : a, b]); }
   said.forEach(([a, b]) => used(a, b)); /* said back whole, not again in pieces */
   out.unread = [...new Set([...negFeel, ...unreadParts(low, rs, SPANS)])].slice(0, 4);
@@ -395,7 +395,9 @@ function summarize(o) {
 /* "yes" when the text asks for what re matches, "no" when it only rules it out, null when it isn't there */
 function mentions(text, re) { const sv = [SPANS, NEGHITS]; SPANS = NEGHITS = null;
   try { const low = deacc(text), h = hits(low, new RegExp(re.source.normalize("NFKD").replace(/[\u0300-\u036f]/g, ""), "i"), clauses(low));
-    return h.some(x => !x.neg && !x.allowed) ? "yes" : h.some(x => x.neg) ? "no" : null; } finally { [SPANS, NEGHITS] = sv; } }
+    const near = x => { if (!x.neg || x.negAt < 0) return false; const gap = low.slice(x.negAt, x.i), cue = (NEG.exec(gap) || [, ""])[1];
+      return gap.slice(cue.length).split(/\s+/).filter(Boolean).length <= 2; }; /* "no joke songs", "nada de canciones navideñas"; not "no sad songs at the wedding" */
+    return h.some(x => x.allowed || !near(x)) ? "yes" : h.length ? "no" : null; } finally { [SPANS, NEGHITS] = sv; } }
 const isInstrumental = text => INSTR.test(deacc(text));
 const API = { read, summarize, alsoRead, mentions, isInstrumental, deacc, lexiconWord, findGenres, gk };
 G.Reader = API;
