@@ -65,4 +65,33 @@ ok("“viejo y nuevo” (old and new) isn't a call for older songs", !R.read("Mi
 for (const q of ["Bachata Mix 2026 : Las mejores bachatas", "Drill $ Trap Latino 2024 Lo Mejor", "funk workout top"])
   ok("ranking words aren't reported as not used: " + q, !un(q).length, un(q));
 
+/* 8. independent review, 9 Dec */
+for (const q of ["chill lo fi", "lo fi beats para estudiar"]) ok("“lo fi” is still lo-fi (the “pa la” guard is only for Spanish function words): " + q, R.read(q).traits.keywords.includes("lo-fi"), R.read(q).traits);
+ok("“go go” is still read as it was", JSON.stringify(R.read("go go and funk").traits.keywords) !== "[]", R.read("go go and funk").traits);
+for (const q of ["lofi, sin letras", "instrumentals for studying", "piano without singing", "música sin palabras"]) ok("instrumental: " + q, R.read(q).traits.instrumental === true, R.read(q).traits);
+ok("“sin letras vulgares” (no vulgar lyrics) isn't instrumental", !R.read("dembow dominicano, sin letras vulgares").traits.instrumental, R.read("dembow dominicano, sin letras vulgares").traits);
+ok("“no lyrics about drugs” isn't instrumental", !R.read("rap, no lyrics about drugs").traits.instrumental);
+for (const [q, w] of [["pop, avoid Drake", "avoid"], ["rock, except Nickelback", "except"], ["afrobeats meets amapiano", "meets"], ["jazz-tinged hip hop", "tinged"], ["reggaeton con toques de dancehall", "toques"],
+  ["reggaeton with spanish lyrics only", "lyrics"], ["pop, no explicit lyrics", "lyrics"], ["fiesta de año nuevo", "nuevo"], ["boda, sin baladas lentas", "lentas"]])
+  ok(`“${w}” is read, not reported as not used: ${q}`, !un(q).some(x => x.toLowerCase().includes(w)), un(q));
+ok("“not cheesy” is said back with its “not”", un("upbeat pop, not cheesy").includes("not cheesy"), un("upbeat pop, not cheesy"));
+ok("“nothing too loud” is said back with its “nothing”", un("chill r&b, nothing too loud").includes("nothing too loud"), un("chill r&b, nothing too loud"));
+{ const u = un("große Hits wie Rammstein, nothing sad, songs about loss");
+  ok("ß doesn't shift what's said back", u.includes("nothing sad") && u.some(x => /\bloss\b/.test(x)) && !u.some(x => /^othing|^oss/.test(x)), u); }
+for (const q of ["trap argentino 2020 en adelante", "reggaeton del 2015 para adelante", "indie 2018 onwards"]) {
+  const r = R.read(q), y = +q.match(/\d{4}/)[0]; ok("“a year en adelante / onwards” runs to now (it read as that year alone): " + q, r.traits.era && r.traits.era[0] === y && r.traits.era[1] >= 2026 && !r.unread.length, [r.traits.era, r.unread]); }
+ok("a ruled-out phrase is said back once, not again in pieces", JSON.stringify(un("gym playlist, no slow jams")) === '["no slow jams"]', un("gym playlist, no slow jams"));
+ok("“party songs, no slow jams” isn't slow", R.read("party songs, no slow jams").traits.tempo !== "slow", R.read("party songs, no slow jams").traits);
+ok("“slow jams for the night” still is", R.read("slow jams for the night").traits.tempo === "slow", R.read("slow jams for the night").traits);
+ok("“viral on tiktok” without a “no”: no rule uses it, so it's said back", un("reggaeton, viral on tiktok").some(x => /viral|tiktok/i.test(x)), un("reggaeton, viral on tiktok"));
+ok("“no viral songs” is still read (it avoids hits)", R.read("pop, no viral songs").traits.avoidHits === true && !un("pop, no viral songs").length, [R.read("pop, no viral songs").traits.avoidHits, un("pop, no viral songs")]);
+ok("a reader helper says whether a phrase is asked for or ruled out", typeof R.mentions === "function" && R.mentions("pop, no joke songs", /joke songs?/) === "no" && R.mentions("funny songs and joke songs", /joke songs?/) === "yes" && R.mentions("pop", /joke songs?/) === null);
+
+{ const E = globalThis.Engines || require(APP + "/engines.js"), pl = text => ({ direction: { text }, form: {} });
+  const ru = text => { try { return E.rules(pl(text)); } catch (e) { return { err: String(e) }; } };
+  ok("“no joke songs” keeps joke songs out (it used to let them in)", ru("pop, no joke songs").novelty === false, ru("pop, no joke songs"));
+  ok("“funny songs for kids” lets them in", ru("funny songs for kids").novelty === true, ru("funny songs for kids"));
+  ok("“no christmas songs” keeps seasonal songs out", ru("no christmas songs, cozy winter jazz").holiday === false, ru("no christmas songs, cozy winter jazz"));
+  ok("“christmas songs for the family” lets them in", ru("christmas songs for the family").holiday === true, ru("christmas songs for the family")); }
+
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exit(1);

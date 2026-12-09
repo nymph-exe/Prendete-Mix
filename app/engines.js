@@ -39,6 +39,9 @@ function pseudoArtist(name) { const n = String(name || "").trim().toLowerCase().
   if (!PSEUDO.test(n)) return false; const words = n.split(" ").filter(w => !/^(the|los|las|la|el|y|and|&|dj|top)$/.test(w));
   return words.length >= 2 || PSEUDO1.test(n); }
 /* seasonal songs only when the direction asks for them */
+/* the request asks for what re matches: "no joke songs" and "no christmas songs" rule them out, they don't ask for them (the reader
+   knows negation; without it, a plain match) */
+const asks = (text, re) => { const t = String(text || ""); return G.Reader && G.Reader.mentions ? G.Reader.mentions(t, re) === "yes" : saysIt(re, t); };
 const NOVELTY = /\b(parody|parodies|meme|memes|novelty|joke songs?|funny songs?|kids|children|niños|infantil)\b/i;
 const OCCASION = /\b(wedding|boda|road ?trip|karaoke|sing-?along|bbq|barbecue|carne asada|graduation|graduaci[oó]n|quincea[nñ]era|birthday|cumplea[nñ]os|baby shower|pool party|beach party|house party|family party|fiesta familiar)\b/i;
 const CROWD = /\b(wedding|boda|road ?trip|karaoke|sing-?along|family|familia|graduation|graduaci[oó]n|quincea[nñ]era|bbq|barbecue|carne asada|reunion|reuni[oó]n)\b/i;
@@ -97,8 +100,8 @@ function rules(pl, never) {
   const block = Arts.banSet([...(never || []), ...(ex.artists || [])]);
   return { dir, form, block, exSongs: (ex.songs || []).filter(Boolean), versions: !!form.versions, era: form.era && form.era[0] ? form.era : null, explicit: form.explicit || "any",
     avoidHits: !!form.avoidHits || !!form.gems, gems: !!form.gems, preferHits: !!form.preferHits, langs: form.langs || [], notLangs: form.notLangs || [],
-    instrumental: !!form.instrumental, holiday: HOLIDAY.test([dir.text, ...(form.keywords || []), ...(form.moods || [])].join(" ")), crowd: !!form.crowd,
-    novelty: NOVELTY.test(dir.text || "") };
+    instrumental: !!form.instrumental, holiday: asks(dir.text, HOLIDAY) || HOLIDAY.test([...(form.keywords || []), ...(form.moods || [])].join(" ")), crowd: !!form.crowd,
+    novelty: asks(dir.text, NOVELTY) };
 }
 /* "Never suggest": IDs decide; exact full names only where there's no ID to compare (see artists.js) */
 function blocked(t, R) { return Arts.banned(t, R.block); }
@@ -971,6 +974,8 @@ function styleEvidence(t, S, rec) {
   const sf = styleFit((t.aid || [])[0], S), prior = sf.no ? "present" : sf.known || sf.clear ? "absent" : null, r = rec && rec.get && rec.get(t.id);
   if (r && r.present) return { state: prior === "absent" ? "conflict" : "present", source: "recording-tags", prior };
   if (prior) return { state: "indeterminate", source: "artist-prior", prior };
+  /* the song's own tags were read and don't name the style: looked at, but silence isn't absence */
+  if (r && r.silent) return { state: "indeterminate", source: "recording-tags", prior: null };
   return { state: "not-checked", source: "none", prior: null };
 }
 /* the decision, today's policy made explicit: out if the recording shows the style, or (failing that) if its artist's reading does */
@@ -1012,6 +1017,7 @@ async function shadowAudio(sets, S, TR, snd, budget) {
   for (let i = 0; i < Math.max(K.length, O.length); i++) { if (K[i]) all.push(K[i]); if (O[i]) all.push(O[i]); }
   let n = 0;
   for (const [t, now] of all) {
+    if (budget.stop && budget.stop()) { add("stopped"); break; } /* the run was stopped: stop listening too */
     if (!t.prev) { add("no preview"); continue; }
     if (budget.n <= 0) { add("over budget"); continue; } budget.n--; n++;
     let top = null; try { top = await snd.fromUrl(t.prev, 8); } catch { add("failed"); continue; }
@@ -1097,7 +1103,7 @@ async function blendParts(ctx, opt, parts) {
     Object.assign({}, opt, { target: k, part: w.label, trace, onProgress: m => { if (!found) say(m.startsWith("Finding songs") ? m.replace(/\d+\/\d+/, `0/${target}`) : m); },
       onBatch: async l => { const r = await opt.onBatch(l); found += r.added; got[i] += r.added; say(`Finding songs… ${found}/${target} found`); return r; } }))
     .then(r => { checked += (r && r.checked) || 0; if (r && r.reading) readings[i] = r.reading;
-      if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, artist: 0, none: 0 }; for (const k of ["artist", "none"]) c[k] += r.styleCheck[k]; } }, e => { errs.push(e); });
+      if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, artist: 0, none: 0, tags: 0 }; for (const k of ["artist", "none", "tags"]) c[k] += r.styleCheck[k] || 0; } }, e => { errs.push(e); });
   const readings = parts.map(() => null);
   await Promise.all(parts.map((w, i) => run(w, i, share[i])));
   /* a part that couldn't fill its share leaves the room to the parts that could */
@@ -1119,9 +1125,9 @@ async function classicRun(ctx, opt) {
   const TR = opt.trace || runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null, opt.traceKind);
   /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags; only on what's
      known about its artist (its tags, the scene map, or the sound of one of its songs); or not at all. Songs found to be that style aren't added */
-  const SE = { artist: 0, none: 0 }, recEv = new Map();
+  const SE = { artist: 0, none: 0, tags: 0 }, recEv = new Map();
   /* shadow mode (off unless asked): songs added and songs left out by the artist reading, listened to after each batch is saved */
-  const SH = shadowOn(opt) ? { out: [], q: Promise.resolve(), budget: { n: 12 } } : null;
+  const SH = shadowOn(opt) ? { out: [], q: Promise.resolve(), budget: { n: 12, stop } } : null;
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
   const S = await styleProfile(P, ctx, say); MBQ.n = 6;
   if (!P.W.size && !P.pool.length && !S.want.length && !(S.scenes && S.scenes.size)) {
@@ -1377,14 +1383,14 @@ async function classicRun(ctx, opt) {
     const dirWhy = t => { const d = t._dir; if (!d) return null;
       return [d.cont.length ? `Shares: ${d.cont.join(", ")}.` : "", d.diff.length ? `Differs: ${d.diff.join(", ")}.` : ""].filter(Boolean).join(" ") || null; };
     const EV = new Map(keep.map(x => [x.t.id, styleEvidence(x.t, S, recEv)])), evOf = t => EV.get(t.id);
-    /* 4. nothing was known: the song's tags are only looked up for runs with named styles, and artist look-ups can fail or run out */
+    /* 4. nothing was known: neither the song's own tags nor its artist (tag look-ups miss many songs; artist look-ups can fail or run out) */
     const unchecked = `Not checked for ${S.notS.join(" or ")}: no style information was available for this song or its artist`;
     const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f);
       const why = dw ? [x.why ? x.why.replace(/\.?$/, ".") : "", dw].filter(Boolean).join(" ") : [x.why, v].filter(Boolean).join(", ") || null;
       return { t: x.t, why: (evOf(x.t) || {}).state === "not-checked" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked + "." : why }; })); /* a pick with no reason used to read "null" */
     TR.add("held back after passing: not saved", keep.length - (r.added || 0));
-    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : null; if (k) SE[k]++;
-      TR.add("ruled-out style: " + (k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : ev.state)); } } });
+    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : ev.state === "indeterminate" ? "tags" : null; if (k) SE[k]++;
+      TR.add("ruled-out style: " + (k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : k === "tags" ? "cleared only because its own tags don't name it" : ev.state)); } } });
     /* named styles (audit R1, measured only): did each added song's artist get in as the style itself or by a related one? */
     if (S.strict && (S.want || []).length) for (const x of keep) { if (!(r.addedIds && r.addedIds.includes(x.t.id))) continue; const rl = styleRelation((x.t.aid || [])[0], S); if (!rl) continue;
       TR.add("named style: " + (rl.kind === "member" ? "the style itself" : rl.kind === "relation" ? "a related style only" : rl.kind === "unknown" ? "artist's style unknown" : "neither"));
@@ -1439,11 +1445,12 @@ async function classicRun(ctx, opt) {
     const offTag = new Map();
     const RT = recTagChecks(S, broadTaste);
     const tagCheck = (RT.exclude || RT.fit) && picks.length ? (async () => { try { const m = await Cat.LB.lookup(picks.map(p => ({ id: p.t0.id, t: p.t0.t, a: p.t0.a }))); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
-      for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) continue; const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) continue; const V = vecOf(T); if (!V) continue;
+      TR.add("song tags: asked", picks.length); TR.add("song tags: matched", m.size);
+      for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) continue; const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) continue; const V = vecOf(T); if (!V) continue; TR.add("song tags: enough to read");
         const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
         const off = RT.fit && (S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12);
-        if (no) recEv.set(picks[i].t0.id, { present: true });
+        if (no) recEv.set(picks[i].t0.id, { present: true }); else if (RT.exclude) recEv.set(picks[i].t0.id, { present: false, silent: true });
         if (no || off) offTag.set(i, no ? "song tagged as the ruled-out style" : "song's tags off-style"); } } catch {} })() : null;
     const full = await Promise.all(picks.map(p => (p.t0.full && p.t0.y ? Promise.resolve(p.t0) : Deezer.track(p.t0.dz).then(t => (t ? Object.assign(t, { _why: p.t0._why, _trust: p.t0._trust, _lead: p.t0._lead }) : null)).catch(() => { fails++; return null; }))));
     await tagCheck;
@@ -1465,6 +1472,8 @@ async function classicRun(ctx, opt) {
   if (inflight) await inflight;
   await flush(true);
   if (!found && !checked && fails && !stop()) throw new Core.OpError("OFFLINE", "Couldn't reach Deezer to look for songs. Check your connection and try again. Nothing changed.");
+  /* left out in a last batch that added nothing: still heard by shadow mode */
+  if (SH && SH.out.length && (S.notS || []).length) { const out = SH.out.splice(0); SH.q = SH.q.then(() => shadowAudio({ kept: [], out }, S, TR, G.Sound, SH.budget)).catch(stepFailed("shadow audio")); }
   TR.done(found, target);
   return { found, checked, styleCheck: S.notS.length ? Object.assign({ names: S.notS.slice() }, SE) : null, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
@@ -1828,8 +1837,8 @@ async function applyReading(j, st, o = {}) {
   for (const l of (tr.notLanguages || []).map(iso).filter(l => Cat.LANG_NAMES[l])) if (!(f.notLangs || []).includes(l)) f.notLangs = [...(f.notLangs || []), l];
   f.notLangs = (f.notLangs || []).filter(l => !(f.langs || []).includes(l));
   if (tr.explicit === "clean" || tr.explicit === "explicit") f.explicit = tr.explicit;
-  if (tr.crowd || CROWD.test(txt)) f.crowd = true;
-  if (/\b(instrumental(es)?|no vocals?|without vocals|no singing|sin (letra|voz|vocales|cantar)|no lyrics|without lyrics)\b/i.test(txt)) f.instrumental = true;
+  if (tr.crowd || asks(txt, CROWD)) f.crowd = true;
+  if (tr.instrumental || (G.Reader && G.Reader.isInstrumental ? G.Reader.isInstrumental(txt) : /\b(instrumental(es)?|no vocals?|without vocals|no singing|sin (letra|voz|vocales|cantar)|no lyrics|without lyrics)\b/i.test(txt))) f.instrumental = true;
   if (tr.versions) f.versions = true; if (tr.avoidHits) { f.avoidHits = true; f.preferHits = false; }
   if (tr.gems || /\b(hidden gems?|underground|deep cuts?|lesser[- ]known|obscure|under the radar|joyitas?|poco conocid[oa]s?)\b/i.test(txt)) { f.gems = true; f.avoidHits = true; f.preferHits = false; } if (tr.preferHits && !f.avoidHits) f.preferHits = true;
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
@@ -1838,6 +1847,6 @@ async function applyReading(j, st, o = {}) {
 const API = { styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
-if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY);
+if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY, FUSION);
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

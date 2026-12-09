@@ -35,8 +35,11 @@ async function ready() {
   try { return await loading; } catch (e) { loading = null; throw e; }
 }
 /* style activations (0–1 each, averaged over the preview) for 16 kHz mono samples */
+/* one inference at a time on the one session: a run's own checks and shadow mode can ask at the same moment */
+let RUNQ = Promise.resolve();
+const oneAtATime = f => { const p = RUNQ.then(f, f); RUNQ = p.catch(() => {}); return p; };
 async function fromPCM(x) { const s = await ready(); const p = patches(melFrames(x)); if (!p.n) return null;
-  const r = await s.run({ melspectrogram: new G.ort.Tensor("float32", p.data, [p.n, 128, 96]) }); const a = r.activations.data, mean = new Float32Array(400);
+  const r = await oneAtATime(() => s.run({ melspectrogram: new G.ort.Tensor("float32", p.data, [p.n, 128, 96]) })); const a = r.activations.data, mean = new Float32Array(400);
   for (let i = 0; i < p.n; i++) for (let j = 0; j < 400; j++) mean[j] += a[i * 400 + j] / p.n; return mean; }
 async function decode16k(url) { const AC = G.OfflineAudioContext || G.webkitOfflineAudioContext; if (!AC) return null;
   /* decode at the file's own rate, then let an offline render resample to 16 kHz (decoding straight to 16 kHz loses detail) */

@@ -9,13 +9,14 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
 ok("membership is its own measure", typeof E.styleRelation === "function");
 if (typeof E.styleRelation === "function") {
   const art = (id, v) => E.ART.set(id, { v, at: Date.now() });
-  art(992001, [["reggaeton", 1]]); art(992002, [["latin trap", 1]]); art(992003, [["uk drill", 1]]); art(992004, [["dancehall", 1], ["reggaeton", .3]]); art(992005, [["jazz", 1]]);
+  art(992001, [["reggaeton", 1]]); art(992002, [["latin trap", 1]]); art(992003, [["uk drill", 1]]); art(992004, [["latin trap", 1], ["reggaeton", .3]]); art(992005, [["jazz", 1]]);
   const S = want => ({ want, broad: [], notS: [], taste: [], ref: .3, strict: true, info: true });
   const rel = (id, w) => E.styleRelation(id, S(w));
   ok("the style itself: member", rel(992001, ["reggaeton"]).kind === "member", rel(992001, ["reggaeton"]));
   ok("a narrower kind of it (uk drill for drill): member", rel(992003, ["drill"]).kind === "member", rel(992003, ["drill"]));
   ok("a related style that passes today's gate (latin trap for reggaeton): relation", (() => { const r = rel(992002, ["reggaeton"]); return r.kind === "relation" && r.passes; })(), rel(992002, ["reggaeton"]));
-  ok("the style itself, but only weakly in the artist's reading: still measured as member strength", rel(992004, ["reggaeton"]).member < rel(992004, ["reggaeton"]).fit + 1e-9, rel(992004, ["reggaeton"]));
+  ok("the style itself, but only weakly next to a related one: passes by the relation, the member strength stays weak",
+    (() => { const r = rel(992004, ["reggaeton"]); return r.kind === "relation" && r.member < .45 && r.fit >= .45; })(), rel(992004, ["reggaeton"]));
   ok("an unrelated style: neither, and it doesn't pass", (() => { const r = rel(992005, ["reggaeton"]); return r.kind === "none" && !r.passes; })(), rel(992005, ["reggaeton"]));
   ok("unknown artist: unknown", rel(992999, ["reggaeton"]).kind === "unknown", rel(992999, ["reggaeton"]));
   ok("no named style: nothing to say", E.styleRelation(992001, Object.assign(S([]), { strict: false })) === null);

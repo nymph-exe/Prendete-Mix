@@ -42,6 +42,19 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   await E.shadowAudio({ kept: [song(12, "u:regg"), song(13, "u:trap"), song(14, "u:trap")], out: [song(15, "u:trap"), song(16, "u:trap")] }, S, TR5, snd, { n: 2 });
   ok("a small budget hears an added song and a left-out one, not only the added ones", (TR5.get().shadow || []).map(n => n.now).join() === "in,out", TR5.get().shadow);
 
+  /* a stopped run stops listening */
+  calls = 0; const TR6 = E.runTrace(null, "test"); let stopped = false; const snd2 = Object.assign({}, snd, { fromUrl: async u => { stopped = true; return snd.fromUrl(u); } });
+  await E.shadowAudio({ kept: [song(17, "u:regg"), song(18, "u:trap"), song(19, "u:regg")], out: [] }, S, TR6, snd2, { n: 9, stop: () => stopped });
+  ok("when the run is stopped, shadow mode stops listening", calls === 1 && TR6.get().counts["shadow audio: stopped"] === 1, [calls, TR6.get().counts]);
+
+  /* the audio model runs one song at a time, even when a run's own checks and shadow mode ask together (one session can't overlap) */
+  { let live = 0, most = 0; globalThis.ort = { Tensor: class { constructor(t, d, dims) { this.dims = dims; } },
+      InferenceSession: { create: async () => ({ run: async f => { live++; most = Math.max(most, live); await new Promise(r => setTimeout(r, 20)); live--;
+        return { activations: { data: new Float32Array(f.melspectrogram.dims[0] * 400) } }; } }) } };
+    const Snd = require(APP + "/sound.js"), pcm = new Float32Array(16000 * 4);
+    await Promise.all([Snd.fromPCM(pcm), Snd.fromPCM(pcm), Snd.fromPCM(pcm)]);
+    ok("the audio model never runs two songs at once", most === 1, most); delete globalThis.ort; }
+
   /* who turns it on: off unless asked, so a normal run pays nothing */
   ok("off by default", E.shadowOn({}) === false);
   ok("on when the run asks for it", E.shadowOn({ shadow: true }) === true);

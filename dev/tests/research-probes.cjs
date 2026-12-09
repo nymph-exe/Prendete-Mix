@@ -1,4 +1,5 @@
 // Observational probes for the known Classic limits (style relations, exclusions, negation, reader coverage, identity).
+// Recording evidence is passed as the run passes it: a Map from song ID to what its own tags showed ({ present } or { silent }).
 // Prints what the current code does; not a pass/fail test, so run.js doesn't pick it up. Run: node dev/tests/research-probes.cjs
 const C = globalThis.Core = require('../../app/core.js');
 globalThis.Catalog = require('../../app/catalog.js');
@@ -26,11 +27,11 @@ const ex={...S,want:[],notS:['reggaeton'],strict:false,info:false};
 E.ART.set(990201,{v:[['reggaeton',1]],at:Date.now()});
 E.ART.set(990202,{v:[['jazz',1]],at:Date.now()});
 console.table([
- {id:'synthetic-non-reggaeton',aid:[990201],tg:[['jazz',10]]},
- {id:'synthetic-unknown-reggaeton',aid:[990202],tg:[['reggaeton',10]]},
+ {id:'synthetic-non-reggaeton',aid:[990201],rec:null},
+ {id:'synthetic-unknown-reggaeton',aid:[990202],rec:{present:true}},
  {id:'unknown',aid:[990203]}
 ].map(t=>({id:t.id,allowed:E.styleOkAt(t,ex),
-  evidence:E.styleEvidence(t,ex,new Set())})));
+  evidence:E.styleEvidence(t,ex,new Map(t.rec?[[t.id,t.rec]]:[]))})));
 const a='I miss you and cry alone. I feel pain and regret. I cannot let go and I am lonely.';
 const b='I never cry or feel pain. I am not lonely. I do not miss you and feel no regret.';
 const filler=' the day is here and the sky is blue and there is a place where we can walk and talk and look at the trees.';

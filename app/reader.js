@@ -41,7 +41,8 @@ const TEMPO = [[/\b(fast|rapid[oa]s?|uptempo|up-tempo|quick|acelerad[oa]s?)\b(?!
 const LANGS = [[/\b(spanish|espanol|castellano|en espanol|latin lyrics)\b/, "es"], [/\b(english|ingles|en ingles)\b/, "en"], [/\b(portuguese|portugues|em portugues)\b/, "pt"],
   [/\b(french|frances|francais)\b/, "fr"], [/\b(italian|italiano)\b/, "it"], [/\b(german|aleman|deutsch)\b/, "de"], [/\b(korean|coreano|k-?pop)\b/, "ko"], [/\b(japanese|japones|j-?pop)\b/, "ja"],
   [/\b(chinese|chino|mandarin|c-?pop)\b/, "zh"], [/\b(russian|ruso)\b/, "ru"], [/\b(arabic|arabe)\b/, "ar"], [/\b(hindi|bollywood)\b/, "hi"]];
-const INSTR = /\b(instrumentals?|instrumentales|no (?:vocals?|lyrics|singing|words)|without (?:vocals?|lyrics|singing|words)|sin (?:letras?|voz|vocales|cantar|palabras))\b/;
+const FUNCW = new Set("pa pal la el lo los las de del al a en y o u e un una mi tu su se te me que".split(" "));
+const INSTR = /\b(instrumentals?|instrumentales|(?:no|without|sin) (?:vocals?|lyrics|singing|words|letras?|voz|vocales|cantar|palabras)\b(?!\s+(?:about|that|with|on|sobre|de|que|con|vulgar\w*|explicit\w*|groser\w*|fuertes?|mal[ao]s?|suci[ao]s?|obscen\w*|sexual\w*|violent\w*|fe[ao]s?)\b))/;
 const ANYLANG = /\b(any language|all languages|any languages|cualquier idioma|todos los idiomas|whatever language|any lang)\b/;
 const BILINGUAL = /\b(spanglish|bilingual|bilingue)\b/;
 const HITS_AVOID = /\b(overplayed|over-played|mainstream|top 40|radio hits?|viral|tiktok|snippets?|too popular|super popular|quemad[oa]s?|trillad[oa]s?)\b/;
@@ -75,11 +76,18 @@ function clauses(text) {
 }
 /* find every match of re; return {val, neg, allowed} per hit, judging negation inside its own comma-separated segment */
 /* the parts of the text some rule used, collected while read() runs, so the rest can be reported as not understood */
-let SPANS = null, NEGHITS = null; const ALSO = []; const alsoRead = (...res) => { for (const re of res) if (re instanceof RegExp) ALSO.push(re); };
+let SPANS = null, NEGHITS = null; const ALSO = []; const alsoRead = (...res) => { for (const re of res) if (re instanceof RegExp) ALSO.push(new RegExp(re.source.normalize("NFKD").replace(/[\u0300-\u036f]/g, ""), "i")); };
 const used = (a, b) => { if (SPANS && b > a) SPANS.push([a, b]); };
 const markAll = (low, re) => { const g = new RegExp(re.source, "g" + (re.flags.includes("u") ? "u" : "")); let m; while ((m = g.exec(low))) { used(m.index, m.index + m[0].length); if (!m[0].length) g.lastIndex++; } };
 const took = x => { used(x.i, x.i + x.m[0].length); if (x.negAt >= 0) used(x.negAt, x.i); };
-function hits(low, re, cls) {
+function foldMap(raw, low) {
+  if (raw.length === low.length) return null;
+  const L2R = []; let i = 0; for (const ch of raw) { const d = deacc(ch); for (let k = 0; k < d.length; k++) L2R.push(i); i += ch.length; }
+  if (L2R.length !== low.length) return null; L2R.push(raw.length); return L2R;
+}
+const rawSlicer = (raw, FM) => (a, e) => { if (!FM) return raw.slice(a, e); const s0 = FM[Math.min(a, FM.length - 1)]; let j = e; while (j < FM.length - 1 && FM[j] === FM[e - 1]) j++; return raw.slice(s0, FM[j]); };
+const lowOfRaw = (FM, n) => { if (!FM) return k => k; const R = new Int32Array(n + 1).fill(-1); for (let k = FM.length - 1; k >= 0; k--) R[FM[k]] = k; for (let k = n - 1; k >= 0; k--) if (R[k] < 0) R[k] = R[k + 1]; return k => R[Math.min(k, n)]; };
+function hits(low, re, cls, quiet) {
   const g = new RegExp(re.source, "g"); const res = []; let m;
   while ((m = g.exec(low))) {
     const i = m.index, c = cls.find(c => i >= c.s && i < c.e) || { s: 0 }; let seg = low.slice(c.s, i), s0 = c.s; const comma = seg.lastIndexOf(","); if (comma >= 0) { seg = seg.slice(comma + 1); s0 += comma + 1; }
@@ -87,7 +95,7 @@ function hits(low, re, cls) {
     const ok = OK_AFTER.exec(after); if (ok) used(i + m[0].length, i + m[0].length + ok[0].length);
     const nm = NEG.exec(seg), x = { m, i, neg: !!nm, negAt: nm ? s0 + nm.index : -1, allowed: !!ok }; res.push(x);
     /* a ruled-out phrase counts as read only where a rule takes it (took); the rest are said back as not used */
-    if (x.neg && !x.allowed) { if (NEGHITS) NEGHITS.push(x); } else used(i, i + m[0].length);
+    if (x.neg && !x.allowed) { if (NEGHITS) NEGHITS.push(x); } else if (!quiet || x.allowed) used(i, i + m[0].length);
     if (m[0].length === 0) g.lastIndex++;
   }
   return res;
@@ -125,7 +133,7 @@ function findGenres(low, cls) {
     const words = toks.slice(i, i + n).map(t => t.w); let g = idx.get(gk(words.join(" ")));
     if (!g) g = idx.get(gk(words.map(w => (w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(" ")));
     /* an ambiguous word counts when it's clearly about music: "christmas songs", "house music", "lounge tracks" */
-    if (!g) continue; if (n > 1 && words.every(w => w.length <= 2)) continue; /* "pa la" (Spanish, "to the") isn't the genre pala */
+    if (!g) continue; if (n > 1 && words.every(w => FUNCW.has(w))) continue; /* "pa la" (Spanish, "to the") isn't the genre pala */
     if (n === 1 && AMBIG.has(g) && !(CLEAR.has(g) && toks[i + 1] && MUSICW.test(toks[i + 1].w))) continue;
     if (n === 1 && gk(g) === "banda" && ((toks[i + 1] && /^(de|favorita|nueva|que|mas|más)$/.test(toks[i + 1].w)) || (toks[i - 1] && /^(una|mi|tu|su|esta|esa|otra|la|cualquier)$/.test(toks[i - 1].w)))) continue;
     const at = toks[i].i; const c = cls.find(c => at >= c.s && at < c.e) || { s: 0 }; let seg = low.slice(c.s, at); const cm = seg.lastIndexOf(","); if (cm >= 0) seg = seg.slice(cm + 1);
@@ -188,7 +196,8 @@ function inlineSongs(raw, base, tr) {
   }
   return songs;
 }
-function read(text) {
+function read(text) { try { return readText(text); } finally { SPANS = null; NEGHITS = null; } }
+function readText(text) {
   /* "la disco" / "discoteca" in Spanish is the club, not the genre */
   /* Spanish genre names, in the English form the genre list and the scene map use */
   const ES_G = [[/\brock alternativo\b/g, "alternative rock"], [/\brock(?= en espa(n|ñ)ol\b)/g, "latin rock"], [/\b(rock latino|rock nacional)\b/g, "latin rock"], [/\brock cl(a|á)sico\b/g, "classic rock"], [/\bpop latino\b/g, "latin pop"],
@@ -212,7 +221,7 @@ function read(text) {
   const DASHED = D0.map((d, i) => { const ch = String.fromCharCode(0xE000 + i), s1 = raw.indexOf(ch); return s1 < 0 ? null : Object.assign({}, d, { s: s1, e: d.tentative ? s1 + 1 : raw.lastIndexOf(ch) + 1 }); }).filter(Boolean);
   for (const d of DASHED) if (d.tentative) raw = raw.slice(0, d.s) + " " + raw.slice(d.e);
   const rawT = DASHED.reduce((s1, d) => s1.slice(0, d.s) + " ".repeat(d.e - d.s) + s1.slice(d.e), raw);
-  const low = deacc(rawT); const cls = clauses(low); SPANS = []; NEGHITS = [];
+  const low = deacc(rawT); const cls = clauses(low); SPANS = []; NEGHITS = []; const FM = foldMap(rawT, low), rs = rawSlicer(rawT, FM);
   const tr = { genres: [], moods: [], keywords: [], energy: "", tempo: "", bpm: null, era: null, languages: [], notLanguages: [], explicit: "any", versions: false, avoidHits: false, preferHits: false };
   const out = { name: "", summary: "", include: [], references: [], referenceArtists: [], excludeArtists: [], excludeSongs: [], traits: tr, verifyNames: true };
   const add = (arr, v) => { if (v && !arr.includes(v)) arr.push(v); };
@@ -233,7 +242,7 @@ function read(text) {
   // "to dance" style phrases mean danceable, not the Dance genre
   /* a ruled-out feel ("nothing sad") has nowhere to go yet: said back as not used, never silently dropped */
   const negFeel = [], dropNeg = x => { const e = x.i + x.m[0].length, a = x.negAt >= 0 && x.i - x.negAt <= 24 ? x.negAt : -1;
-    negFeel.push(a >= 0 ? rawT.slice(a, e).replace(/\s+/g, " ").trim() : "no " + rawT.slice(x.i, e).trim()); };
+    negFeel.push(a >= 0 ? rs(a, e).replace(/\s+/g, " ").trim() : "no " + rs(x.i, e).trim()); };
   for (const [re, name] of MOODS) for (const x of hits(low, re, cls)) if (!x.neg && !x.allowed) add(tr.moods, name);
   for (const [re, v] of ENERGY) for (const x of hits(low, re, cls)) if (!x.neg && !x.allowed && !tr.energy) tr.energy = v;
   for (const x of hits(low, /\b(not too|no tan|nothing too|not overly)\s+(mellow|soft|slow|calm|suave|lento|tranquilo)\b/, cls)) { if (!tr.energy) tr.energy = "medium"; }
@@ -252,6 +261,8 @@ function read(text) {
     for (const x of hits(low, /\b(from|since|desde|after|despues de|post-?|starting|a partir de|newer than|more recent than|later than|mas recientes? que|mas nuevas? que)\s*((?:19|20)\d{2})\b(\s*(?:on|onwards?|and (?:later|after|up)|forward|till now|to now|to today|en adelante|para aca|hasta hoy|hasta ahora|\+))?/, cls)) {
       if (x.neg) { if (!/^(from|since|desde|starting|a partir de)$/.test(x.m[1])) { yr.push([1900, +x.m[2]]); took(x); } continue; } yr.push(x.m[1] === "from" && !x.m[3] ? [+x.m[2], +x.m[2]] : [+x.m[2], CUR]); }
     for (const x of hits(low, /\b(?:before|until|up to|antes de|hasta|pre-?|older than|earlier than|no later than|mas viejas? que|mas antiguas? que)\s*((?:19|20)\d{2})\b/, cls)) { if (x.neg) took(x); yr.push(x.neg ? [+x.m[1], CUR] : [1900, +x.m[1]]); }
+    /* "2020 en adelante", "2018 onwards": that year to now, with no "from" in front */
+    for (const x of hits(low, /\b((?:19|20)\d{2})\s*(?:en adelante|para adelante|pa(?:ra)? (?:aca|adelante)|onwards?|and (?:up|beyond)|or (?:newer|more recent))(?![a-z])/, cls)) if (!x.neg) yr.push([+x.m[1], CUR]);
     for (const x of hits(low, /\b((?:19|20)\d{2})\s*(?:or|and|o|y)\s*(earlier|before|older|antes|later|after|newer|despues|mas tarde)\b/, cls)) if (!x.neg) yr.push(/earlier|before|older|antes/.test(x.m[2]) ? [1900, +x.m[1]] : [+x.m[1], CUR]);
     for (const x of hits(low, /\b(early|late|mid|principios de los|finales de los|mediados de los)?\s*(?:the |los |la decada de los )?((?:19|20)?\d0)'?s?\b(?=s|'s|\s|$|,)/, cls)) {
       const t = x.m[0]; if (!/s\b|'s|los |decada/.test(t + low.slice(x.i + t.length, x.i + t.length + 2))) continue; if (x.neg) continue;
@@ -274,13 +285,13 @@ function read(text) {
   for (const x of hits(low, CLEAN, cls)) { took(x); if (/no explicit|no swearing|no cursing/.test(x.m[0])) { tr.explicit = "clean"; continue; } tr.explicit = x.neg ? "explicit" : "clean"; }
   for (const x of hits(low, EXPLICIT, cls)) { if (x.neg) { tr.explicit = "clean"; took(x); } else if (x.allowed || /explicit (is |are )?(fine|ok|okay)/.test(low)) { if (tr.explicit !== "clean") tr.explicit = "any"; } else tr.explicit = "explicit"; }
   for (const x of hits(low, VERSIONS, cls)) { tr.versions = !x.neg; took(x); }
-  for (const x of hits(low, HITS_AVOID, cls)) if (x.neg) { tr.avoidHits = true; took(x); }
+  for (const x of hits(low, HITS_AVOID, cls, true)) if (x.neg) { tr.avoidHits = true; took(x); } /* "viral on tiktok" alone: no rule */
   for (const x of hits(low, HITS_NICHE, cls)) if (!x.neg) { tr.avoidHits = true; tr.gems = true; }
   if (INSTR.test(low)) { tr.instrumental = true; markAll(low, INSTR); }
-  [ANYLANG, BILINGUAL, /\bslow jams?\b/, /\b(baladas?|ballads?)\b/, ...ALSO,
+  [ANYLANG, BILINGUAL, /\b(baladas?|ballads?)\b/, ...ALSO,
    /(?:\b(?:around|about|approx(?:imately)?|roughly|at|near|cerca de|alrededor de|unos|como)\s*|~\s*)?\d{2,3}\s*(?:(?:-|–|to|a)\s*\d{2,3}\s*)?bpm\b/,
    /\b(?:clean|explicit|radio|original)\s+(?:versions?|edits?|versiones|version)\b/].forEach(re => markAll(low, re));
-  if (/\bslow jams?\b/.test(low) && !tr.tempo && !tr.bpm) tr.tempo = "slow";
+  if (!tr.tempo && !tr.bpm && hits(low, /\bslow jams?\b/, cls).some(x => !x.neg && !x.allowed)) tr.tempo = "slow"; /* "no slow jams" isn't a request for slow */
   if (!tr.energy && hits(low, /\b(slow jams?|baladas?|ballads?)\b/, cls).some(x => !x.neg && !x.allowed)) tr.energy = "low"; /* "nada de baladas" isn't a request for low energy */
   if (!tr.avoidHits) for (const x of hits(low, HITS_PREFER, cls)) if (!x.neg && !x.allowed) tr.preferHits = true;
   // names: quoted titles, "Title by Artist", then cue-word lists, "X vibes", Capitalized names
@@ -294,7 +305,7 @@ function read(text) {
   while ((m = qre.exec(raw))) { const r = ctxRole(m.index); const item = { title: m[1].trim(), artist: (m[2] || "").trim() };
     push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", item); for (let k = m.index; k < m.index + m[0].length; k++) masked[k] = " "; }
   /* "no vocals", "sin letra": the instrumental trait, never a name to look up (low and raw line up character for character) */
-  { const g = new RegExp(INSTR.source, "g"); let mm; while ((mm = g.exec(low))) for (let k = mm.index; k < mm.index + mm[0].length && k < masked.length; k++) masked[k] = " "; }
+  { const g = new RegExp(INSTR.source, "g"); let mm; while ((mm = g.exec(low))) for (let k = mm.index; k < mm.index + mm[0].length; k++) { const r = FM ? FM[k] : k; if (r < masked.length) masked[r] = " "; } }
   for (const d of DASHED) { const r = ctxRole(d.s); push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", d.free ? { title: d.title, artist: "", free: true } : Object.assign({ title: d.title, artist: d.artist, artists: d.artists, either: true }, d.tentative ? { tentative: true } : {})); for (let k = d.s; k < d.e; k++) masked[k] = " "; }
   const rest = masked.join(""); const restLow = deacc(rest);
   const byre = /([\p{L}\d'’$!¡?¿&. ]{2,50}?)\s+by\s+([\p{L}\d'’$!&. ]{2,40}?)(?=\s*(?:[,.;\n!?]|$| and | or | but ))/gu;
@@ -317,15 +328,20 @@ function read(text) {
   out.maybeArtists = caps.filter((c, i) => caps.findIndex(d => deacc(d.name) === deacc(c.name)) === i).filter(c => ![...out.referenceArtists, ...out.excludeArtists].some(x => sub(x, c.name)) && ![...out.include, ...out.references, ...out.excludeSongs].some(x => deacc(x.title) === deacc(c.name) || deacc(x.artist) === deacc(c.name)));
   /* what no rule used: kept, in the user's own words, and said back, instead of dropped without a word (audit R4). Names, titles and
      every matched phrase count as used; filler and cue words ("songs", "for", "like", "no") don't count either way */
-  masked.forEach((ch, k) => { if (ch === " " && raw[k] && raw[k] !== " ") used(k, k + 1); });
-  for (const d of DASHED) used(d.s, d.e);
+  const lo = lowOfRaw(FM, raw.length);
+  masked.forEach((ch, k) => { if (ch === " " && raw[k] && raw[k] !== " ") used(lo(k), lo(k) + 1); });
+  for (const d of DASHED) used(lo(d.s), lo(d.e));
   const nameBits = [...out.referenceArtists, ...out.excludeArtists, ...(out.maybeArtists || []).map(c => c.name),
     ...[...out.include, ...out.references, ...out.excludeSongs].flatMap(x => (typeof x === "string" ? [x] : [x.title, x.artist, ...(x.artists || [])]))];
   for (const n of nameBits) { const k0 = deacc(String(n || "")).trim(); if (k0.length < 2) continue; let at = low.indexOf(k0); while (at >= 0) { used(at, at + k0.length); at = low.indexOf(k0, at + 1); } }
-  const over = x => SPANS.some(([a, b]) => a < x.i + x.m[0].length && b > x.i);
-  const seenNeg = new Set(); for (const x of NEGHITS) { const k = x.i + ":" + x.m[0].length; if (seenNeg.has(k) || over(x)) continue; seenNeg.add(k); dropNeg(x); }
-  for (const x of NEGHITS) if (x.negAt >= 0 && !over(x)) used(x.negAt, x.i + x.m[0].length); /* said back whole, not again in pieces */
-  out.unread = [...new Set([...negFeel, ...unreadParts(low, rawT, SPANS)])].slice(0, 4); SPANS = null; NEGHITS = null;
+  /* ruled-out phrases no rule took, in the user's words. Skipped: words another rule read (a ruled-out style), and words that only
+     qualify an earlier word whose "no" a rule did take ("sin baladas lentas": "sin baladas" rules out ballads) */
+  const ruled = SPANS.slice(), over = (a, b) => ruled.some(([s, e]) => s < b && e > a), seenNeg = new Set(), said = [];
+  for (const x of NEGHITS) { const a = x.i, b = a + x.m[0].length, k = a + ":" + b; if (seenNeg.has(k)) continue; seenNeg.add(k);
+    if (over(a, b) || said.some(([s, e]) => s <= a && e >= b)) continue; if (x.negAt >= 0 && over(x.negAt + 1, a)) { said.push([a, b]); continue; }
+    dropNeg(x); said.push([x.negAt >= 0 && a - x.negAt <= 24 ? x.negAt : a, b]); }
+  said.forEach(([a, b]) => used(a, b)); /* said back whole, not again in pieces */
+  out.unread = [...new Set([...negFeel, ...unreadParts(low, rs, SPANS)])].slice(0, 4);
   out.summary = summarize(out);
   return out;
 }
@@ -337,17 +353,19 @@ const GLUE = new Set(("a an the and or but nor of to for in on at by with about 
   "best top greatest ultimate essential essentials mejor mejores lo todo todos toda todas mas " +
   "que de del la el lo los las un una unos unas y e o u pero ni con para por sobre en al a mi mis me te tu tus su sus nos algo alguna algunas algun algunos " +
   "quiero quieres queremos dame danos pon ponme busca tipo como mas muy solo tambien cancion canciones musica temas tema lista " +
-  "no not sin without nothing never none nada nunca ninguna ninguno").split(" "));
+  "lyrics lyric letra letras only solo just").split(" "));
+/* words that rule something out: kept when they lead what is said back ("not cheesy"), never reported alone */
+const NEGW = new Set("no not sin without nothing never none nada nunca ninguna ninguno ni avoid avoiding except excluding exclude minus odio tampoco less menos".split(" "));
 /* runs of words no rule used, cut at punctuation, trimmed of filler; at most four, each in the user's own spelling */
-function unreadParts(low, raw, spans) {
+function unreadParts(low, rs, spans) {
   const usedAt = new Uint8Array(low.length); for (const [a, b] of spans || []) for (let k = Math.max(0, a); k < Math.min(low.length, b); k++) usedAt[k] = 1;
   const toks = []; const re = /[\p{L}\p{N}'’]+|[.,;:!?()\n]/gu; let m;
   while ((m = re.exec(low))) { const w = m[0], i = m.index; const punct = /^[.,;:!?()\n]$/.test(w);
     let u = false; for (let k = i; k < i + w.length; k++) if (usedAt[k]) { u = true; break; }
-    toks.push({ w, i, e: i + w.length, punct, used: u, filler: GLUE.has(w.replace(/[’']s$/, "")) || /^\d+$/.test(w) }); }
+    const neg = NEGW.has(w); toks.push({ w, i, e: i + w.length, punct, used: u, neg, filler: neg || GLUE.has(w.replace(/[’']s$/, "")) || /^\d+$/.test(w) }); }
   const runs = []; let cur = [];
-  const close = () => { while (cur.length && cur[0].filler) cur.shift(); while (cur.length && cur[cur.length - 1].filler) cur.pop();
-    if (cur.some(t => !t.filler && t.w.length >= 3)) runs.push(raw.slice(cur[0].i, cur[cur.length - 1].e).replace(/\s+/g, " ").trim()); cur = []; };
+  const close = () => { while (cur.length && cur[0].filler && !cur[0].neg) cur.shift(); while (cur.length && cur[cur.length - 1].filler) cur.pop();
+    if (cur.some(t => !t.filler && t.w.length >= 3)) runs.push(rs(cur[0].i, cur[cur.length - 1].e).replace(/\s+/g, " ").trim()); cur = []; };
   for (const t of toks) { if (t.punct || (t.used && !t.filler)) { close(); continue; } cur.push(t); }
   close();
   return [...new Set(runs)].filter(r => r.length <= 80).slice(0, 4);
@@ -374,7 +392,12 @@ function summarize(o) {
   if (t.explicit === "clean") s.push("Clean versions only."); if (t.explicit === "explicit") s.push("Explicit versions preferred."); if (t.versions) s.push("Remixes and other versions are welcome.");
   return s.join(" ") + nu;
 }
-const API = { read, summarize, alsoRead, deacc, lexiconWord, findGenres, gk };
+/* "yes" when the text asks for what re matches, "no" when it only rules it out, null when it isn't there */
+function mentions(text, re) { const sv = [SPANS, NEGHITS]; SPANS = NEGHITS = null;
+  try { const low = deacc(text), h = hits(low, new RegExp(re.source.normalize("NFKD").replace(/[\u0300-\u036f]/g, ""), "i"), clauses(low));
+    return h.some(x => !x.neg && !x.allowed) ? "yes" : h.some(x => x.neg) ? "no" : null; } finally { [SPANS, NEGHITS] = sv; } }
+const isInstrumental = text => INSTR.test(deacc(text));
+const API = { read, summarize, alsoRead, mentions, isInstrumental, deacc, lexiconWord, findGenres, gk };
 G.Reader = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
