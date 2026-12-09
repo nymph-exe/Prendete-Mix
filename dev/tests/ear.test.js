@@ -52,5 +52,20 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   const v4 = await E.earListen([{ prev: "r1", rescue: true }, { prev: "t1" }, { prev: "r2", rescue: true }, { prev: "t2" }], S(["reggaeton"]), TR2, snd2, { n: 3, rescue: 1 });
   ok("ordinary songs first, then one rescue (its cap), verdicts still in the songs' order", heardOrder.join() === "t1,t2,r1" && JSON.stringify(v4) === JSON.stringify(["present", "clear", null, "clear"]), [heardOrder, v4]);
   ok("…and the rescue left unheard is counted", TR2.get().counts["ear: rescue over budget"] === 1, TR2.get().counts);
+  /* review, 9 Dec: a model that can't load is tried once, not once per song */
+  { let tries = 0, fetched = 0; const dead = { ready: async () => { tries++; throw new Error("wasm blocked"); }, fromUrl: async () => { fetched++; return TRP; } };
+    const B = { n: 10, rescue: 3 }, T5 = E.runTrace(null, "test");
+    await E.earListen([{ id: "x1", prev: "a" }, { id: "x2", prev: "b" }], S(["reggaeton"]), T5, dead, B);
+    await E.earListen([{ id: "x3", prev: "c" }], S(["reggaeton"]), T5, dead, B);
+    ok("no model: no preview is fetched, and the second batch doesn't try to load it again", fetched === 0 && tries === 1 && T5.get().counts["ear: no model"] >= 1, [fetched, tries, T5.get().counts]); }
+
+  /* review, 9 Dec: a verdict is kept for the rest of the session, so another part of the run, or a later run, doesn't need to hear
+     the song again (and can't let a song already heard as reggaetón in unheard) */
+  { let n = 0; const s1 = { fromUrl: async u => { n++; return u === "regg" ? REG : TRP; } };
+    await E.earListen([{ id: "dz:777001", prev: "regg" }, { id: "dz:777002", prev: "trap" }], S(["reggaeton"]), E.runTrace(null, "test"), s1, { n: 5 });
+    const T6 = E.runTrace(null, "test"), B6 = { n: 0 };
+    const v6 = await E.earListen([{ id: "dz:777001", prev: null }, { id: "dz:777002", prev: "trap" }], S(["reggaeton"]), T6, s1, B6);
+    ok("a song heard before keeps its verdict: no preview needed, no budget spent, no second listen", JSON.stringify(v6) === '["present","clear"]' && n === 2 && T6.get().counts["ear: known"] === 2, [v6, n, T6.get().counts]);
+    ok("a verdict is kept per ruled-out style", JSON.stringify(await E.earListen([{ id: "dz:777001", prev: null }], S(["trap"]), E.runTrace(null, "test"), s1, { n: 0 })) === "[null]"); }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
