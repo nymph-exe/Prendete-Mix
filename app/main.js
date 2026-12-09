@@ -339,9 +339,9 @@ async function startJob(id, kind) {
       /* a ruled-out style: how the added songs were checked against it (the song's own tags, its artist's only, or nothing to go on) */
       /* songs whose own listener tags showed the style were never added; a song's tags staying silent about it proves nothing, so the
          added ones were cleared, at best, by their artist's reading */
-      const sc = r && r.styleCheck, scN = sc ? sc.artist + sc.none + (sc.tags || 0) : 0;
+      const sc = r && r.styleCheck, scN = sc ? (sc.sound || 0) + sc.artist + sc.none + (sc.tags || 0) : 0;
       const andList = a => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
-      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${andList([sc.artist ? `${sc.artist} cleared only by what's known about the artist` : "", sc.tags ? `${sc.tags} only because the song's own tags don't name it` : "",
+      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${andList([sc.sound ? `${sc.sound} checked by how the song itself sounds` : "", sc.artist ? `${sc.artist} cleared only by what's known about the artist` : "", sc.tags ? `${sc.tags} only because the song's own tags don't name it` : "",
         sc.none ? `${sc.none} not checked at all (marked “Not checked”)` : ""].filter(Boolean))}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.` : "Stopped. Nothing was added.")
         : job.found ? `${plural(job.found, "new recommendation")} added.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`

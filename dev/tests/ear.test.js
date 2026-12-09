@@ -1,0 +1,56 @@
+// "No reggaetón" decided by the song's own sound (PROTOCOL_audio_policy, 9 Dec 2026): for a ruled-out style that has passed its own
+// test, a song's preview decides when it can be heard; the artist's reading decides only when it can't. Offline: artist readings are
+// set by hand and the audio model is a stand-in.
+const APP = __dirname + "/../../app";
+globalThis.Core = require(APP + "/core.js"); globalThis.Catalog = require(APP + "/catalog.js"); globalThis.Themes = require(APP + "/themes.js");
+const E = require(APP + "/engines.js");
+let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console.log(c ? "ok  " : "FAIL", n, c ? "" : JSON.stringify(got)); };
+(async () => {
+  const has = ["earDecides", "earVerdict", "earListen"].filter(k => typeof E[k] !== "function");
+  ok("the steps exist (earDecides, earVerdict, earListen)", !has.length, has);
+  if (has.length) { console.log(`\n${pass} passed, ${fail} failed`); process.exitCode = 1; return; }
+  const S = notS => ({ want: [], broad: [], notS, taste: [], ref: .3, strict: false, info: false });
+
+  /* which ruled-out styles the sound may decide: only those that passed a test of their own */
+  ok("“no reggaetón”: the sound decides", E.earDecides(S(["reggaeton"])) === true);
+  ok("…spelled with the accent too", E.earDecides(S(["reggaetón"])) === true);
+  ok("“no trap”: not tested, so the artist's reading still decides", E.earDecides(S(["trap"])) === false);
+  ok("“no reggaetón, no trap”: one untested style keeps today's behaviour for the request", E.earDecides(S(["reggaeton", "trap"])) === false);
+  ok("nothing ruled out: nothing to decide", E.earDecides(S([])) === false);
+
+  /* the verdict, by the same rule as before: a reggaetón tag among the top 3 with weight >= .6 */
+  const REG = [{ genre: "Latin", style: "Reggaeton", p: .82 }, { genre: "Hip Hop", style: "Trap", p: .1 }], TRP = [{ genre: "Hip Hop", style: "Trap", p: .7 }, { genre: "Latin", style: "Reggaeton", p: .12 }];
+  ok("sounds like reggaetón: present", E.earVerdict(REG, S(["reggaeton"])) === "present");
+  ok("sounds like trap: clear", E.earVerdict(TRP, S(["reggaeton"])) === "clear");
+  ok("no reading: null (the artist decides)", E.earVerdict(null, S(["reggaeton"])) === null);
+
+  /* evidence and decision: the sound outranks the artist's reading, both ways */
+  E.ART.set(993001, { v: [["reggaeton", 1]], at: Date.now() }); E.ART.set(993002, { v: [["latin trap", 1]], at: Date.now() });
+  const ev = (aid, rec) => E.styleEvidence({ id: "dz:" + aid, aid: [aid] }, S(["reggaeton"]), new Map(rec ? [["dz:" + aid, rec]] : []));
+  const a = ev(993001, { present: false, audio: true });
+  ok("artist read as reggaetón, the song doesn't sound like it: absent, from the recording's sound; kept", a.state === "absent" && a.source === "recording-audio" && a.prior === "present" && !E.exclusionOut(a), a);
+  const b = ev(993002, { present: true, audio: true });
+  ok("artist read as Latin trap, the song sounds like reggaetón: conflict from the sound; out", b.state === "conflict" && b.source === "recording-audio" && E.exclusionOut(b), b);
+  const c = ev(993001);
+  ok("not heard: the artist's reading still decides (out)", c.state === "indeterminate" && E.exclusionOut(c), c);
+
+  /* listening: budget, no preview, failures, stop; one verdict per song, in order */
+  let calls = 0; const snd = { ready: async () => true, fromUrl: async u => { calls++; if (u === "bad") throw new Error("decode"); return u === "regg" ? REG : TRP; } };
+  const TR = E.runTrace(null, "test"), budget = { n: 3 };
+  const v = await E.earListen([{ prev: "regg" }, { prev: null }, { prev: "trap" }, { prev: "bad" }, { prev: "trap" }], S(["reggaeton"]), TR, snd, budget);
+  ok("verdicts in order: present, not heard (no preview), clear, not heard (failed), not heard (over budget)", JSON.stringify(v) === JSON.stringify(["present", null, "clear", null, null]), v);
+  const cn = TR.get().counts;
+  ok("the trace counts what was heard and what wasn't", cn["ear: heard"] === 2 && cn["ear: no preview"] === 1 && cn["ear: failed"] === 1 && cn["ear: over budget"] === 1 && typeof cn["ear ms"] === "number", cn);
+  ok("the budget is shared across calls (3 listens, then none)", budget.n === 0 && calls === 3, [budget.n, calls]);
+  const v2 = await E.earListen([{ prev: "regg" }], S(["reggaeton"]), E.runTrace(null, "test"), snd, { n: 5, stop: () => true });
+  ok("a stopped run listens to nothing more", JSON.stringify(v2) === "[null]" && calls === 3, [v2, calls]);
+  const v3 = await E.earListen([{ prev: "regg" }], S(["reggaeton"]), E.runTrace(null, "test"), null, { n: 5 });
+  ok("no audio model: nothing heard, the artist decides", JSON.stringify(v3) === "[null]", v3);
+  /* songs that would get in unheard are heard first; songs by artists read as the style only with what's left, up to their own cap */
+  calls = 0; const heardOrder = []; const snd2 = { fromUrl: async u => { calls++; heardOrder.push(u); return u.startsWith("r") ? REG : TRP; } };
+  const TR2 = E.runTrace(null, "test");
+  const v4 = await E.earListen([{ prev: "r1", rescue: true }, { prev: "t1" }, { prev: "r2", rescue: true }, { prev: "t2" }], S(["reggaeton"]), TR2, snd2, { n: 3, rescue: 1 });
+  ok("ordinary songs first, then one rescue (its cap), verdicts still in the songs' order", heardOrder.join() === "t1,t2,r1" && JSON.stringify(v4) === JSON.stringify(["present", "clear", null, "clear"]), [heardOrder, v4]);
+  ok("…and the rescue left unheard is counted", TR2.get().counts["ear: rescue over budget"] === 1, TR2.get().counts);
+  console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
+})().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
