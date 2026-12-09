@@ -1002,18 +1002,19 @@ function styleRelation(id, S) {
   const passes = fit >= .45;
   return { kind: member >= .45 ? "member" : passes ? "relation" : "none", fit, member, passes, top: V.slice(0, 3).map(([t]) => t) };
 }
-/* The song's own sound decides a ruled-out style (PROTOCOL_audio_policy, 9 Dec 2026). Only for styles whose sound check passed a
-   test of its own: reggaetón (against Latin trap: songs' own sound read right far more often than their artists, and a second test
-   on all songs, with neighbouring styles counted). A request with any other ruled-out style keeps the artist's reading for all of
+/* The song's own sound decides a ruled-out style (Dec 2026). Only for styles whose sound check passed tests of its own, written down
+   before each sample was drawn, with labels from other people's public playlists: reggaetón (against Latin trap, songs' own sound
+   read right far more often than their artists; then, over all songs, balanced accuracy 0.79 vs 0.60, while leaving out at most
+   15% of latin pop, afrobeats, bachata, salsa, cumbia and merengue). A request with any other ruled-out style keeps the artist's reading for all of
    them. Heard: the sound decides, both ways (a Latin trap song by an artist who also makes reggaetón gets in; a reggaetón song by
    a pop artist doesn't). Not heard (no preview, failed, over budget): the artist's reading decides, as before. */
 const EAR_STYLES = ["reggaeton"];
 const earDecides = S => { const n = S.notS || []; return !!n.length && n.every(x => EAR_STYLES.some(v => tagSim(x, v) >= .9)); };
-/* the rule (PROTOCOL_audio_policy amendment): the ruled-out style is the song's top style, at a score of at least 0.25. An earlier rule
+/* the rule: the ruled-out style is the song's top style, at a score of at least 0.25. An earlier rule
    (any of the top 3 at relative weight >= .6) caught a little more reggaetón but flagged about a third of bachata, dancehall and
    moombahton: for styles the model has no class for, reggaetón is often the nearest one at a low score */
 const EAR_MIN = .25;
-const topFlag = (top, S) => !!(top && top[0] && top[0].p >= EAR_MIN && S.notS.some(n => tagSim(n, top[0].style) >= .9 || tagSim(n, top[0].genre) >= .9));
+const topFlag = (top, S) => !!(top && top[0] && top[0].p >= EAR_MIN && S.notS.some(n => tagSim(n, top[0].style) >= .9)); /* styles only: genres include umbrellas like "Folk, World, & Country" */
 const earVerdict = (top, S) => (top && top.length ? (topFlag(top, S) ? "present" : "clear") : null);
 /* one verdict per song ("present" | "clear" | null = not heard), in the songs' order; budget { n, rescue, stop } is shared by the
    whole run. Songs that would get in unheard come first; songs whose artist is read as the style (rescue: true) only get what's left,

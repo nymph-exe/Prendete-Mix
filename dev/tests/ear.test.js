@@ -1,4 +1,4 @@
-// "No reggaetón" decided by the song's own sound (PROTOCOL_audio_policy, 9 Dec 2026): for a ruled-out style that has passed its own
+// "No reggaetón" decided by the song's own sound (Dec 2026): for a ruled-out style that has passed its own
 // test, a song's preview decides when it can be heard; the artist's reading decides only when it can't. Offline: artist readings are
 // set by hand and the audio model is a stand-in.
 const APP = __dirname + "/../../app";
@@ -18,17 +18,19 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("“no reggaetón, no trap”: one untested style keeps today's behaviour for the request", E.earDecides(S(["reggaeton", "trap"])) === false);
   ok("nothing ruled out: nothing to decide", E.earDecides(S([])) === false);
 
-  /* the verdict, by the same rule as before: a reggaetón tag among the top 3 with weight >= .6 */
+  /* the verdict: the ruled-out style is the song's top style, at a score of at least 0.25 */
   const REG = [{ genre: "Latin", style: "Reggaeton", p: .82 }, { genre: "Hip Hop", style: "Trap", p: .1 }], TRP = [{ genre: "Hip Hop", style: "Trap", p: .7 }, { genre: "Latin", style: "Reggaeton", p: .12 }];
   ok("sounds like reggaetón: present", E.earVerdict(REG, S(["reggaeton"])) === "present");
   ok("sounds like trap: clear", E.earVerdict(TRP, S(["reggaeton"])) === "clear");
   ok("no reading: null (the artist decides)", E.earVerdict(null, S(["reggaeton"])) === null);
-  /* revised rule (PROTOCOL_audio_policy amendment): the style must be the song's top style, at a score of at least 0.25. For styles the
+  /* the rule, revised after a fresh test: the style must be the song's top style, at a score of at least 0.25. For styles the
      model has no class for (bachata, afrobeats), reggaetón is often the nearest class at a low score; that no longer counts */
   ok("a bachata song whose nearest class is reggaetón at a low score: clear (it used to be flagged)",
     E.earVerdict([{ genre: "Latin", style: "Vallenato", p: .297 }, { genre: "Latin", style: "Bolero", p: .235 }, { genre: "Latin", style: "Reggaeton", p: .118 }], S(["reggaeton"])) === "clear");
   ok("reggaetón on top but weak (0.15): clear", E.earVerdict([{ genre: "Latin", style: "Reggaeton", p: .15 }, { genre: "Latin", style: "Merengue", p: .14 }], S(["reggaeton"])) === "clear");
   ok("reggaetón on top at 0.25 or more: present", E.earVerdict([{ genre: "Latin", style: "Reggaeton", p: .3 }, { genre: "Hip Hop", style: "Trap", p: .29 }], S(["reggaeton"])) === "present");
+  ok("“no country”: a song whose top style sits under the umbrella genre “Folk, World, & Country” isn't flagged for it",
+    E.earVerdict([{ genre: "Folk, World, & Country", style: "Flamenco", p: .6 }], S(["country"])) === "clear");
   ok("trap on top, reggaetón close behind: clear", E.earVerdict([{ genre: "Hip Hop", style: "Trap", p: .56 }, { genre: "Latin", style: "Reggaeton", p: .5 }], S(["reggaeton"])) === "clear");
 
   /* evidence and decision: the sound outranks the artist's reading, both ways */

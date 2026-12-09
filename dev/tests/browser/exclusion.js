@@ -1,7 +1,7 @@
 // A ruled-out style with no named style ("something to dance to, no reggaeton"), end to end in the browser:
 // - the songs' own listener tags are looked up (they used to be only when a style was also named, audit R2);
 // - the run's report says how each added song was cleared;
-// - reggaetón is decided by each song's own sound when its preview can be heard (PROTOCOL_audio_policy), and the run still finishes.
+// - reggaetón is decided by each song's own sound when its preview can be heard, and the run still finishes.
 // Live data, so counts vary from run to run; the checks are on what must happen at all, not on numbers.
 // Run: CHECKOUT=1 PLAYWRIGHT=… CHROME=… node dev/tests/browser/exclusion.js (or with a local server and URL)
 const { launch, URL } = require("./lib.js");
