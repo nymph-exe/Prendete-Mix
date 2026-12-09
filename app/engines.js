@@ -937,9 +937,11 @@ async function styleProfile(P, ctx, say) {
   return S;
 }
 /* → {fit 0..1 or null, known, wf: fit to the named styles, no: hits a style the user ruled out} */
+/* an artist's style reading: its tags merged with the scene map's, strongest first (null when nothing is known) */
+function styleVec(id) { const a = ART.get(id), kv = kbVec(id); if ((!a || !a.v) && !kv) return null;
+  return kv ? [...new Map([...(a && a.v ? a.v : []), ...kv].sort((x, y) => x[1] - y[1]))].sort((x, y) => y[1] - x[1]) : a.v; }
 function styleFit(id, S) {
-  const a = ART.get(id), kv = kbVec(id); if ((!a || !a.v) && !kv) return { fit: null, known: false }; if (!S.info && !(S.notS || []).length) return { fit: null, known: false };
-  const V = kv ? [...new Map([...(a && a.v ? a.v : []), ...kv].sort((x, y) => x[1] - y[1]))].sort((x, y) => y[1] - x[1]) : a.v;
+  const V = styleVec(id); if (!V) return { fit: null, known: false }; if (!S.info && !(S.notS || []).length) return { fit: null, known: false };
   if (S.notS.length && V.slice(0, 3).some(([t, w]) => w >= .6 && S.notS.some(n => tagSim(n, t) >= .9))) return { fit: 0, known: true, wf: 0, no: true };
   /* a ruled-out style is checked even when nothing else in the direction describes a style ("something to dance to, no reggaetón") */
   if (!S.info) return { fit: null, known: false, clear: true };
@@ -976,6 +978,22 @@ const exclusionOut = ev => !!ev && (ev.state === "present" || ev.state === "conf
 /* which checks the song's own listener tags can run: a ruled-out style can always be looked for (it was skipped when no style was named,
    audit R2); whether the song fits a named style or the playlist's taste needs something to compare with */
 const recTagChecks = (S, broadTaste) => ({ exclude: !!(S.notS || []).length, fit: !!(S.strict || (broadTaste && S.taste.length)) });
+/* Membership vs relation (audit R1), measured only: tagSim scores a related style (same family, a fusion, a broader or sibling
+   style) on the same scale as the style itself, so either can pass the strict gate (wf >= .45). A member is the style asked for,
+   an alias of it, or a narrower kind of it ("uk drill" for "drill"). styleRelation says which one let an artist through. */
+function isMember(p, a) {
+  const pk = skey(p), ak = skey(a); if (!pk || !ak) return false; if (pk === ak) return true;
+  const pt = stoks(p), at = stoks(a); if (pt.length && pt.every(x => at.includes(x)) && at[at.length - 1] === pt[pt.length - 1]) return true;
+  const M = gtMaps(); if (!M) return false; const pc = M.canon(pk), ac = M.canon(ak); return pc === ac || !!stepsUp(M, ac, pc);
+}
+function styleRelation(id, S) {
+  if (!S.strict || !(S.want || []).length) return null;
+  const V = styleVec(id); if (!V) return { kind: "unknown" };
+  const fit = Math.max(...S.want.map(p => bestIn(p, V)));
+  const member = Math.max(...S.want.map(p => V.reduce((b, [a, w]) => (isMember(p, a) ? Math.max(b, tagSim(p, a) * w) : b), 0)));
+  const passes = fit >= .45;
+  return { kind: member >= .45 ? "member" : passes ? "relation" : "none", fit, member, passes, top: V.slice(0, 3).map(([t]) => t) };
+}
 /* Shadow mode (audit PR 4): the song's own audio reading of a ruled-out style, by the same rule the artist reading uses (a matching
    tag among the top 3 with weight >= .6), computed next to today's decision and written to the run's trace. It decides nothing.
    One style pair has passed its own test so far (reggaeton vs Latin trap, on other people's playlists: the song's audio read it
@@ -1367,6 +1385,10 @@ async function classicRun(ctx, opt) {
     TR.add("held back after passing: not saved", keep.length - (r.added || 0));
     keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : null; if (k) SE[k]++;
       TR.add("ruled-out style: " + (k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : ev.state)); } } });
+    /* named styles (audit R1, measured only): did each added song's artist get in as the style itself or by a related one? */
+    if (S.strict && (S.want || []).length) for (const x of keep) { if (!(r.addedIds && r.addedIds.includes(x.t.id))) continue; const rl = styleRelation((x.t.aid || [])[0], S); if (!rl) continue;
+      TR.add("named style: " + (rl.kind === "member" ? "the style itself" : rl.kind === "relation" ? "a related style only" : rl.kind === "unknown" ? "artist's style unknown" : "neither"));
+      if (rl.kind === "relation") TR.note("relation", { id: x.t.id, top: rl.top, fit: +rl.fit.toFixed(2), member: +rl.member.toFixed(2) }); }
     if (SH && (S.notS || []).length) { const kept = keep.filter(x => r.addedIds && r.addedIds.includes(x.t.id)).map(x => x.t), out = SH.out.splice(0);
       SH.q = SH.q.then(() => shadowAudio({ kept, out }, S, TR, G.Sound, SH.budget)).catch(stepFailed("shadow audio")); }
     found += r.added; TR.added(keep.filter(x => r.addedIds && r.addedIds.includes(x.t.id)).map(x => ({ id: x.t.id, src: SRC.get(x.t.id) || "artist", ss: x.ss == null ? null : +x.ss.toFixed(3), s: +x.s.toFixed(3) })));
@@ -1813,7 +1835,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY);
