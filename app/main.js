@@ -337,8 +337,10 @@ async function startJob(id, kind) {
       const rdText = r && r.reading ? readOne(r.reading) : r && r.parts ? r.parts.filter(x => x.reading).map(x => readOne(x.reading, x.label)).join(". ") : "";
       const reading = rdText ? ` What your songs share, as Classic read them: ${rdText}.` : "";
       /* a ruled-out style: how the added songs were checked against it (the song's own tags, its artist's only, or nothing to go on) */
-      const sc = r && r.styleCheck, scN = sc ? sc.song + sc.artist + sc.none : 0;
-      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${sc.song} checked on the song's own tags, ${sc.artist} only on what's known about the artist${sc.none ? `, ${sc.none} not checked at all (marked “Not checked”)` : ""}.` : "";
+      /* songs whose own listener tags showed the style were never added; a song's tags staying silent about it proves nothing, so the
+         added ones were cleared, at best, by their artist's reading */
+      const sc = r && r.styleCheck, scN = sc ? sc.artist + sc.none : 0;
+      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${sc.artist} cleared only by what's known about the artist${sc.none ? `, ${sc.none} not checked at all (marked “Not checked”)` : ""}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.` : "Stopped. Nothing was added.")
         : job.found ? `${plural(job.found, "new recommendation")} added.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
         : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,

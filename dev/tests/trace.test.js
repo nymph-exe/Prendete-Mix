@@ -17,9 +17,9 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   const tR = { id: "dz:1", aid: [990001] }, tT = { id: "dz:2", aid: [990002] }, tU = { id: "dz:3", aid: [990003] };
   ok("at the checks, a reggaetón lead artist is out without named styles too", E.styleOkAt && E.styleOkAt(tR, loose) === false && E.styleOkAt(tT, loose) === true);
   ok("…and with only \"no reggaetón\"", E.styleOkAt && E.styleOkAt(tR, only) === false && E.styleOkAt(tU, only) === true);
-  const ev = (t, tagged) => E.styleEvidence && E.styleEvidence(t, only, new Set(tagged || []));
-  ok("evidence: the artist is that style → out, never \"checked\"", ev(tR) === "out", ev(tR));
-  ok("evidence: the song's own tags → song; the artist only → artist; nothing → none", ev(tT, ["dz:2"]) === "song" && ev(tT) === "artist" && ev(tU) === "none", [ev(tT, ["dz:2"]), ev(tT), ev(tU)]);
+  const ev = t => E.styleEvidence(t, only, new Map());
+  ok("evidence: the artist is that style → its prior says present, and the song is out", ev(tR).prior === "present" && E.exclusionOut(ev(tR)), ev(tR));
+  ok("evidence: the artist only → a prior, not a check of the song; nothing known → not checked", ev(tT).state === "indeterminate" && ev(tT).source === "artist-prior" && ev(tU).state === "not-checked", [ev(tT), ev(tU)]);
   const none = { want: [], broad: [], notS: [], taste: [], ref: .3, strict: false, info: false };
   ok("no style anywhere: nothing is checked, as before", E.styleFit(990001, none).known === false && !E.styleFit(990001, none).clear);
 

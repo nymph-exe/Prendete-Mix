@@ -951,12 +951,28 @@ function styleFit(id, S) {
    may only have arrived after the song was picked: era checks, the next group's look-ups, another part of the run); with named styles,
    an off-style lead artist is out too */
 function styleOkAt(t, S) { const sf = styleFit((t.aid || [])[0], S); if (sf.no) return false; if (!S.strict) return true; return !sf.known || styleGate(sf, S, true); }
-/* how a song was checked against a ruled-out style: "song" (its own listener tags cleared it), "artist" (only what's known about its
-   artist: tags, the scene map, or the sound of one of its songs), "none" (nothing to go on), "out" (its artist is that style) */
-function styleEvidence(t, S, songTagged) {
-  if (!(S.notS || []).length) return null; const sf = styleFit((t.aid || [])[0], S); if (sf.no) return "out";
-  return songTagged && songTagged.has(t.id) ? "song" : sf.known || sf.clear ? "artist" : "none";
+/* What is known about one recording and a ruled-out style, kept apart from what is done about it.
+   state:  "present"       the recording's own evidence shows the style (its listener tags carry it)
+           "absent"        the recording's own evidence shows it isn't that style (nothing gives this yet: see below)
+           "conflict"      the recording's evidence and its artist's disagree
+           "indeterminate" only the artist's reading speaks, as a prior about the artist, not proof about this song
+           "not-checked"   nothing is known about the recording or its artist
+   source: "recording-tags" | "artist-prior" | "none"; prior: what the artist's reading says ("present" | "absent" | null).
+   Listener tags can show a style is there; their silence can't show it's absent, because tags are an open vocabulary: a song tagged
+   jazz and not reggaetón hasn't been checked for reggaetón. So recording tags never give "absent". The decision itself is
+   exclusionOut(). rec: Map of recording id -> { present } from the song-tag check, when that ran. */
+function styleEvidence(t, S, rec) {
+  if (!(S.notS || []).length) return null;
+  const sf = styleFit((t.aid || [])[0], S), prior = sf.no ? "present" : sf.known || sf.clear ? "absent" : null, r = rec && rec.get && rec.get(t.id);
+  if (r && r.present) return { state: prior === "absent" ? "conflict" : "present", source: "recording-tags", prior };
+  if (prior) return { state: "indeterminate", source: "artist-prior", prior };
+  return { state: "not-checked", source: "none", prior: null };
 }
+/* the decision, today's policy made explicit: out if the recording shows the style, or (failing that) if its artist's reading does */
+const exclusionOut = ev => !!ev && (ev.state === "present" || ev.state === "conflict" || ev.prior === "present");
+/* which checks the song's own listener tags can run: a ruled-out style can always be looked for (it was skipped when no style was named,
+   audit R2); whether the song fits a named style or the playlist's taste needs something to compare with */
+const recTagChecks = (S, broadTaste) => ({ exclude: !!(S.notS || []).length, fit: !!(S.strict || (broadTaste && S.taste.length)) });
 /* hard style gate: off-genre artists are skipped; artists with no tags pass only when they came in through a source we trust */
 function styleGate(sf, S, trusted) {
   if (!S.info) return !sf.no;
@@ -1032,7 +1048,7 @@ async function blendParts(ctx, opt, parts) {
     Object.assign({}, opt, { target: k, part: w.label, trace, onProgress: m => { if (!found) say(m.startsWith("Finding songs") ? m.replace(/\d+\/\d+/, `0/${target}`) : m); },
       onBatch: async l => { const r = await opt.onBatch(l); found += r.added; got[i] += r.added; say(`Finding songs… ${found}/${target} found`); return r; } }))
     .then(r => { checked += (r && r.checked) || 0; if (r && r.reading) readings[i] = r.reading;
-      if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, song: 0, artist: 0, none: 0 }; for (const k of ["song", "artist", "none"]) c[k] += r.styleCheck[k]; } }, e => { errs.push(e); });
+      if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, artist: 0, none: 0 }; for (const k of ["artist", "none"]) c[k] += r.styleCheck[k]; } }, e => { errs.push(e); });
   const readings = parts.map(() => null);
   await Promise.all(parts.map((w, i) => run(w, i, share[i])));
   /* a part that couldn't fill its share leaves the room to the parts that could */
@@ -1054,7 +1070,7 @@ async function classicRun(ctx, opt) {
   const TR = opt.trace || runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null, opt.traceKind);
   /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags; only on what's
      known about its artist (its tags, the scene map, or the sound of one of its songs); or not at all. Songs found to be that style aren't added */
-  const SE = { song: 0, artist: 0, none: 0 }, songTagged = new Set();
+  const SE = { artist: 0, none: 0 }, recEv = new Map();
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
   const S = await styleProfile(P, ctx, say); MBQ.n = 6;
   if (!P.W.size && !P.pool.length && !S.want.length && !(S.scenes && S.scenes.size)) {
@@ -1309,14 +1325,15 @@ async function classicRun(ctx, opt) {
     /* the reason: where the song was found, then what it continues of the starting songs and where it differs (from the stored comparison only) */
     const dirWhy = t => { const d = t._dir; if (!d) return null;
       return [d.cont.length ? `Shares: ${d.cont.join(", ")}.` : "", d.diff.length ? `Differs: ${d.diff.join(", ")}.` : ""].filter(Boolean).join(" ") || null; };
-    const EV = new Map(keep.map(x => [x.t.id, styleEvidence(x.t, S, songTagged)])), evOf = t => EV.get(t.id);
+    const EV = new Map(keep.map(x => [x.t.id, styleEvidence(x.t, S, recEv)])), evOf = t => EV.get(t.id);
     /* 4. nothing was known: the song's tags are only looked up for runs with named styles, and artist look-ups can fail or run out */
     const unchecked = `Not checked for ${S.notS.join(" or ")}: no style information was available for this song or its artist`;
     const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f);
       const why = dw ? [x.why ? x.why.replace(/\.?$/, ".") : "", dw].filter(Boolean).join(" ") : [x.why, v].filter(Boolean).join(", ") || null;
-      return { t: x.t, why: evOf(x.t) === "none" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked + "." : why }; })); /* a pick with no reason used to read "null" */
+      return { t: x.t, why: (evOf(x.t) || {}).state === "not-checked" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked + "." : why }; })); /* a pick with no reason used to read "null" */
     TR.add("held back after passing: not saved", keep.length - (r.added || 0));
-    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev && SE[ev] != null) { SE[ev]++; TR.add("ruled-out style: " + (ev === "song" ? "checked on the song" : ev === "artist" ? "checked on the artist only" : "not checked")); } } });
+    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : null; if (k) SE[k]++;
+      TR.add("ruled-out style: " + (k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : ev.state)); } } });
     found += r.added; TR.added(keep.filter(x => r.addedIds && r.addedIds.includes(x.t.id)).map(x => ({ id: x.t.id, src: SRC.get(x.t.id) || "artist", ss: x.ss == null ? null : +x.ss.toFixed(3), s: +x.s.toFixed(3) })));
     keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { inPl.set(primary(x.t), (inPl.get(primary(x.t)) || 0) + 1); if (x.wi >= 0) WC[x.wi] = (WC[x.wi] || 0) + 1; } });
   };
@@ -1363,12 +1380,14 @@ async function classicRun(ctx, opt) {
     /* the song's own tags (when listeners tagged it) must not contradict the style: a grime MC's house crossover is out */
     /* (runs alongside the song details below; songs it rules out are dropped once both are in) */
     const offTag = new Map();
-    const tagCheck = (S.strict || (broadTaste && S.taste.length)) && picks.length ? (async () => { try { const m = await Cat.LB.lookup(picks.map(p => ({ id: p.t0.id, t: p.t0.t, a: p.t0.a }))); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
+    const RT = recTagChecks(S, broadTaste);
+    const tagCheck = (RT.exclude || RT.fit) && picks.length ? (async () => { try { const m = await Cat.LB.lookup(picks.map(p => ({ id: p.t0.id, t: p.t0.t, a: p.t0.a }))); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
       for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) continue; const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) continue; const V = vecOf(T); if (!V) continue;
-        const no = S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
+        const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
-        const off = S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12;
-        if (no || off) offTag.set(i, no ? "song tagged as the ruled-out style" : "song's tags off-style"); else songTagged.add(picks[i].t0.id); } } catch {} })() : null;
+        const off = RT.fit && (S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12);
+        if (no) recEv.set(picks[i].t0.id, { present: true });
+        if (no || off) offTag.set(i, no ? "song tagged as the ruled-out style" : "song's tags off-style"); } } catch {} })() : null;
     const full = await Promise.all(picks.map(p => (p.t0.full && p.t0.y ? Promise.resolve(p.t0) : Deezer.track(p.t0.dz).then(t => (t ? Object.assign(t, { _why: p.t0._why, _trust: p.t0._trust, _lead: p.t0._lead }) : null)).catch(() => { fails++; return null; }))));
     await tagCheck;
     full.forEach((t, k) => {
@@ -1759,7 +1778,7 @@ async function applyReading(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
