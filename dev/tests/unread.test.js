@@ -80,6 +80,8 @@ ok("“nothing too loud” is said back with its “nothing”", un("chill r&b, 
   ok("ß doesn't shift what's said back", u.includes("nothing sad") && u.some(x => /\bloss\b/.test(x)) && !u.some(x => /^othing|^oss/.test(x)), u); }
 for (const q of ["trap argentino 2020 en adelante", "reggaeton del 2015 para adelante", "indie 2018 onwards"]) {
   const r = R.read(q), y = +q.match(/\d{4}/)[0]; ok("“a year en adelante / onwards” runs to now (it read as that year alone): " + q, r.traits.era && r.traits.era[0] === y && r.traits.era[1] >= 2026 && !r.unread.length, [r.traits.era, r.unread]); }
+ok("said back without the part a rule took, in the user's own negation word", JSON.stringify(un("pop, no reggaeton or sad songs")) === '["no sad"]' && un("sin reggaeton ni canciones tristes").includes("sin tristes"), [un("pop, no reggaeton or sad songs"), un("sin reggaeton ni canciones tristes")]);
+ok("“pa' la fiesta”: “pa'” is filler", !un("perreo pa' la fiesta").some(x => /pa'/.test(x)), un("perreo pa' la fiesta"));
 for (const [q, w] of [["pop, no reggaeton or sad songs", "sad"], ["rap, nothing in english or too slow", "slow"], ["sin reggaeton ni canciones tristes", "tristes"]])
   ok(`the second thing ruled out is said back when no rule uses it: ${q}`, (un(q) || []).some(x => x.includes(w)), un(q));
 ok("“canciones tristes” (plural) is the sad feel", R.read("canciones tristes para llorar").traits.moods.includes("Sad"), R.read("canciones tristes para llorar").traits);
@@ -108,6 +110,7 @@ ok("a reader helper says whether a phrase is asked for or ruled out", typeof R.m
   ok("“no explicit lyrics on these christmas songs”: still christmas", ru("no explicit lyrics on these christmas songs").holiday === true, ru("no explicit lyrics on these christmas songs"));
   ok("“joke songs are fine”: allowed means asked for", ru("joke songs are fine").novelty === true, ru("joke songs are fine"));
   ok("“nada de canciones navideñas”: ruled out", ru("nada de canciones navideñas").holiday === false, ru("nada de canciones navideñas"));
+  ok("“no quiero canciones de navidad”: ruled out (the cue is “no quiero”, not “no”)", ru("no quiero canciones de navidad").holiday === false, ru("no quiero canciones de navidad"));
   ok("“party songs, no slow jams” doesn't ask the engine for slow jams", E.asks("party songs, no slow jams", E.SLOWJAM) === false);
   ok("“boda, sin baladas lentas” doesn't either", E.asks("boda, sin baladas lentas", E.SLOWJAM) === false);
   ok("“slow jams for the night” does", E.asks("slow jams for the night", E.SLOWJAM) === true); }

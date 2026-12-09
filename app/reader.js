@@ -9,7 +9,7 @@ const FOLD = { "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "
 /* accents off one character at a time, and only where that keeps the length (Hangul and ligatures stay as they are): positions found
    in folded text then point at the same place in the text as typed */
 const deacc = s => String(s || "").replace(/[\s\S]/gu, ch => { const d = ch.normalize("NFKD").replace(/[̀-ͯ]/g, ""); return d.length === ch.length ? d : ch; }).toLowerCase().replace(/[øßæœłđðþı]/g, c => FOLD[c]).replace(/[’`´]/g, "'");
-const NEG = /(?:^|\b)(anything but|everything but|all but|other than|apart from|aside from|lo que sea menos|cualquier cosa menos|todo menos|no|not|nothing|without|sin|nada|ni|never|nunca|avoid|avoiding|skip|except|excepto|excluding|minus|zero|don'?t|no quiero|hate|odio|evita|evitar|menos|ningun[oa]?|cero|less)\b[^,]*$/;
+const NEG = /(?:^|\b)(anything but|everything but|all but|other than|apart from|aside from|lo que sea menos|cualquier cosa menos|todo menos|no quiero|no more|don'?t want|do not want|no|not|nothing|without|sin|nada|ni|never|nunca|avoid|avoiding|skip|except|excepto|excluding|minus|zero|don'?t|hate|odio|evita|evitar|menos|ningun[oa]?|cero|less)\b[^,]*$/;
 const OK_AFTER = /^\s*(?:is|are|es|son|esta|estan|also|tambien|too)?\s*(?:fine|ok|okay|bien|vale|allowed|welcome|permitid[oa]s?|bienvenid[oa]s?)\b/;
 const GENRES = [
   [/\b(reggaeton|regueton|reguetton|reggaton|regeton|regaeton|reggeaton|regeaton|regaton|reggaetton|perreo|dembow|urbano latino|musica urbana|latin urban)\b/, "Reggaeton"], [/\b(latin|latino|latina|latinos|musica latina|latin music)\b/, "Latin Music"],
@@ -241,8 +241,9 @@ function readText(text) {
   tr.keywords = tr.keywords.filter(k => !tr.keywords.some(o => o !== k && / /.test(o) && deacc(o).split(/[ -]+/).some(w => gk(w) === gk(k) || gk(w) === gk(k).replace(/s$/, ""))));
   // "to dance" style phrases mean danceable, not the Dance genre
   /* a ruled-out feel ("nothing sad") has nowhere to go yet: said back as not used, never silently dropped */
-  const negFeel = [], dropNeg = x => { const e = x.i + x.m[0].length, a = x.negAt >= 0 && x.i - x.negAt <= 24 ? x.negAt : -1;
-    negFeel.push(a >= 0 ? rs(a, e).replace(/\s+/g, " ").trim() : "no " + rs(x.i, e).trim()); };
+  const negFeel = [], dropNeg = (x, taken) => { const e = x.i + x.m[0].length, a = x.negAt >= 0 && x.i - x.negAt <= 24 && !taken ? x.negAt : -1;
+    const cue = x.negAt >= 0 ? rs(x.negAt, x.negAt + ((NEG.exec(low.slice(x.negAt, x.i)) || [, "no"])[1] || "no").length) : "no";
+    negFeel.push(a >= 0 ? rs(a, e).replace(/\s+/g, " ").trim() : cue + " " + rs(x.i, e).trim()); };
   for (const [re, name] of MOODS) for (const x of hits(low, re, cls)) if (!x.neg && !x.allowed) add(tr.moods, name);
   for (const [re, v] of ENERGY) for (const x of hits(low, re, cls)) if (!x.neg && !x.allowed && !tr.energy) tr.energy = v;
   for (const x of hits(low, /\b(not too|no tan|nothing too|not overly)\s+(mellow|soft|slow|calm|suave|lento|tranquilo)\b/, cls)) { if (!tr.energy) tr.energy = "medium"; }
@@ -339,7 +340,7 @@ function readText(text) {
   const ruled = SPANS.slice(), over = (a, b) => ruled.some(([s, e]) => s < b && e > a), seenNeg = new Set(), said = [];
   for (const x of NEGHITS) { const a = x.i, b = a + x.m[0].length, k = a + ":" + b; if (seenNeg.has(k)) continue; seenNeg.add(k);
     if (over(a, b) || said.some(([s, e]) => s <= a && e >= b)) continue; if (x.negAt >= 0 && ruled.some(([s, e]) => s > x.negAt && e <= a && /^\s*$/.test(low.slice(e, a)))) { said.push([a, b]); continue; }
-    dropNeg(x); said.push([x.negAt >= 0 && a - x.negAt <= 24 ? x.negAt : a, b]); }
+    const taken = x.negAt >= 0 && ruled.some(([s, e]) => s > x.negAt && e <= a); dropNeg(x, taken); said.push([x.negAt >= 0 && a - x.negAt <= 24 && !taken ? x.negAt : a, b]); }
   said.forEach(([a, b]) => used(a, b)); /* said back whole, not again in pieces */
   out.unread = [...new Set([...negFeel, ...unreadParts(low, rs, SPANS)])].slice(0, 4);
   out.summary = summarize(out);
@@ -349,7 +350,7 @@ const GLUE = new Set(("a an the and or but nor of to for in on at by with about 
   "some any all every each more most less least very really just only also too so as it its is are be been being was were am do does did i me my mine we us our you your they them their " +
   "want wants need needs like likes love loves give make get play put find add please let lets can could would should will maybe kinda kind sort type types style styles " +
   "song songs music tracks track tune tunes playlist playlists list mix mixes stuff something anything things thing one ones beats hits bangers anthems jams vibes vibe sounds sound records cuts versions " +
-  "must have has include including includes needs night day time noche dia rato incluye incluir tener tiene pa pal " +
+  "must have has include including includes needs night day time noche dia rato incluye incluir tener tiene pa pa' pal " +
   "best top greatest ultimate essential essentials mejor mejores lo todo todos toda todas mas " +
   "que de del la el lo los las un una unos unas y e o u pero ni con para por sobre en al a mi mis me te tu tus su sus nos algo alguna algunas algun algunos " +
   "quiero quieres queremos dame danos pon ponme busca tipo como mas muy solo tambien cancion canciones musica temas tema lista " +
