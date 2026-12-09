@@ -1009,7 +1009,12 @@ function styleRelation(id, S) {
    a pop artist doesn't). Not heard (no preview, failed, over budget): the artist's reading decides, as before. */
 const EAR_STYLES = ["reggaeton"];
 const earDecides = S => { const n = S.notS || []; return !!n.length && n.every(x => EAR_STYLES.some(v => tagSim(x, v) >= .9)); };
-const earVerdict = (top, S) => { const V = top ? vecOf(soundTags(top)) : null; return V ? (audioFlag(V, S) ? "present" : "clear") : null; };
+/* the rule (PROTOCOL_audio_policy amendment): the ruled-out style is the song's top style, at a score of at least 0.25. An earlier rule
+   (any of the top 3 at relative weight >= .6) caught a little more reggaetón but flagged about a third of bachata, dancehall and
+   moombahton: for styles the model has no class for, reggaetón is often the nearest one at a low score */
+const EAR_MIN = .25;
+const topFlag = (top, S) => !!(top && top[0] && top[0].p >= EAR_MIN && S.notS.some(n => tagSim(n, top[0].style) >= .9 || tagSim(n, top[0].genre) >= .9));
+const earVerdict = (top, S) => (top && top.length ? (topFlag(top, S) ? "present" : "clear") : null);
 /* one verdict per song ("present" | "clear" | null = not heard), in the songs' order; budget { n, rescue, stop } is shared by the
    whole run. Songs that would get in unheard come first; songs whose artist is read as the style (rescue: true) only get what's left,
    and at most budget.rescue of them, since most of them do sound like it and the artist's reading already leaves them out */
@@ -1031,12 +1036,10 @@ async function earListen(songs, S, TR, snd, budget) {
     try { out[i] = earVerdict(await snd.fromUrl(t.prev, 8), S); add(out[i] ? "heard" : "failed"); if (out[i] && t.id != null) EARV.set(key(t), out[i]); } catch { add("failed"); } }
   TR.add("ear ms", Date.now() - t0); return out;
 }
-/* Shadow mode (audit PR 4): the song's own audio reading of a ruled-out style, by the same rule the artist reading uses (a matching
-   tag among the top 3 with weight >= .6), computed next to today's decision and written to the run's trace. It decides nothing.
-   One style pair has passed its own test so far (reggaeton vs Latin trap, on other people's playlists: the song's audio read it
-   right far more often than its artist did); a pair acts on it only after passing its own. Off unless a run asks for it
-   (opt.shadow, or "mixer.shadow" = "1" in this browser's storage), because each song costs a preview download and a second of model time. */
-const audioFlag = (V, S) => !!V && V.slice(0, 3).some(([t, w]) => w >= .6 && S.notS.some(n => tagSim(n, t) >= .9));
+/* Shadow mode (audit PR 4): for a ruled-out style the sound doesn't decide yet (earDecides), the song's own audio reading by the same
+   rule as earVerdict, computed next to today's decision and written to the run's trace. It decides nothing: a style acts on it only
+   after passing a test of its own. Off unless a run asks for it (opt.shadow, or "mixer.shadow" = "1" in this browser's storage),
+   because each song costs a preview download and a second of model time. */
 function shadowOn(opt) { if (opt && opt.shadow) return true; try { return !!(G.localStorage && G.localStorage.getItem("mixer.shadow") === "1"); } catch { return false; } }
 /* sets: { kept: songs added, out: songs the artist reading left out }; budget: { n } songs to listen to, shared by the run */
 async function shadowAudio(sets, S, TR, snd, budget) {
@@ -1053,8 +1056,8 @@ async function shadowAudio(sets, S, TR, snd, budget) {
     if (!t.prev) { add("no preview"); continue; }
     if (budget.n <= 0) { add("over budget"); continue; } budget.n--; n++;
     let top = null; try { top = await snd.fromUrl(t.prev, 8); } catch { add("failed"); continue; }
-    const V = top ? vecOf(soundTags(top)) : null; if (!V) { add("failed"); continue; }
-    const audio = audioFlag(V, S) ? "present" : "not flagged", agree = (now === "in") === (audio === "not flagged");
+    if (!top || !top.length) { add("failed"); continue; }
+    const audio = topFlag(top, S) ? "present" : "not flagged", agree = (now === "in") === (audio === "not flagged");
     add(agree ? "agrees" : now === "in" ? "would leave out" : "would keep");
     TR.note("shadow", { id: t.id, now, audio, top: top.slice(0, 3).map(x => `${x.style} ${(+x.p).toFixed(2)}`) });
   }

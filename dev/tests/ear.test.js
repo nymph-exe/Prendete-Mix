@@ -23,6 +23,13 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("sounds like reggaetón: present", E.earVerdict(REG, S(["reggaeton"])) === "present");
   ok("sounds like trap: clear", E.earVerdict(TRP, S(["reggaeton"])) === "clear");
   ok("no reading: null (the artist decides)", E.earVerdict(null, S(["reggaeton"])) === null);
+  /* revised rule (PROTOCOL_audio_policy amendment): the style must be the song's top style, at a score of at least 0.25. For styles the
+     model has no class for (bachata, afrobeats), reggaetón is often the nearest class at a low score; that no longer counts */
+  ok("a bachata song whose nearest class is reggaetón at a low score: clear (it used to be flagged)",
+    E.earVerdict([{ genre: "Latin", style: "Vallenato", p: .297 }, { genre: "Latin", style: "Bolero", p: .235 }, { genre: "Latin", style: "Reggaeton", p: .118 }], S(["reggaeton"])) === "clear");
+  ok("reggaetón on top but weak (0.15): clear", E.earVerdict([{ genre: "Latin", style: "Reggaeton", p: .15 }, { genre: "Latin", style: "Merengue", p: .14 }], S(["reggaeton"])) === "clear");
+  ok("reggaetón on top at 0.25 or more: present", E.earVerdict([{ genre: "Latin", style: "Reggaeton", p: .3 }, { genre: "Hip Hop", style: "Trap", p: .29 }], S(["reggaeton"])) === "present");
+  ok("trap on top, reggaetón close behind: clear", E.earVerdict([{ genre: "Hip Hop", style: "Trap", p: .56 }, { genre: "Latin", style: "Reggaeton", p: .5 }], S(["reggaeton"])) === "clear");
 
   /* evidence and decision: the sound outranks the artist's reading, both ways */
   E.ART.set(993001, { v: [["reggaeton", 1]], at: Date.now() }); E.ART.set(993002, { v: [["latin trap", 1]], at: Date.now() });
