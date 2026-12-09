@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — Sound: which Discogs styles a song sounds like, from its 30-second preview.
+/* MIXER — Sound: which Discogs styles a song sounds like, from its 30-second preview.
    Runs Discogs-EffNet (Essentia models, MTG-UPF, CC BY-NC-ND 4.0; ONNX file used as published) with ONNX Runtime Web (MIT).
    The input features are computed here the way Essentia computes them for this model (written for MIXER, not Essentia code):
    16 kHz mono, 512-sample Hann frames every 256 samples, power spectrum, 96 mel bands (Essentia's filterbank, copied

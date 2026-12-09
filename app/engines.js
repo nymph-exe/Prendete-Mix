@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — recommendation engines. Both read only the current playlist's own evidence (Section 16.3),
+/* MIXER — recommendation engines. Both read only the current playlist's own evidence (Section 16.3),
    never another playlist's. Classic: catalog graph + editorial playlists + audio features + lyrics language.
    AI: Gemini / OpenRouter with catalog verification.
    generate() appends pending candidates through onBatch (the app commits each batch against the latest state).

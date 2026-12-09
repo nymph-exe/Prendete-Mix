@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — core playlist rules.
+/* MIXER — core playlist rules.
    Pure logic (no DOM), shared by the app and the tests. Implements the Master Ruleset:
    playlist isolation, three song states, capacity as a ceiling, additive recalibration,
    delegated random fill, rejection = removal, explicit completion, preserve/reset edits. */

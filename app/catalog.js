@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — catalog sources (Lucida-style: each source has its own transport and parser,
+/* MIXER — catalog sources (Lucida-style: each source has its own transport and parser,
    all produce one Track shape). Works in the browser (Deezer via JSONP) and in Node (fetch) for tests.
    Track: {id, dz?, it?, t, a ('A; B'), aid[], al, y, isrc, ex, exp ('explicit'|'clean'|''), dur, rank, cov, prev, prevAt, link, sp, f?} */
 (function (G) {
@@ -36,6 +36,10 @@ async function getJSON(url, opt = {}, timeout = 15000) {
   finally { if (t) clearTimeout(t); }
 }
 const SETTINGS = { country: "us" };
+/* Apple Music stores to search: the US first (the default), then A to Z. A saved store that isn't one of them (Puerto Rico was offered
+   before, but Apple answers 400 for it) searches the US store */
+const STORES = [["us", "United States"], ["ar", "Argentina"], ["au", "Australia"], ["bo", "Bolivia"], ["br", "Brazil"], ["ca", "Canada"], ["cl", "Chile"], ["co", "Colombia"], ["cr", "Costa Rica"], ["do", "Dominican Republic"], ["ec", "Ecuador"], ["sv", "El Salvador"], ["fr", "France"], ["de", "Germany"], ["gt", "Guatemala"], ["hn", "Honduras"], ["in", "India"], ["it", "Italy"], ["jp", "Japan"], ["mx", "Mexico"], ["nl", "Netherlands"], ["ni", "Nicaragua"], ["ng", "Nigeria"], ["pa", "Panama"], ["py", "Paraguay"], ["pe", "Peru"], ["ph", "Philippines"], ["pt", "Portugal"], ["za", "South Africa"], ["kr", "South Korea"], ["es", "Spain"], ["se", "Sweden"], ["gb", "United Kingdom"], ["uy", "Uruguay"], ["ve", "Venezuela"]];
+const store = () => (STORES.some(([k]) => k === SETTINGS.country) ? SETTINGS.country : "us");
 
 /* ---------- matching ---------- */
 const mnorm = s => Core.fold(s).replace(/\((feat|ft|with)[^)]*\)|\[[^\]]*\]/g, " ").replace(/\s(feat|ft)\.?\s.*$/, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim(); /* any script, as Core.norm */
@@ -132,10 +136,10 @@ const ITunes = {
       isrc: null, exp: r.trackExplicitness === "explicit" ? "explicit" : r.trackExplicitness === "cleaned" ? "clean" : "", dur: Math.round((r.trackTimeMillis || 0) / 1000),
       rank: 0, cov: https((r.artworkUrl100 || "").replace("100x100bb", "300x300bb")), prev: https(r.previewUrl), link: https(r.trackViewUrl), full: true };
   },
-  async search(q, limit = 20) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}&country=${encodeURIComponent(SETTINGS.country || "us")}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); },
+  async search(q, limit = 20) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); },
   async find(title, artist) { const r = await this.search(`${title} ${Core.firstArtist(artist)}`, 10); return r.find(x => match(title, artist, x)) || null; },
-  async artists(q, limit = 10) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=musicArtist&limit=${limit}&country=${encodeURIComponent(SETTINGS.country || "us")}`)); return (d.results || []).filter(x => x.artistId && x.artistName).map(x => ({ id: x.artistId, name: x.artistName, genre: x.primaryGenreName || "" })); },
-  async songsOf(id, limit = 3) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&entity=song&limit=${limit}&country=${encodeURIComponent(SETTINGS.country || "us")}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); }
+  async artists(q, limit = 10) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=musicArtist&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.artistId && x.artistName).map(x => ({ id: x.artistId, name: x.artistName, genre: x.primaryGenreName || "" })); },
+  async songsOf(id, limit = 3) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&entity=song&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); }
 };
 
 /* ---------- MusicBrainz / Cover Art Archive / ListenBrainz ---------- */
@@ -559,7 +563,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

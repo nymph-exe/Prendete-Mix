@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — the scene map: a curator's knowledge of who defines each scene ("core") and who
+/* MIXER — the scene map: a curator's knowledge of who defines each scene ("core") and who
    carries it now or digs deeper ("next"), how scenes connect ("near"), and which artists are novelty acts.
    Written by hand (mid-2026 knowledge); Classic's live sources (Deezer, ListenBrainz…) cover newer names.
    Line format: key | name | genre tags | years | core artists | next artists | near scenes */

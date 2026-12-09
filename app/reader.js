@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — Classic description reader. Rule-based (no AI): reads a typed description in English or Spanish
+/* MIXER — Classic description reader. Rule-based (no AI): reads a typed description in English or Spanish
    and returns the same structure the AI reader returns, so both feed the same preview and the same engine.
    Names it finds are only candidates; the app verifies every one against the catalog before using it. */
 (function (G) {

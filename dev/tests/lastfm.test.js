@@ -20,7 +20,7 @@ globalThis.fetch = async url => { const u = new URL(url); const m = u.searchPara
   const sim = await C.LastFm.similarArtists("Bad Bunny"); ok("similar artists with scores", sim.length === 2 && sim[0].name === "Rauw Alejandro" && sim[1].score === .83, sim);
   ok("an artist Last.fm doesn't know gives nothing", (await C.LastFm.similarArtists("Nobody Here")).length === 0);
   const tr = await C.LastFm.similarTracks("DtMF", "Bad Bunny"); ok("one similar song (sent as an object) is read", tr.length === 1 && tr[0].a === "Bad Bunny", tr);
-  const tags = await C.LastFm.artistTags("Los Plebeyos"); ok("tags without the junk ones", JSON.stringify(tags) === JSON.stringify({ cumbia: 100, mexico: 25 }), tags);
+  const tags = await C.LastFm.artistTags("Los Ángeles Azules"); ok("tags without the junk ones", JSON.stringify(tags) === JSON.stringify({ cumbia: 100, mexico: 25 }), tags);
   await C.LastFm.artistTags("Rei", "mbid-123"); ok("tags by MusicBrainz ID when it's known", calls[calls.length - 1].searchParams.get("mbid") === "mbid-123" && !calls[calls.length - 1].searchParams.get("artist"));
   ok("every request asks for JSON with name corrections", calls.filter(u => u.searchParams.get("api_key") === "good").every(u => u.searchParams.get("format") === "json" && u.searchParams.get("autocorrect") === "1"));
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

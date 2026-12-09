@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — Listen: estimates energy, danceability, mood and tempo from a song's
+/* MIXER — Listen: estimates energy, danceability, mood and tempo from a song's
    30-second Deezer preview, for songs the audio-feature catalogs don't know yet. Uses Meyda (MIT) for the
    spectral features; the mapping to 0–1 scores was fitted on songs whose values ReccoBeats does know. */
 (function (G) {

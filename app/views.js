@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — views. Dashboard → playlist workspaces (Section 3). Nothing here is a global rating queue. */
+/* MIXER — views. Dashboard → playlist workspaces (Section 3). Nothing here is a global rating queue. */
 "use strict";
 /* ---------- routing ---------- */
 function parseRoute() {

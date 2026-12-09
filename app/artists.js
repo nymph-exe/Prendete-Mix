@@ -1,4 +1,4 @@
-/* MIXER (internally the Préndete app) — who exactly "Never suggest" means.
+/* MIXER — who exactly "Never suggest" means.
    A ban names one real artist, not a piece of text:
      { name, about, dz: [Deezer artist IDs], it: [Apple Music artist IDs], mb: MusicBrainz ID }
    The same artist is linked across services by the IDs the services publish about each other
