@@ -155,11 +155,11 @@ const clone = x => JSON.parse(JSON.stringify(x));
     const kh2 = Rh.order[1]; X.rate(Rh, kh2, { fit: 1 }); ok("identity hidden: a song isn't done without the recognition answer", !X.rated(Rh, kh2));
     let eo = null; try { X.measure(Rh, kh2, { opened: Date.now() }); } catch (y) { eo = y; } ok("identity hidden: the full song (which shows the title) can't be opened before the answers", eo && eo.code === "HIDDEN" && !Rh.ratings[kh2].openedAt);
     X.measure(Rh, k, { opened: 123 }); X.measure(Rv, kv, { opened: 456 }); ok("…and once revealed (or in identity-visible rounds) opening it is recorded", Rh.ratings[k].openedAt === 123 && Rv.ratings[kv].openedAt === 456);
-    /* the revised answers (given once the title showed) are analysed on their own; the first answers stay the main result */
-    for (const kk of Rh.order) if (!X.rated(Rh, kk)) { const it = Rh.items[kk]; X.rate(Rh, kk, { fit: it.from.includes("E") ? 2 : -2, rec: "no" }); X.rate(Rh, kk, { fam: "new" }); if (it.from.includes("A")) X.rate(Rh, kk, { fit: 2 }); }
-    X.finish(Rh); const first = X.analyze(Rh), rev = X.analyze(Rh, { answer: "revised" });
-    ok("identity hidden: first answers and revised answers give separate results", first.answer === "first" && rev.answer === "revised" && rev.pooled.A.p > first.pooled.A.p, [first.pooled.A, rev.pooled.A]);
-    const ex = X.exportOf(Rh); ok("…and the export carries both, labelled", ex.summary.revised && ex.summary.groups.new.EA.sets === first.EA.sets && ex.summary.cond === "identity-hidden"); });
+    /* the answers given once the title showed are analysed on their own; the first answers stay the main result */
+    for (const kk of Rh.order) if (!X.rated(Rh, kk)) { const it = X.unseal(X.stored(Rh)).items[kk]; X.rate(Rh, kk, { fit: it.from.includes("E") ? 2 : -2, rec: "no" }); X.rate(Rh, kk, { fam: "new" }); if (it.from.includes("A")) X.rate(Rh, kk, { fit: 2 }); }
+    X.finish(Rh); const first = X.analyze(Rh), rev = X.analyze(Rh, { answer: "after" });
+    ok("identity hidden: first answers and answers after the reveal give separate results", first.answer === "first" && rev.answer === "after" && rev.pooled.A.p > first.pooled.A.p, [first.pooled.A, rev.pooled.A]);
+    const ex = X.exportOf(Rh); ok("…and the export carries both, labelled", ex.summary.after && ex.summary.after.EA && ex.summary.groups.new.EA.sets === first.EA.sets && ex.summary.cond === "identity-hidden", ex.summary && ex.summary.after); });
   /* 4. answers */
   await sec("answers", async () => {
     const Ra = await X.buildRound(sets.slice(0, 2), deps2), k = Ra.order[0], k2 = Ra.order[1];
@@ -173,9 +173,10 @@ const clone = x => JSON.parse(JSON.stringify(x));
     const m = Ra.ratings[k]; ok("seconds of sample played and time on screen are recorded", m.played === 17.3 && m.plays === 1 && m.dwell === 9000 && m.seenAt > 0, m);
     const t = X.timing(Ra); ok("time per song is measured from those records", t.songs === 2 && t.toAnswer >= 4 && t.played >= 0, t);
     for (const kk of Ra.order) if (!X.rated(Ra, kk)) X.rate(Ra, kk, { fit: 1, fam: "new" });
-    const k3 = Ra.order[2], k4 = Ra.order[3]; X.rate(Ra, k3, { like: -1 }); X.rate(Ra, k4, { like: 0 });
-    const a = X.analyze(Ra, { fam: "all" }), nl = Ra.order.filter(kk => Ra.ratings[kk].like == null && Ra.ratings[kk].fit0 !== 0).length;
-    ok("skipped liking answers are counted apart from 'neither' (a real answer)", a.likeSkipped === nl && a.likeFit.n === 2 && a.likeFit.fitsDisliked === 1, [a.likeSkipped, nl, a.likeFit]);
+    const k3 = Ra.order[2], k4 = Ra.order[3], k5 = Ra.order[4]; X.rate(Ra, k3, { like: -1 }); X.rate(Ra, k4, { like: 0 }); X.rate(Ra, k5, { like: null });
+    const a = X.analyze(Ra, { fam: "all" }), counted = kk => Ra.ratings[kk].fit0 !== 0;
+    const pressed = Ra.order.filter(kk => counted(kk) && Ra.ratings[kk].like === null).length, untouched = Ra.order.filter(kk => counted(kk) && !("like" in Ra.ratings[kk])).length;
+    ok("enjoyment: 'Skip' pressed, never answered, and 'neither' (a real answer) are counted apart", a.likeSkipped === pressed && pressed === 2 && a.likeUnanswered === untouched && untouched > 0 && a.likeFit.n === 2 && a.likeFit.fitsDisliked === 1, [a.likeSkipped, pressed, a.likeUnanswered, untouched, a.likeFit]);
     const Rh = await X.buildRound(sets.slice(0, 1), Object.assign({}, deps2, { cond: "identity-hidden" })); const kh = Rh.order[0];
     X.rate(Rh, kh, { fit: 2, rec: "yes" }); X.rate(Rh, kh, { fam: "artist" }); for (const kk of Rh.order) if (!X.rated(Rh, kk)) { X.rate(Rh, kk, { fit: 2, rec: "no" }); X.rate(Rh, kk, { fam: "new" }); }
     ok("a song recognised while listening counts as known", X.analyze(Rh, { fam: "known" }).pooled.A != null || X.analyze(Rh, { fam: "known" }).pooled.B != null || X.analyze(Rh, { fam: "known" }).pooled.E != null || X.analyze(Rh, { fam: "known" }).pooled.control != null || X.analyze(Rh, { fam: "known" }).pooled.probe != null); });
@@ -250,7 +251,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
     ok("timings: every step of every set (table, credits, scoring, each list's lookups, controls, pool, sound)", Rb.sets.every(s => ["table", "seedCredits", "score", "A", "B", "E", "control", "pool", "seedLookups", "sound", "probeCredits", "total"].every(k => typeof s.build.ms[k] === "number")), sb.ms);
     ok("requests: counts and durations per kind", sb.req.find.n > 0 && sb.req.credits.n > 0 && sb.req.table.n === 4 && sb.req.find.spread.reduce((a, b) => a + b, 0) === sb.req.find.n, sb.req);
     const sum = X.buildSummary(Rb); ok("a summary over the sets", sum.steps.A >= 0 && sum.req.find.n > 0 && sum.parts === 1, sum);
-    { let hid = 0; const ev = []; const Rh = await X.buildRound(sets.slice(0, 3), Object.assign({}, deps2, { hiddenMs: () => (hid += 250), events: ev })); ev.push({ ev: "hidden", at: 5 }, { ev: "visible", at: 9 }, { ev: "wake", at: 1 });
+    { let hid = 0; const ev = []; const Rh = await X.buildRound(sets.slice(0, 3), Object.assign({}, deps2, { songOf: async (t, a) => { hid += 62.5; return songOf(t, a); }, hiddenMs: () => hid, events: ev })); ev.push({ ev: "hidden", at: 5 }, { ev: "visible", at: 9 }, { ev: "wake", at: 1 });
       const sh = X.buildSummary(Rh); ok("the time each set spent with the page hidden, and the page's visibility and wake-lock events, are stored", Rh.sets.every(s => s.build.hiddenMs === 250) && sh.hiddenMs === 750 && sh.hidden === 1 && sh.wake === "held", [Rh.sets.map(s => s.build.hiddenMs), sh]); }
     /* bounded concurrency, and the same songs as one lookup at a time */
     let active = 0, peak = 0; const slow = async (t, a) => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 3)); active--; return find(t, a); };
@@ -269,10 +270,22 @@ const clone = x => JSON.parse(JSON.stringify(x));
       ok("same seed, same lists (A, B, E, controls, probes, with ranks) with and without the faster build", lists(fast) === lists(ref) && JSON.stringify(fast.order) === JSON.stringify(ref.order), [lists(fast).slice(0, 120), lists(ref).slice(0, 120)]);
       ok("…the same songs passed over, by the same rules, in every list", JSON.stringify(fast.sets.map(s => [s.log, s.none, s.n])) === JSON.stringify(ref.sets.map(s => [s.log, s.none, s.n])));
       ok("…with fewer requests (each song looked up once per round)", fastN[0] < refN[0] && fastN[1] < refN[1], { fast: fastN, plain: refN }); }
-    /* a lookup that never answers is given up on */
-    const stuck = async (t, a) => (idOf(t) % 23 === 0 ? new Promise(() => {}) : find(t, a));
-    const Rt = await X.buildRound(sets.slice(0, 2), Object.assign({}, deps2, { find: stuck, timeoutMs: 30 }));
-    ok("a lookup that never answers times out, is counted, and the build finishes", Rt.status === "rating" && Rt.sets.some(s => s.build.req.find.timeouts > 0) && Rt.sets.some(s => ["A", "B", "E", "control"].some(m => s.log[m].timeouts > 0)) && !Object.values(Rt.items).some(it => it.id % 23 === 0), Rt.sets.map(s => s.build.req.find));
+    /* a lookup that never answers is tried again, then stops the set (kept for resuming) instead of passing the song over */
+    { const stuck = async (t, a) => (idOf(t) % 23 === 0 ? new Promise(() => {}) : find(t, a)); const cpt = []; let et = null;
+      try { await X.buildRound(sets.slice(0, 2), Object.assign({}, deps2, { find: stuck, timeoutMs: 20, checkpoint: async s => { cpt.push(s); } })); } catch (x) { et = x; }
+      ok("a lookup that never answers is tried 5 times, then stops the set with the finished sets kept (not passed over)", et && et.code === "TIMEOUT" && /5 tries/.test(et.message) && cpt.length <= 1, [et && et.code, et && et.message, cpt.length]); }
+    /* a lookup that times out once (a phone pausing the page mid-request) is tried again: the lists are those of a build without the delay,
+       and the retry is counted */
+    { const ref = await X.buildRound(sets.slice(0, 2), deps2); const second = Object.values(ref.items).filter(it => it.set === 0 && X.unseal(X.stored(ref)).items[it.key].from.includes("A"))[1];
+      const sid = X.unseal(X.stored(ref)).items[second.key].id; let firstTry = true;
+      const late = async (t, a) => { if (idOf(t) === sid && firstTry) { firstTry = false; return new Promise(r => setTimeout(() => r(find(t, a)), 200)); } return find(t, a); };
+      const Rl = await X.buildRound(sets.slice(0, 2), Object.assign({}, deps2, { find: late, timeoutMs: 40 }));
+      const lists = Rr => JSON.stringify(Rr.sets.map((s, si) => ["A", "B", "E", "control", "probe"].map(m => Object.values(Rr.items).filter(it => it.set === si && it.from.includes(m)).map(it => [it.id, it.ranks[m]]).sort((x, y) => x[0] - y[0]))));
+      ok("a lookup that timed out is tried again: the same lists as without the delay, and the retry is recorded", lists(Rl) === lists(ref) && Rl.sets[0].build.req.find.retries === 1 && Rl.sets[0].build.req.find.timeouts === 1 && X.buildSummary(Rl).req.find.retries === 1, Rl.sets[0].build.req.find); }
+    /* contributors that can't be read: the song is checked on its names alone, and recorded as such */
+    { const flaky = async x => ((x.dz - 1e6) % 5 === 0 ? Promise.reject(new Error("offline")) : [nm(x.dz - 1e6)[1]]);
+      const Ru = await X.buildRound(sets.slice(0, 1), Object.assign({}, deps2, { credits: flaky })), U = Object.values(Ru.items);
+      ok("songs whose contributors couldn't be read are recorded as such (and counted in the list's log)", U.some(it => it.creditsRead === false) && U.every(it => (it.creditsRead === false) === ((it.dz - 1e6) % 5 === 0)) && Ru.sets[0].log.A.unchecked + Ru.sets[0].log.B.unchecked + Ru.sets[0].log.E.unchecked + Ru.sets[0].log.control.unchecked > 0, U.map(it => [it.dz, it.creditsRead])); }
     /* checkpoints: stop after two sets, resume, and get what an uninterrupted build gives */
     const cps = []; let e = null; try { await X.buildRound(sets, Object.assign({}, deps2, { checkpoint: async s => { cps.push(clone(s)); }, stop: () => cps.length >= 2 })); } catch (x) { e = x; }
     ok("a stopped build keeps a checkpoint after each finished set", e && e.code === "STOPPED" && cps.length === 2 && cps[1].done === 2 && cps[1].round.sealed === true && !/"from":/.test(JSON.stringify(cps[1].round)), e && e.message);
@@ -312,6 +325,121 @@ const clone = x => JSON.parse(JSON.stringify(x));
     let ef = null; try { X.finish(kept); } catch (x) { ef = x; } ok("it can't be finished before every sitting is done", ef && ef.code === "NOT_DONE");
     for (const k of kept.order) if (!X.rated(kept, k)) X.rate(kept, k, { fit: -1, fam: "new" });
     X.finish(kept); ok("finishing unseals the sources", kept.status === "done" && !kept.sealed && Object.values(kept.items).every(it => Array.isArray(it.from)) && X.analyze(kept).EA.sets > 0); });
+
+  /* 10. the sealed form says nothing about the sources (review finding 1) */
+  await sec("seal: sources", async () => {
+    const SRC = ["from", "ranks", "comm", "sound", "id", "pop", "prev"], ORDER = ["A", "B", "E", "control", "probe"];
+    /* the same songs, found by other lists: within each set, every song's source fields go to another song of the set, and the songs are
+       put in the order a build would have found them in under those sources. Everything else stays with the song */
+    const relabel = (Rr, shift) => { const out = clone(Rr), items = {};
+      for (let si = 0; si < Rr.sets.length; si++) { const ks = Object.keys(Rr.items).filter(k => Rr.items[k].set === si);
+        ks.forEach((k, i) => { const from = Rr.items[ks[(i + shift) % ks.length]]; for (const f of SRC) { delete out.items[k][f]; if (f in from) out.items[k][f] = clone(from[f]); } });
+        const rk = it => { const m = ORDER.findIndex(x => it.from.includes(x)); return m * 1000 + (it.ranks[ORDER[m]] || 0); };
+        ks.slice().sort((x, y) => rk(out.items[x]) - rk(out.items[y])).forEach(k => { items[k] = out.items[k]; }); }
+      out.items = items; return out; };
+    const blobless = Rr => JSON.stringify(X.stored(Rr), (k, v) => (k === "sealed" ? undefined : v));
+    for (const cond of ["identity-visible", "identity-hidden"]) {
+      const Rs = await X.buildRound(sets, Object.assign({}, deps2, { cond, credits: async x => [nm(x.dz - 1e6)[1]] }));
+      Rs.order.slice(0, 7).forEach((k, i) => { if (cond === "identity-hidden") { X.rate(Rs, k, { fit: i % 2 ? 2 : -1, rec: "no" }); X.rate(Rs, k, { fam: "new" }); } else X.rate(Rs, k, { fit: 1, fam: "new" }); });
+      const alt1 = relabel(Rs, 1), alt2 = relabel(Rs, 3);
+      ok(`${cond}: the stand-in really has other sources (the unsealed rounds differ)`, JSON.stringify(alt1.items) !== JSON.stringify(Rs.items) && JSON.stringify(Object.keys(alt1.items)) !== JSON.stringify(Object.keys(Rs.items)));
+      ok(`${cond}: a sealed round's text, apart from the sealed blobs, is the same whatever the sources (order, popularity, sample addresses)`, blobless(Rs) === blobless(alt1) && blobless(Rs) === blobless(alt2));
+      const sealed = X.stored(Rs), txt = JSON.stringify(sealed), its = Object.values(sealed.items);
+      ok(`${cond}: sealed: no source, rank, popularity or song-table number in plain, and no sample address at all`, its.every(it => !SRC.some(f => f in it) && typeof it.sealed === "string") && !/"prev":/.test(txt) && !/"pop":/.test(txt), its[0]);
+      ok(`${cond}: songs are kept in the order they're rated in, with keys that carry no song-table number`, JSON.stringify(Object.keys(sealed.items)) === JSON.stringify(Rs.order) && Rs.order.every(k => /^s\d+-\d+$/.test(k) && +k.split("-")[1] <= Rs.order.filter(x => Rs.items[x].set === Rs.items[k].set).length), Rs.order.slice(0, 5));
+      const canon = v => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x));
+      ok(`${cond}: unsealing gives the round back exactly, and sealing twice changes nothing`, canon(X.unseal(sealed)) === canon(Rs) && JSON.stringify(X.stored(sealed)) === txt);
+      /* the review's rule: the first n.A songs stored in a set are A's, then B's own, then E's own */
+      let right = 0, tot = 0; for (let si = 0; si < sets.length; si++) { const ks = Object.keys(sealed.items).filter(k => sealed.items[k].set === si), n = sealed.sets[si].n;
+        ks.forEach((k, i) => { const g = i < n.A ? "A" : i < n.A + n.B - n.AB ? "B" : i < n.A + n.B - n.AB + n.E - n.AE ? "E" : "other", truth = Rs.items[k].from; tot++; if (truth.includes(g) || (g === "other" && !truth.some(f => ["A", "B", "E"].includes(f)))) right++; }); }
+      ok(`${cond}: the storage-order rule no longer names the sources (it named 82 of 89 before)`, right / tot < .6, [right, tot]);
+      /* the stopped build's checkpoint is sealed the same way */
+      const cps = []; try { await X.buildRound(sets, Object.assign({}, deps2, { cond, checkpoint: async x => cps.push(x), stop: () => cps.length >= 2 })); } catch {}
+      const cpi = Object.values(cps[1].round.items); ok(`${cond}: a stopped build's checkpoint is sealed alike`, cpi.every(it => !SRC.some(f => f in it)) && JSON.stringify(Object.keys(cps[1].round.items)) === JSON.stringify(Object.keys(cps[1].round.items).slice().sort((x, y) => cps[1].round.items[x].set - cps[1].round.items[y].set || +x.split("-")[1] - +y.split("-")[1]))); } });
+  /* 11. titles-hidden rounds: upcoming songs sealed in storage and backups (finding 6) */
+  await sec("seal: titles", async () => {
+    const Rh = await X.buildRound(sets.slice(0, 2), Object.assign({}, deps2, { cond: "identity-hidden", credits: async x => [nm(x.dz - 1e6)[1], "Guest " + x.dz] }));
+    const k0 = Rh.order[0], k1 = Rh.order[1], open = clone(Rh.items);
+    let S1 = X.stored(Rh); X.rate(S1, k0, { fit: 1, rec: "no" });
+    const S2 = X.stored(S1), txt = JSON.stringify(S2), shown = S2.items[k0], rest = Object.values(S2.items).filter(it => it.key !== k0);
+    ok("mid-round: no unrevealed song's title, artist, cover, link, Deezer number or credits in plain", rest.every(it => !["t", "a", "cov", "link", "dz", "credits", "dur", "exp"].some(f => f in it) && typeof it.hid === "string") && rest.every(it => !txt.includes('"' + open[it.key].t + '"') && !txt.includes(String(open[it.key].dz)) && !txt.includes("Guest " + open[it.key].dz)), rest[0]);
+    ok("…the song whose title has shown is in plain, as on the screen", shown.t === open[k0].t && shown.dz === open[k0].dz && !shown.hid);
+    ok("…and the rating screen can read the Deezer number of the song on screen in memory", X.identity(S2, k1).dz === open[k1].dz && !("dz" in S2.items[k1]));
+    ok("a titles-shown round keeps its titles in plain (shown from the start)", Object.values(X.stored(await X.buildRound(sets.slice(0, 1), deps2)).items).every(it => typeof it.t === "string" && !it.hid));
+    for (const k of S2.order) if (!X.rated(S2, k)) { X.rate(S2, k, { fit: 1, rec: "no" }); X.rate(S2, k, { fam: "new" }); } X.finish(S2);
+    ok("finishing opens every song again, exactly", Object.values(S2.items).every(it => !it.hid && !it.sealed && it.t === open[it.key].t && JSON.stringify(it.credits) === JSON.stringify(open[it.key].credits) && Array.isArray(it.from))); });
+  /* 12. titles-hidden answers (findings 2 and 3) */
+  await sec("hidden answers", async () => {
+    const Rb = await X.buildRound(sets.slice(0, 2), Object.assign({}, deps2, { cond: "identity-hidden" })); const [k0, k1, k2, k3] = Rb.order;
+    /* a correction before the title shows: the last answer before the reveal is the blind one (what the screen showed) */
+    X.rate(Rb, k0, { fit: 2 }); X.rate(Rb, k0, { fit: -2 }); X.rate(Rb, k0, { rec: "no" });
+    const x0 = Rb.ratings[k0]; ok("a fit answer corrected before the reveal: the last one before the reveal is the blind answer", x0.fit0 === -2 && x0.revealAt && !(x0.changes || []).length && x0.fitAfter == null && x0.log.filter(l => l[0] === "fit").length === 2, x0);
+    /* can't judge: a first answer of its own, that reveals the song and needs the answer given after */
+    let e1 = null; try { X.rate(Rb, k1, { cant: true, fit: 1 }); } catch (e) { e1 = e; } ok("'can't judge' is an answer of its own, not a fit answer", e1 && e1.code === "ANSWER");
+    X.rate(Rb, k1, { fit: 1 }); X.rate(Rb, k1, { cant: true }); ok("'can't judge' after a fit answer replaces it (no blind answer)", Rb.ratings[k1].cant === true && Rb.ratings[k1].fit0 == null && !X.revealed(Rb, k1));
+    X.rate(Rb, k1, { rec: "no" }); ok("…with recognition answered, the title shows", X.revealed(Rb, k1));
+    let e2 = null; try { X.rate(Rb, k1, { cant: true }); } catch (e) { e2 = e; } ok("'can't judge' can't be given once the title shows", e2 && e2.code === "REVEALED");
+    X.rate(Rb, k1, { fam: "new" }); ok("a 'can't judge' song isn't done until it's judged with the title showing", !X.rated(Rb, k1));
+    X.rate(Rb, k1, { fit: 2 }); ok("…then it is, recorded as judged after the reveal", X.rated(Rb, k1) && Rb.ratings[k1].fitAfter === 2 && Rb.ratings[k1].fit0 == null && Rb.ratings[k1].changes[0].afterReveal === true);
+    let e3 = null; const Rv = await X.buildRound(sets.slice(0, 1), deps2); try { X.rate(Rv, Rv.order[0], { cant: true }); } catch (e) { e3 = e; } ok("'can't judge' is offered only with titles hidden", e3 && e3.code === "ANSWER");
+    /* no sample */
+    X.measure(Rb, k2, { noSample: "address" }); X.measure(Rb, k2, { noSample: "playback" });
+    ok("a sample that couldn't be played is recorded per song, with when and why", Rb.ratings[k2].noSample.length === 2 && Rb.ratings[k2].noSample[0].why === "address" && Rb.ratings[k2].noSample[1].why === "playback" && Rb.ratings[k2].noSample[0].before === true);
+    /* the rest: E's songs fit blind, A's don't; nobody answers again after the reveal */
+    for (const k of Rb.order) if (!X.rated(Rb, k)) { const it = Rb.items[k]; if (!X.revealed(Rb, k)) X.rate(Rb, k, { fit: it.from.includes("E") ? 2 : -2, rec: "no" }); X.rate(Rb, k, { fam: "new" }); }
+    const Rn = clone(Rb); X.finish(Rn); const m0 = X.analyze(Rn), a0 = X.analyze(Rn, { answer: "after" });
+    ok("the first-answer result leaves out 'can't judge' songs, and reports their share", m0.cantJudge.n === 1 && m0.cantJudge.of > 1 && Object.values(m0.pooled).reduce((u, x) => u + (x ? x.n : 0), 0) >= 1 && Rn.items[k1].from.every(f => m0.cantJudge[f] > 0), m0.cantJudge);
+    ok("the after-the-reveal result uses only answers given after the reveal (here one song's), not the blind answers of the rest", a0.afterReveal.n === 1 && a0.afterReveal.judgedAfter === 1 && a0.afterReveal.reanswered === 0 && Object.values(a0.pooled).every(x => !x || x.n === 1) && a0.EA.sets <= 1, [a0.afterReveal, a0.pooled, a0.EA.sets]);
+    ok("…so with (almost) no answers after the reveal it isn't the main result over again", a0.EA.sets !== m0.EA.sets || a0.EA.diff !== m0.EA.diff, [a0.EA, m0.EA]);
+    /* answers given after the reveal, where they exist, are all the after-reveal result holds */
+    const Ra = clone(Rb); const A = Ra.order.filter(k => Ra.items[k].from.includes("A") && !Ra.items[k].from.includes("E") && Ra.ratings[k].fit0 != null).slice(0, 4); A.forEach(k => X.rate(Ra, k, { fit: 2 })); X.finish(Ra);
+    const a1 = X.analyze(Ra, { answer: "after" }), m1 = X.analyze(Ra);
+    ok("re-answers after the reveal are counted apart and analysed on their own; the first answers don't move", a1.afterReveal.reanswered === 4 && a1.afterReveal.changed === 4 && a1.pooled.A.n === 4 && a1.pooled.A.p === 1 && m1.pooled.A.p === m0.pooled.A.p, [a1.afterReveal, a1.pooled.A, m1.pooled.A, m0.pooled.A]);
+    const ex = X.exportOf(Ra); ok("the export says how many songs the after-reveal result holds, and its kinds", ex.summary.after.n === 5 && ex.summary.after.judgedAfter === 1 && ex.summary.after.reanswered === 4 && ex.summary.cantJudge.n === 1, ex.summary.after); });
+  /* 13. ending a round early (finding 7) */
+  await sec("ending early", async () => {
+    const Re = await X.buildRound(sets, deps2); const setsOf = Re.setOrder;
+    let e0 = null; const R1x = clone(R1); try { X.endEarly(R1x, "x"); } catch (e) { e0 = e; } ok("v1 rounds can't be ended early (completed as registered)", e0 && e0.code === "V1");
+    /* the first three sets in the order they're rated, all of them; one song of the fourth */
+    const keysOf = si => Re.order.filter(k => Re.items[k].set === si); for (const si of setsOf.slice(0, 3)) for (const k of keysOf(si)) X.rate(Re, k, { fit: Re.items[k].from.includes("E") ? 2 : -1, fam: "new" });
+    X.rate(Re, keysOf(setsOf[3])[0], { fit: 2, fam: "new" }); const S = X.stored(Re); X.endEarly(S, "Ran out of time this week");
+    ok("ending early records the reason, time and how far it got, and unseals", S.status === "done" && S.ended.reason === "Ran out of time this week" && S.ended.sets === 3 && S.ended.ofSets === 6 && S.ended.rated === 3 * 0 + Re.order.filter(k => X.rated(S, k)).length && !S.sealed && Object.values(S.items).every(it => Array.isArray(it.from)), S.ended);
+    const a = X.analyze(S); ok("…the analysis uses only the sets rated completely, labelled truncated, and says which were left out", a.truncated && a.truncated.sets === 3 && a.truncated.of === 6 && a.EA.sets === 3 && a.EA.leftOut.notRated.length === 3 && !a.EA.leftOut.notRated.includes(setsOf[0]) && a.EA.leftOut.notRated.includes(setsOf[3]) && a.EA.ds.every(d => d > 0), [a.truncated, a.EA.sets, a.EA.leftOut]);
+    const Sx = clone(S); delete Sx.ratings[keysOf(setsOf[3])[0]]; const ax = X.analyze(Sx);
+    ok("…the song rated in the unfinished set isn't counted anywhere", JSON.stringify([a.pooled, a.unsure, a.likeFit, a.perSet]) === JSON.stringify([ax.pooled, ax.unsure, ax.likeFit, ax.perSet]) && a.perSet[setsOf[3]].cut === true, [a.pooled, ax.pooled]);
+    let e1 = null; try { X.rate(S, Re.order[Re.order.length - 1], { fit: 1 }); } catch (e) { e1 = e; } ok("an ended round's ratings can't change", e1 && e1.code === "DONE");
+    ok("the export carries the truncation", X.exportOf(S).summary.truncated.sets === 3);
+    /* the operational checks, on blinded answers */
+    const Rc = await X.buildRound(sets.slice(0, 1), deps2); Rc.order.forEach((k, i) => X.rate(Rc, k, { fit: i % 2 ? 0 : 1, fam: "new" })); const c = X.checks(X.stored(Rc));
+    ok("the operational checks after a sitting use no source: unsure + can't judge share, flagged above 25%", c.answered === Rc.order.length && c.unsureCant > .25 && c.flags.includes("unsure"), c); });
+  /* 14. stopping, editing and resuming a build (finding 8) */
+  await sec("stop and resume", async () => {
+    const cps = []; let e = null; try { await X.buildRound(sets, Object.assign({}, deps2, { checkpoint: async s => { cps.push(clone(s)); }, stop: () => cps.length >= 3 })); } catch (x) { e = x; }
+    const Rc = X.closeBuild(cps[2]); const full = await X.buildRound(sets, deps2);
+    ok("'stop after this set' leaves a round that can be rated with the sets finished", e && e.code === "STOPPED" && X.isRound(Rc) && Rc.status === "rating" && Rc.sets.length === 3 && Rc.order.length === Object.keys(Rc.items).length && Rc.sittings.flat().length === 3 && Rc.build.stopped.done === 3 && Rc.build.stopped.of === 6, Rc.build.stopped);
+    ok("…its sets are those an uninterrupted build makes", JSON.stringify(Rc.sets.map(s => [s.name, s.n, s.log])) === JSON.stringify(full.sets.slice(0, 3).map(s => [s.name, s.n, s.log])));
+    for (const k of Rc.order) X.rate(Rc, k, { fit: 1, fam: "new" }); X.finish(Rc); ok("…and it can be rated to the end and analysed", Rc.status === "done" && X.analyze(Rc).EA.sets >= 0 && X.analyze(Rc, { fam: "all" }).EA.sets === 3);
+    /* editing a set not built yet keeps the checkpoint */
+    const edited = clone(sets); edited[4].intent = "a new intent"; edited[5].seeds = sets[2].seeds; edited.push(clone(sets[1])); edited[6].name = "Set extra";
+    ok("editing, adding or removing sets not built yet keeps the stopped build resumable", X.canResume(cps[2], edited) && X.canResume(cps[2], sets.slice(0, 4)));
+    const res = await X.buildRound(edited, Object.assign({}, deps2, { resume: cps[2] }));
+    ok("…and resuming keeps the finished sets and builds the edited ones", res.sets.length === 7 && JSON.stringify(res.sets.slice(0, 3).map(s => [s.name, s.n, s.log])) === JSON.stringify(full.sets.slice(0, 3).map(s => [s.name, s.n, s.log])) && res.sets[4].intent === "a new intent" && res.sheet === X.sheetKey(edited));
+    const touched = clone(sets); touched[1].intent = "changed after it was built"; let et = null; try { await X.buildRound(touched, Object.assign({}, deps2, { resume: cps[2] })); } catch (x) { et = x; }
+    ok("editing a set already built can't be resumed", !X.canResume(cps[2], touched) && et && et.code === "RESUME");
+    /* resuming with another condition is refused, not silently ignored */
+    let ec = null; try { await X.buildRound(sets, Object.assign({}, deps2, { resume: cps[2], cond: "identity-hidden" })); } catch (x) { ec = x; }
+    let es = null; try { await X.buildRound(sets, Object.assign({}, deps2, { resume: cps[2], sound: true })); } catch (x) { es = x; }
+    const same = await X.buildRound(sets, Object.assign({}, deps2, { resume: cps[2], cond: "identity-visible" })), unsaid = await X.buildRound(sets, Object.assign({}, deps2, { resume: cps[2], cond: undefined }));
+    ok("resuming with a different condition or sound setting is refused; the same or none given resumes", ec && ec.code === "RESUME_COND" && es && es.code === "RESUME_COND" && same.cond === "identity-visible" && unsaid.cond === "identity-visible"); });
+  /* 15. the results' tests are worked out once, when the round is complete (finding 10) */
+  await sec("stored tests", async () => {
+    const Rm = await X.buildRound(manySets(24), deps2); Rm.order.forEach(k => { const it = Rm.items[k], h = (it.id * 2654435761 >>> 0) % 97; X.rate(Rm, k, { fit: [2, 1, 0, -1, -2][h % 5], fam: ["new", "artist", "song"][(h >> 3) % 3] }); });
+    const t0 = Date.now(); X.finish(Rm); const tFinish = Date.now() - t0; const keys = Object.keys(Rm.tests.map);
+    ok("finishing stores the sign-flip tests of every result shown (seeded)", keys.length >= 4 && keys.every(k => /^\d+:[0-9a-f]{16}$/.test(k)) && Object.values(Rm.tests.map).some(t => t.method === "monte carlo"), keys.length);
+    const t1 = Date.now(); const rp = X.report(Rm); X.exportOf(Rm); const tRead = Date.now() - t1;
+    const fresh = clone(Rm); delete fresh.tests; const rp2 = X.report(fresh);
+    ok("the results screen and the export read them back: same numbers as working them out again, much faster", JSON.stringify(rp) === JSON.stringify(rp2) && tRead * 3 < tFinish, { tFinish, tRead });
+    const fake = clone(Rm); for (const t of Object.values(fake.tests.map)) t.p = .123; ok("…and really read them (a stored value is what's shown)", X.analyze(fake, { fam: "all" }).EA.p === .123); });
 
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

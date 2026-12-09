@@ -12,8 +12,10 @@ const LIKE_CHOICES = [[1, "I like it"], [0, "Neutral"], [-1, "I don't like it"]]
 const FAM2 = [["song", "I knew this song"], ["artist", "I knew the artist, not this song"], ["new", "Both new to me"]];
 const REC2 = [["yes", "Yes, I recognised it"], ["no", "No"]];
 const LIKE2 = [[null, "Skip"], [1, "I enjoy it"], [0, "Neither"], [-1, "I don't enjoy it"]];
+/* titles hidden: an answer of its own in place of a fit answer; the title then shows and the fit answer is asked with it showing */
+const CANT = ["cant", "Can't judge without knowing what it is"];
 const COND = { "identity-visible": ["Titles shown from the start", "You see each song's title, artist and cover from the start, as when you curate. Which method found it stays hidden."],
-  "identity-hidden": ["Titles hidden until your first answer", "You hear the sample only. Once you've said whether it fits and whether you recognised it, the title shows; a change of mind after that is kept apart. There's no way to see the title earlier."] };
+  "identity-hidden": ["Titles hidden until your first answer", "You hear the sample only. Once you've said whether it fits (or that you can't judge it without knowing what it is) and whether you recognised it, the title shows; an answer after that is kept apart. There's no way to see the title earlier."] };
 const asKey = id => "assess:" + id;
 const isV2 = round => Assess.versionOf(round) >= 2;
 
@@ -74,16 +76,22 @@ function asDraftCard() {
   c.append(h("h2", { class: "sec", text: "New round" }));
   const cur = h("input", { type: "text", value: d.curator || "", placeholder: "Your name or initials", "aria-label": "Who is rating", disabled: busy, oninput: e => { d.curator = e.target.value; sync(); } });
   c.append(h("div", { class: "field" }, h("label", { text: "Who is rating (kept with the results, so they stay yours rather than everyone's)" }), cur));
+  /* confirmatory rounds are switched off until protocol v2 is registered (its analysis frozen and recorded first); the code path stays */
+  const reg = asRegistered(); if (!reg && d.kind === "confirmatory") { d.kind = "pilot"; sync(); }
   c.append(h("div", { class: "chips wrapc", role: "group", "aria-label": "Kind of round" }, ...[["pilot", "Pilot (first look, sizes the next round)"], ["confirmatory", "Confirmatory (new sets, decides)"]].map(([k, l]) =>
-    h("button", { class: "chip", type: "button", "aria-pressed": String(d.kind === k), text: l, disabled: busy, onclick: () => { d.kind = k; sync(); render(); } }))));
+    h("button", { class: "chip", type: "button", "aria-pressed": String(d.kind === k), text: l, disabled: busy || (k === "confirmatory" && !reg), onclick: () => { d.kind = k; sync(); render(); } }))));
+  if (!reg) c.append(h("p", { class: "small", text: "Confirmatory rounds are off until protocol v2 is registered: its analysis has to be fixed and recorded before a round can decide anything. Rounds built now are pilots." }));
+  /* a stopped build for these sets fixes the settings it was started with until it's resumed or dropped */
+  const cpHere = !!(AS.cp && Assess.canResume(AS.cp.state, asSheet(d))), fixed = busy || cpHere;
   /* the blinding condition: chosen for the whole round, never per song */
   c.append(h("div", { class: "field" }, h("label", { text: "What you see while rating (fixed for the whole round)" }), h("div", { class: "chips wrapc", role: "group", "aria-label": "What you see while rating" },
-    ...Object.entries(COND).map(([k, [l]]) => h("button", { class: "chip", type: "button", "aria-pressed": String(d.cond === k), text: l, disabled: busy, onclick: () => { d.cond = k; sync(); render(); } })))));
+    ...Object.entries(COND).map(([k, [l]]) => h("button", { class: "chip", type: "button", "aria-pressed": String(d.cond === k), text: l, disabled: fixed, onclick: () => { d.cond = k; sync(); render(); } })))));
   if (d.cond) c.append(h("p", { class: "small", text: COND[d.cond][1] }));
+  if (cpHere && !busy) c.append(h("p", { class: "small", text: "These settings and the sets already built are fixed by the stopped build below until you resume it, rate its sets or drop it." }));
   const sit = h("input", { type: "number", min: 1, max: P0().maxSets, value: d.sittingSets || P0().sittingSets, "aria-label": "Sets per sitting", style: "width:5em", disabled: busy, onchange: e => { d.sittingSets = Math.max(1, Math.min(P0().maxSets, Math.round(+e.target.value || P0().sittingSets))); sync(); } });
   c.append(h("label", { class: "small inl" }, h("span", { text: "Sets per sitting" }), sit, h("span", { style: "flex:1 1 0;min-width:0", text: "Your answers are saved as you go; which method found each song shows only when every sitting is done." })));
-  c.append(h("label", { class: "small inl" }, h("input", { type: "checkbox", checked: !!d.sound, disabled: busy, onchange: e => { d.sound = e.target.checked; sync(); } }), h("span", { style: "flex:1 1 0;min-width:0", text: "Also work out sound data from the samples in this browser (slower; used only to choose the sound songs, which otherwise come from stored sound data, or are left out)" })));
-  d.sets.forEach((s, i) => c.append(asSetEditor(d, s, i)));
+  c.append(h("label", { class: "small inl" }, h("input", { type: "checkbox", checked: !!d.sound, disabled: fixed, onchange: e => { d.sound = e.target.checked; sync(); } }), h("span", { style: "flex:1 1 0;min-width:0", text: "Also work out sound data from the samples in this browser (slower; used only to choose the sound songs, which otherwise come from stored sound data, or are left out)" })));
+  d.sets.forEach((s, i) => c.append(asSetEditor(d, s, i, busy || (cpHere && i < AS.cp.done))));
   if (d.sets.length < P0().maxSets && !busy) c.append(btn("Add a set", "ghost", () => { d.sets.push(newSet()); sync(); render(); }, { ic: "plus" }));
   const ready = d.sets.filter(s => s.intent.trim() && s.seeds.filter(x => x.inTable !== false).length >= P0().seedsMin);
   const why = d.sets.length < P0().minSets ? `Add ${plural(P0().minSets - d.sets.length, "more set")} (at least ${P0().minSets}).` : ready.length < d.sets.length ? `${plural(d.sets.length - ready.length, "set")} still need${d.sets.length - ready.length === 1 ? "s" : ""} an intent and ${P0().seedsMin} starting songs from the song table.` : !d.cond ? "Choose what you see while rating." : "";
@@ -93,21 +101,38 @@ function asDraftCard() {
     busy ? null : btn("Discard this draft", "ghost", async () => { if (await confirmSheet({ title: "Discard the draft?", text: "Its sets and starting songs are removed. Rounds already built stay.", ok: "Discard" })) { AS.draft = null; await DB.tx([{ store: "kv", key: "assess:draft", del: true }]).catch(() => {}); render(); } })));
   return c;
 }
-/* a build that stopped: resumed with the same sets (the sets already finished stay as they were), or dropped */
+const asRegistered = () => Assess.PROTOCOL_V2.registered === true;
+/* a build that stopped: resumed (the sets already finished stay as they were; the sets not built yet may have been edited since), made
+   into a round of the sets finished so far, or dropped. It shows the settings it was started with */
 function asResumeCard(d) {
-  const cp = AS.cp, same = d && cp.sheet === Assess.sheetKey(asSheet(d));
-  return h("div", { class: "card cardmore" }, h("p", { class: "small", text: `A build stopped after ${cp.done} of ${plural(cp.of, "set")} (${new Date(cp.at).toLocaleString()}). The finished sets are kept.${d && !same ? " It was for different sets than this draft, so it can't be resumed with it." : ""}` }),
-    h("div", { class: "inl" }, same ? btn("Resume the build", "", () => asBuild(true)) : null, btn("Drop it", "ghost", async () => { if (await confirmSheet({ title: "Drop the stopped build?", text: "Its finished sets are removed; the draft stays.", ok: "Drop" })) { AS.cp = null; await DB.tx([{ store: "kv", key: "assess:build", del: true }]).catch(() => {}); render(); } })));
+  const cp = AS.cp, st = (cp.state && cp.state.round) || {}, same = !!(d && Assess.canResume(cp.state, asSheet(d)));
+  const how = `${st.cond && COND[st.cond] ? COND[st.cond][0].toLowerCase() : "condition not recorded"}, sound data ${st.sound ? "worked out in this browser" : "from stored data only"}`;
+  return h("div", { class: "card cardmore" }, h("p", { class: "small", text: `A build stopped after ${cp.done} of ${plural(cp.of, "set")} (${new Date(cp.at).toLocaleString()}; ${how}). The finished sets are kept.${d && !same ? " A set it had already built has changed in this draft since, so it can't be resumed with it." : ""}` }),
+    h("div", { class: "inl" }, same ? btn("Resume the build", "", () => asBuild(true)) : null, cp.done ? btn(`Rate the ${plural(cp.done, "set")} built`, "ghost", () => asRateBuilt()) : null,
+      btn("Drop it", "ghost", async () => { if (await confirmSheet({ title: "Drop the stopped build?", text: "Its finished sets are removed; the draft stays.", ok: "Drop" })) { AS.cp = null; await DB.tx([{ store: "kv", key: "assess:build", del: true }]).catch(() => {}); render(); } })));
 }
-function asSetEditor(d, s, i) {
+/* the stopped build's finished sets become a round to rate now; the sets not built stay in the draft, to build later as another round */
+async function asRateBuilt() {
+  const cp = AS.cp; if (!cp) return;
+  if (!(await confirmSheet({ title: `Rate the ${plural(cp.done, "set")} built?`, text: `They become a round of their own, rated like any other (the build stopped after ${cp.done} of ${cp.of}). The sets not built stay in the draft, to build later as another round.`, ok: "Make the round", cls: "" }))) return;
+  let round; try { round = Assess.closeBuild(cp.state); } catch (e) { return toast(e.message); }
+  round.reusedSeeds = asReused(round.sets.map(s => ({ seeds: s.seeds.concat(s.missing || []) })), round.id); round.buildMs = round.build.ms; round.app = asApp();
+  try { await asSave(round); } catch (e) { return toast(e.message || "Couldn't save the round."); }
+  const d = AS.draft; if (d && Assess.canResume(cp.state, asSheet(d))) { d.sets.splice(0, cp.done); if (!d.sets.length) AS.draft = null; }
+  AS.cp = null; await DB.tx([{ store: "kv", key: "assess:build", del: true }, AS.draft ? { store: "kv", key: "assess:draft", value: AS.draft } : { store: "kv", key: "assess:draft", del: true }]).catch(() => {});
+  toast(`Round made: ${plural(round.order.length, "song")} to rate.`); go("#/assess/" + round.id);
+}
+/* locked: a set already built in a stopped build (editing it would make the build impossible to resume) */
+function asSetEditor(d, s, i, locked) {
   const sync = () => asSaveDraft(); const box = h("div", { class: "card cardmore" });
-  box.append(h("div", { class: "inl" }, h("h3", { class: "sec", text: `Set ${i + 1}` }), d.sets.length > 1 && !AS.building ? ibtn("trash", "Remove this set", () => { d.sets.splice(i, 1); sync(); render(); }) : null));
-  box.append(h("div", { class: "field" }, h("label", { text: "Name" }), h("input", { type: "text", value: s.name, placeholder: "A short name", oninput: e => { s.name = e.target.value; sync(); } })));
-  box.append(h("div", { class: "field" }, h("label", { text: "Intent: what the playlist is for, in one line, before you see any results" }), h("textarea", { rows: 2, value: s.intent, oninput: e => { s.intent = e.target.value; sync(); } }, s.intent)));
+  box.append(h("div", { class: "inl" }, h("h3", { class: "sec", text: `Set ${i + 1}` }), d.sets.length > 1 && !AS.building && !locked ? ibtn("trash", "Remove this set", () => { d.sets.splice(i, 1); sync(); render(); }) : null));
+  if (locked && !AS.building) box.append(h("p", { class: "small", text: "Built in the stopped build; it can be edited once that build is resumed, rated or dropped." }));
+  box.append(h("div", { class: "field" }, h("label", { text: "Name" }), h("input", { type: "text", value: s.name, placeholder: "A short name", disabled: !!locked, oninput: e => { s.name = e.target.value; sync(); } })));
+  box.append(h("div", { class: "field" }, h("label", { text: "Intent: what the playlist is for, in one line, before you see any results" }), h("textarea", { rows: 2, value: s.intent, disabled: !!locked, oninput: e => { s.intent = e.target.value; sync(); } }, s.intent)));
   const seeds = h("div", {}); const drawSeeds = () => { seeds.replaceChildren(...s.seeds.map((t, k) => h("div", { class: "asrow" }, h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + " · " + (t.inTable === undefined ? "checking the song table…" : t.inTable === null ? "couldn't check the song table; it's checked again when the round is built" : t.inTable ? "in the song table" : "not in the song table: pick another") })),
-    ibtn("x", "Remove " + t.t, () => { s.seeds.splice(k, 1); sync(); drawSeeds(); render(); })))); };
+    locked ? null : ibtn("x", "Remove " + t.t, () => { s.seeds.splice(k, 1); sync(); drawSeeds(); render(); })))); };
   drawSeeds(); box.append(h("p", { class: "small", text: `Starting songs (${s.seeds.length} of ${P0().seedsMin}–${P0().seedsMax})` }), seeds);
-  if (s.seeds.length < P0().seedsMax) { const res = h("div", {}); const inp = h("input", { type: "search", placeholder: "Search a song", "aria-label": `Search a starting song for set ${i + 1}` });
+  if (s.seeds.length < P0().seedsMax && !locked) { const res = h("div", {}); const inp = h("input", { type: "search", placeholder: "Search a song", "aria-label": `Search a starting song for set ${i + 1}` });
     const go2 = async () => { const q = inp.value.trim(); if (!q) return; res.replaceChildren(h("p", { class: "small", text: "Searching…" })); let tr = [];
       try { tr = (await Catalog.searchAll(q, 8)).tracks; } catch { res.replaceChildren(h("p", { class: "small", text: "Couldn't reach the catalogs. Try again." })); return; }
       res.replaceChildren(...tr.slice(0, 8).map(t => h("div", { class: "asrow" }, h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) })), btn("Add", "ghost sm", async () => {
@@ -135,17 +160,24 @@ function asWatch(ev) {
   document.addEventListener("visibilitychange", vis); document.addEventListener("freeze", frz); document.addEventListener("resume", frz); if (document.hidden) ev.push({ ev: "hidden", at: at() }); wake();
   return { hiddenMs: () => hid + (hidAt != null ? performance.now() - hidAt : 0), end: () => { on = false; document.removeEventListener("visibilitychange", vis); document.removeEventListener("freeze", frz); document.removeEventListener("resume", frz); if (lock) lock.release().catch(() => {}); lock = null; } };
 }
+/* a starting song that was a song to rate in an earlier round carries that round's methods into this one: said, and recorded (a song
+   whose title is still sealed in a round being rated is read in memory only) */
+function asReused(sets, except) {
+  const earlier = new Set(); for (const rd of AS.rounds.values()) { if (rd.id === except) continue; for (const k of Object.keys(rd.items)) { const it = Assess.identity(rd, k); if (it && it.dz) earlier.add(it.dz); } }
+  return sets.flatMap(s => s.seeds.filter(x => x.dz && earlier.has(x.dz)).map(x => x.t)); }
 async function asBuild(resume) {
   const d = AS.draft; if (!d || AS.building) return; const sets = asSheet(d), cp = resume ? AS.cp : null;
-  /* a starting song that was a song to rate in an earlier round carries that round's methods into this one: said, and recorded */
-  const earlier = new Set(); for (const rd of AS.rounds.values()) for (const it of Object.values(rd.items)) if (it.dz) earlier.add(it.dz);
-  const reused = d.sets.flatMap(s => s.seeds.filter(x => x.dz && earlier.has(x.dz)).map(x => x.t));
+  const reused = asReused(sets);
+  /* a build keeps the settings it was started with: if the draft now says otherwise, ask before resuming with the stopped build's */
+  if (resume) { const st = cp.state.round; if (d.cond !== st.cond || !!d.sound !== !!st.sound) {
+    const ok = await confirmSheet({ title: "Resume with the stopped build's settings?", text: `It was started with ${COND[st.cond][0].toLowerCase()} and sound data ${st.sound ? "worked out in this browser" : "from stored data only"}; this draft now says ${d.cond ? COND[d.cond][0].toLowerCase() : "nothing"} and ${d.sound ? "worked out in this browser" : "stored data only"}. A build keeps one setting throughout, so resuming uses the stopped build's. To use the draft's instead, drop the stopped build and start again.`, ok: "Resume with its settings", cls: "" });
+    if (!ok) return; d.cond = st.cond; d.sound = !!st.sound; await asSaveDraft(); } }
   if (!resume) { const ok = await confirmSheet({ title: "Build the round?", text: `${plural(d.sets.length, "set")}, ${COND[d.cond][0].toLowerCase()}. Once built, its songs, their order and what you see while rating are fixed.${reused.length ? ` ${plural(reused.length, "starting song")} (${reused.slice(0, 3).join(", ")}) ${reused.length === 1 ? "was a song" : "were songs"} to rate in an earlier round; that's recorded with this one.` : ""}`, ok: "Build" }); if (!ok) return; }
   AS.building = true; AS.stop = false; AS.say = resume ? `Resuming after ${cp.done} of ${plural(cp.of, "set")}…` : "Starting…"; render();
   const say = msg => { AS.say = msg; const el = $("#asprog"); if (el) el.textContent = msg; };
   const ev = [], watch = asWatch(ev);
   try {
-    const round = await Assess.buildRound(sets, { onProgress: say, kind: d.kind, curator: d.curator || "", cond: d.cond, sound: !!d.sound, sittingSets: d.sittingSets || P0().sittingSets, tableVersion: Catalog.SONG_V || null,
+    const round = await Assess.buildRound(sets, { onProgress: say, kind: asRegistered() ? d.kind : "pilot", curator: d.curator || "", cond: d.cond, sound: !!d.sound, sittingSets: d.sittingSets || P0().sittingSets, tableVersion: Catalog.SONG_V || null,
       app: asApp(), events: ev, hiddenMs: watch.hiddenMs, stop: () => AS.stop, resume: cp ? cp.state : null, features: asFeatures, featSim: Engines.featSim,
       checkpoint: async st => { const v = { sheet: Assess.sheetKey(sets), state: st, done: st.done, of: st.of, at: Date.now() }; AS.cp = v; await DB.tx([{ store: "kv", key: "assess:build", value: v }]).catch(() => {}); } });
     round.reusedSeeds = reused; round.buildMs = round.build.ms; round.app = asApp();
@@ -153,7 +185,7 @@ async function asBuild(resume) {
     AS.draft = null; AS.cp = null; await DB.tx([{ store: "kv", key: "assess:draft", del: true }, { store: "kv", key: "assess:build", del: true }]).catch(() => {});
     watch.end(); AS.building = false; toast(`Round built: ${plural(round.order.length, "song")} to rate.`); go("#/assess/" + round.id);
   } catch (e) { watch.end(); AS.building = false; AS.stop = false; render();
-    const kept = AS.cp && AS.cp.sheet === Assess.sheetKey(sets) ? ` The ${plural(AS.cp.done, "set")} finished so far ${AS.cp.done === 1 ? "is" : "are"} kept; you can resume.` : " Nothing was saved.";
+    const kept = AS.cp && Assess.canResume(AS.cp.state, sets) ? ` The ${plural(AS.cp.done, "set")} finished so far ${AS.cp.done === 1 ? "is" : "are"} kept; you can resume, or rate them now.` : " Nothing was saved.";
     toast(e instanceof Core.OpError ? e.message + (e.code === "STOPPED" ? "" : kept) : "Couldn't build the round: " + ((e && e.message) || "something went wrong") + "." + kept, 9000); }
 }
 
@@ -216,13 +248,17 @@ function asPreview(dz, hidden) {
     const on = e => { if (e.data && e.data.id === String(dz)) { clearTimeout(t); asWk.removeEventListener("message", on); res(typeof e.data.prev === "string" && /^https:\/\//.test(e.data.prev) ? e.data.prev : null); } };
     asWk.addEventListener("message", on); asWk.postMessage(String(dz)); });
 }
+/* a sample that couldn't be played (no address came back, or the audio wouldn't play) is recorded with the song, once per try */
 function asPlayItem(round, key, label) {
-  const it = round.items[key], a = asAudio(), mine = () => a.dataset.item === key && !a.paused;
+  const a = asAudio(), mine = () => a.dataset.item === key && !a.paused; let told = false;
+  const fail = why => { if (told) return; told = true; b.innerHTML = I("play"); try { Assess.measure(round, key, { noSample: why }); asSave(round).catch(() => {}); } catch {}
+    toast(Assess.revealed(round, key) ? "No sample for this one. Open the full song instead." : "No sample for this one right now. Try again; if it still won't play, answer from what you've heard, or say you can't judge it."); };
   const b = ibtn(mine() ? "pause" : "play", label, async () => {
     if (mine()) { a.pause(); b.innerHTML = I("play"); return; }
-    a.pause(); b.innerHTML = I("pause"); const u = it.dz ? await asPreview(it.dz, !Assess.revealed(round, key)) : null;
-    if (!u) { b.innerHTML = I("play"); toast(Assess.revealed(round, key) ? "No sample for this one. Open the full song instead." : "No sample for this one right now. Try again, or answer from what you've heard."); return; }
-    a.dataset.k = "item:" + key; a.dataset.item = key; a.src = u; AS.plays = AS.plays || {}; AS.plays[key] = (AS.plays[key] || 0) + 1; a.play().catch(() => { b.innerHTML = I("play"); }); });
+    told = false; a.pause(); b.innerHTML = I("pause"); const dz = (Assess.identity(round, key) || {}).dz; const u = dz ? await asPreview(dz, !Assess.revealed(round, key)) : null;
+    if (!u) return fail("address");
+    a.dataset.k = "item:" + key; a.dataset.item = key; a.onerror = () => { if (a.dataset.item === key) fail("playback"); }; a.src = u; AS.plays = AS.plays || {}; AS.plays[key] = (AS.plays[key] || 0) + 1;
+    a.play().catch(e => { if (e && e.name === "AbortError") b.innerHTML = I("play"); else fail("playback"); }); });
   return b;
 }
 /* what the page measured about the song on screen (time on screen while visible, seconds of sample played), added to its record when
@@ -237,20 +273,22 @@ function asFlush(save) {
 }
 document.addEventListener("visibilitychange", () => { const v = AS.view; if (!v) return; if (document.hidden) { if (v.hidAt == null) v.hidAt = performance.now(); } else if (v.hidAt != null) { v.hid += performance.now() - v.hidAt; v.hidAt = null; } });
 /* v2: the round's condition decides what shows. Titles shown: title, artist and cover from the start, no reveal step. Titles hidden: no
-   title, artist, cover or Deezer link until the fit answer and the recognition answer are in; then they show, and a changed answer is
-   kept apart. Songs come sitting by sitting; which method found a song shows only when every sitting is done */
+   title, artist, cover or Deezer link until the first question (fits, or "can't judge without knowing what it is") and the recognition
+   answer are in; then they show. The blind answer is the last one given before that; an answer after it is kept apart (and needed when
+   the song couldn't be judged before). Songs come sitting by sitting; which method found a song shows only when every sitting is done
+   (or the round is ended early) */
 function asRate2(m, round) {
   if (typeof stopPlayer === "function" && P.k) stopPlayer(); /* the app's player would show a title */
   for (const id of ["pt", "pm", "npt", "npm"]) { const e = document.getElementById(id); if (e) e.textContent = ""; } for (const id of ["pcov", "npcov"]) { const e = document.getElementById(id); if (e) e.replaceChildren(); }
   try { if ("mediaSession" in navigator) { navigator.mediaSession.metadata = typeof MediaMetadata === "function" ? new MediaMetadata({ title: "Blind assessment", artist: "", album: "MIXER", artwork: [] }) : null; for (const a of ["play", "pause", "previoustrack", "nexttrack", "seekto"]) { try { navigator.mediaSession.setActionHandler(a, null); } catch {} } } } catch {}
-  const p = Assess.progress(round), hidden = round.cond === "identity-hidden", mineNow = AS.cur && AS.cur.round === round.id;
+  const p = Assess.progress(round), mineNow = AS.cur && AS.cur.round === round.id;
   let st = Assess.sitting(round);
   if (mineNow && AS.cur.brk != null && AS.cur.brk < st.k) return asBreak(m, round, st);
   /* the song on screen stays on screen when its answer completes its sitting: the sitting ends when you say so, not with the last click */
   const sk = mineNow && AS.cur.key && round.items[AS.cur.key] ? Assess.sittingOf(round, AS.cur.key) : -1;
   if (sk >= 0 && sk < st.k) { const keys = round.order.filter(k => Assess.sittingOf(round, k) === sk); st = Object.assign({}, st, { k: sk, keys, done: keys.length }); }
   let key = mineNow && st.keys.includes(AS.cur.key) ? AS.cur.key : st.keys.find(k => !Assess.rated(round, k)) || st.keys[st.keys.length - 1];
-  AS.cur = { round: round.id, key }; const i = st.keys.indexOf(key), it = round.items[key], set = round.sets[it.set];
+  AS.cur = { round: round.id, key }; const i = st.keys.indexOf(key), it = round.items[key], set = round.sets[it.set], hidden = Assess.condOf(round, it.set) === "identity-hidden";
   if (!AS.view || AS.view.key !== key || AS.view.round !== round.id) { asFlush(true); AS.view = { round: round.id, key, t: performance.now(), hid: 0, hidAt: document.hidden ? performance.now() : null, vis: true };
     if (!(round.ratings[key] && round.ratings[key].seenAt)) Assess.measure(round, key, { seen: Date.now() }); }
   const R = round.ratings[key] || {}, shown = Assess.revealed(round, key);
@@ -267,19 +305,20 @@ function asRate2(m, round) {
   const fitKey = v => (v == null ? null : Object.keys(Assess.FIT).find(k => Assess.FIT[k] === v));
   const fitQ = `Does it belong in “${set.name}”, given its intent?`;
   if (hidden && shown) {
-    /* the first answer, given before the title showed, is the one counted; with the title showing, a second answer is kept apart */
-    card.append(group(fitQ + " Your answer before the title showed:", FIT_CHOICES, fitKey(R.fit0), () => {}, { locked: true }));
+    /* the answer given before the title showed is the one counted; with the title showing, another answer is kept apart (and is needed
+       when it couldn't be judged before) */
+    card.append(group(fitQ + " Your answer before the title showed:", FIT_CHOICES.concat([CANT]), R.cant ? "cant" : fitKey(R.fit0), () => {}, { locked: true }));
     card.append(group("While listening, did you recognise it?", REC2, R.rec || null, () => {}, { locked: true }));
-    const later = (R.log || []).filter(l => l[0] === "fit").slice(1).filter(l => l[2] >= R.revealAt), rev = later.length ? later[later.length - 1][1] : null;
-    card.append(group("Now that you can see what it is: does it belong? (optional, kept apart from your first answer)", FIT_CHOICES, fitKey(rev), k => save({ fit: Assess.FIT[k] })));
+    card.append(group(R.cant ? "Now that you can see what it is: does it belong? (needed, since you couldn't judge it before)" : "Now that you can see what it is: does it belong? (optional, kept apart from your first answer)", FIT_CHOICES, fitKey(R.fitAfter), k => save({ fit: Assess.FIT[k] })));
   } else {
-    card.append(group(fitQ, FIT_CHOICES, fitKey(R.fit), k => save({ fit: Assess.FIT[k] })));
+    card.append(group(fitQ, hidden ? FIT_CHOICES.concat([CANT]) : FIT_CHOICES, hidden && R.cant ? "cant" : fitKey(hidden ? R.fit0 : R.fit), k => save(k === "cant" ? { cant: true } : { fit: Assess.FIT[k] })));
     if (hidden) card.append(group("While listening, did you recognise it?", REC2, R.rec || null, k => save({ rec: k })));
     if (R.fit0 != null && !hidden) card.append(h("p", { class: "small", text: "Your first answer is the one counted; changing it now is kept as a second opinion." }));
   }
-  if (R.fit0 != null && shown) {
+  if ((R.fit0 != null || R.cant) && shown) {
     card.append(group("Before today, did you know it?", FAM2, R.fam || null, k => save({ fam: k })));
-    card.append(group("Apart from whether it fits: do you enjoy listening to it? (optional)", LIKE2, R.like == null ? null : R.like, k => save({ like: k })));
+    /* enjoyment: nothing is chosen until you choose; "Skip" is an answer of its own, apart from not answering */
+    card.append(group("Apart from whether it fits: do you enjoy listening to it? (optional)", LIKE2, "like" in R ? R.like : undefined, k => save({ like: k })));
     const note = h("input", { type: "text", value: R.note || "", placeholder: "Why, if you want to say (optional)", "aria-label": "Note", onchange: e => save({ note: e.target.value.slice(0, 500) }) });
     card.append(h("div", { class: "field" }, note));
     card.append(h("label", { class: "small inl" }, h("input", { type: "checkbox", checked: !!R.later, onchange: e => save({ later: e.target.checked }) }), h("span", { style: "flex:1 1 0;min-width:0", text: "Keep it for later: after the round you can add it to a playlist (adding it now could change this round)" })));
@@ -287,18 +326,28 @@ function asRate2(m, round) {
   const leave = k2 => { asStopAudio(); AS.cur = { round: round.id, key: k2 }; render(); scrollTo(0, 0); };
   const nextKey = () => { const nx = st.keys.find((k, j) => j > i && !Assess.rated(round, k)); return nx || st.keys.find(k => !Assess.rated(round, k)) || null; };
   const done = Assess.rated(round, key), left = st.keys.filter(k => !Assess.rated(round, k)).length;
-  const go2 = !done ? h("span", { class: "small", text: hidden && !shown ? "Answer both questions to see what it is." : "Answer whether you knew it to go on." })
+  const go2 = !done ? h("span", { class: "small", text: hidden && !shown ? "Answer both questions to see what it is." : hidden && R.cant && R.fitAfter == null ? "Say whether it belongs, now that you can see it, and whether you knew it, to go on." : "Answer whether you knew it to go on." })
     : left ? btn("Next", "", () => leave(nextKey()))
-    : p.left ? btn(`Finish sitting ${st.k + 1}`, "", () => { asStopAudio(); asFlush(true); AS.cur = { round: round.id, brk: st.k }; render(); scrollTo(0, 0); })
-    : btn("Finish and see the results", "", async () => { asStopAudio(); asFlush(false); try { Assess.finish(round); await asSave(round); } catch (e) { toast(e.message); } render(); });
+    : p.left ? btn(`Finish sitting ${st.k + 1}`, "", async () => { asStopAudio(); asFlush(false); Assess.noteSitting(round, st.k); await asSave(round).catch(() => {}); AS.cur = { round: round.id, brk: st.k }; render(); scrollTo(0, 0); })
+    : btn("Finish and see the results", "", async () => { asStopAudio(); asFlush(false); toast("Working out the results…"); await new Promise(r => setTimeout(r, 30)); try { Assess.finish(round); await asSave(round); } catch (e) { toast(e.message); } render(); });
   m.append(h("div", { class: "inl" }, btn("Back", "ghost", () => leave(st.keys[Math.max(0, i - 1)]), { disabled: i === 0 }), go2));
+  m.append(h("p", { class: "small" }, h("button", { class: "lnk", type: "button", text: "End the round here…", onclick: () => asEndEarly(round) })));
 }
-/* between sittings: everything so far is saved; the next sitting starts when you're ready */
+/* the protocol's truncation rule: the round ends now, its reason recorded; the sets rated completely are analysed, labelled truncated */
+async function asEndEarly(round) {
+  const p = Assess.progress(round), cs = Assess.completeSets(round).length, why = h("textarea", { rows: 2, maxlength: "500", placeholder: "Why it ends here (for the record; optional)", "aria-label": "Why the round ends here" });
+  const ok = await confirmSheet({ title: "End the round here?", text: `${p.done} of ${plural(p.n, "song")} are rated, and ${cs} of ${plural(round.sets.length, "set")} completely. The results will use only those ${plural(cs, "set")}, labelled truncated, and show which method found each song. Songs not rated stay unrated, and this can't be undone.`, extra: why, ok: "End the round" });
+  if (!ok) return; asStopAudio(); asFlush(false);
+  try { Assess.endEarly(round, why.value); await asSave(round); } catch (e) { toast(e.message || "Couldn't end the round."); } render();
+}
+/* between sittings: everything so far is saved; the operational checks on the answers so far (no sources used); the next sitting starts
+   when you're ready */
 function asBreak(m, round, st) {
-  const p = Assess.progress(round);
+  const p = Assess.progress(round), c = Assess.checks(round), L = Assess.protocolOf(round).pause;
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: `Sitting ${st.k} of ${st.n} done` }),
     h("p", { class: "lede", text: `Your answers are saved: ${p.done} of ${p.n} songs rated. You can stop here and come back to this round later.` }),
     h("p", { class: "small", text: "Which method found each song shows only when every sitting is done." }),
+    L ? h("p", { class: "small", text: `Checks on your answers so far (no sources used): unsure or can't judge ${pct(c.unsureCant)} (the protocol pauses above ${pct(L.unsureCant)}); time per song ${c.medianSec != null ? Math.round(c.medianSec) + " s" : "–"} (median; pauses above ${L.medianSec} s).${c.flags.length ? " One is above its limit: the protocol asks for a pause, to look at why, before the next sitting." : ""}` }) : null,
     h("div", { class: "inl" }, btn(`Start sitting ${st.k + 1}`, "", () => { AS.cur = { round: round.id }; render(); scrollTo(0, 0); }), btn("Back to the rounds", "ghost", () => go("#/assess")))));
 }
 
