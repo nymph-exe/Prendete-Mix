@@ -39,6 +39,9 @@ function pseudoArtist(name) { const n = String(name || "").trim().toLowerCase().
   if (!PSEUDO.test(n)) return false; const words = n.split(" ").filter(w => !/^(the|los|las|la|el|y|and|&|dj|top)$/.test(w));
   return words.length >= 2 || PSEUDO1.test(n); }
 /* seasonal songs only when the direction asks for them */
+const NOVELTY = /\b(parody|parodies|meme|memes|novelty|joke songs?|funny songs?|kids|children|niños|infantil)\b/i;
+const OCCASION = /\b(wedding|boda|road ?trip|karaoke|sing-?along|bbq|barbecue|carne asada|graduation|graduaci[oó]n|quincea[nñ]era|birthday|cumplea[nñ]os|baby shower|pool party|beach party|house party|family party|fiesta familiar)\b/i;
+const CROWD = /\b(wedding|boda|road ?trip|karaoke|sing-?along|family|familia|graduation|graduaci[oó]n|quincea[nñ]era|bbq|barbecue|carne asada|reunion|reuni[oó]n)\b/i;
 const HOLIDAY = /\b(christmas|xmas|navidad(?:es)?|navideñ[oa]s?|holiday|santa claus|jingle bells?|noël|noel|feliz navidad|año nuevo|new year'?s eve|halloween)\b/i;
 const nn = Core.nameKey;
 const fitRange = (x, r, soft = .12) => { if (x == null || !r) return null; if (x >= r[0] && x <= r[1]) return 1; const d = x < r[0] ? r[0] - x : x - r[1]; return Math.exp(-((d / soft) ** 2)); };
@@ -95,7 +98,7 @@ function rules(pl, never) {
   return { dir, form, block, exSongs: (ex.songs || []).filter(Boolean), versions: !!form.versions, era: form.era && form.era[0] ? form.era : null, explicit: form.explicit || "any",
     avoidHits: !!form.avoidHits || !!form.gems, gems: !!form.gems, preferHits: !!form.preferHits, langs: form.langs || [], notLangs: form.notLangs || [],
     instrumental: !!form.instrumental, holiday: HOLIDAY.test([dir.text, ...(form.keywords || []), ...(form.moods || [])].join(" ")), crowd: !!form.crowd,
-    novelty: /\b(parody|parodies|meme|memes|novelty|joke songs?|funny songs?|kids|children|niños|infantil)\b/i.test(dir.text || "") };
+    novelty: NOVELTY.test(dir.text || "") };
 }
 /* "Never suggest": IDs decide; exact full names only where there's no ID to compare (see artists.js) */
 function blocked(t, R) { return Arts.banned(t, R.block); }
@@ -246,7 +249,7 @@ async function buildProfile(ctx, say) {
   kw.forEach(k => qs.push(moods.length ? `${k} ${moods[0]}` : k));
   if (moods.length && gn.length) gn.slice(0, 2).forEach(g => qs.push(`${g} ${moods[0]}`)); else if (moods.length) moods.slice(0, 2).forEach(m => qs.push(MQ(m))); else gn.slice(0, 2).forEach(g => qs.push(g));
   /* an occasion with no genre named ("wedding party hits"): Deezer's playlists for that occasion know the songs everyone knows */
-  const occ = !genres.length && !(f.keywords || []).length ? String(R.dir.text || "").match(/\b(wedding|boda|road ?trip|karaoke|sing-?along|bbq|barbecue|carne asada|graduation|graduaci[oó]n|quincea[nñ]era|birthday|cumplea[nñ]os|baby shower|pool party|beach party|house party|family party|fiesta familiar)\b/i) : null;
+  const occ = !genres.length && !(f.keywords || []).length ? String(R.dir.text || "").match(OCCASION) : null;
   if (occ) qs.unshift(`${occ[1].toLowerCase()} ${R.crowd || R.preferHits ? "hits" : "party"}`);
   /* crowd-pleasers with no style, artist or song named: Deezer's occasion playlists are mostly new dance remixes of old hits,
      so the mainstream scenes (see scenesFor) lead instead */
@@ -1771,7 +1774,7 @@ async function applyReading(j, st, o = {}) {
   for (const l of (tr.notLanguages || []).map(iso).filter(l => Cat.LANG_NAMES[l])) if (!(f.notLangs || []).includes(l)) f.notLangs = [...(f.notLangs || []), l];
   f.notLangs = (f.notLangs || []).filter(l => !(f.langs || []).includes(l));
   if (tr.explicit === "clean" || tr.explicit === "explicit") f.explicit = tr.explicit;
-  if (tr.crowd || /\b(wedding|boda|road ?trip|karaoke|sing-?along|family|familia|graduation|graduaci[oó]n|quincea[nñ]era|bbq|barbecue|carne asada|reunion|reuni[oó]n)\b/i.test(txt)) f.crowd = true;
+  if (tr.crowd || CROWD.test(txt)) f.crowd = true;
   if (/\b(instrumental(es)?|no vocals?|without vocals|no singing|sin (letra|voz|vocales|cantar)|no lyrics|without lyrics)\b/i.test(txt)) f.instrumental = true;
   if (tr.versions) f.versions = true; if (tr.avoidHits) { f.avoidHits = true; f.preferHits = false; }
   if (tr.gems || /\b(hidden gems?|underground|deep cuts?|lesser[- ]known|obscure|under the radar|joyitas?|poco conocid[oa]s?)\b/i.test(txt)) { f.gems = true; f.avoidHits = true; f.preferHits = false; } if (tr.preferHits && !f.avoidHits) f.preferHits = true;
@@ -1780,5 +1783,7 @@ async function applyReading(j, st, o = {}) {
 
 const API = { allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
+/* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
+if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY);
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
