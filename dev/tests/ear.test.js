@@ -40,6 +40,8 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("artist read as reggaetón, the song doesn't sound like it: absent, from the recording's sound; kept", a.state === "absent" && a.source === "recording-audio" && a.prior === "present" && !E.exclusionOut(a), a);
   const b = ev(993002, { present: true, audio: true });
   ok("artist read as Latin trap, the song sounds like reggaetón: conflict from the sound; out", b.state === "conflict" && b.source === "recording-audio" && E.exclusionOut(b), b);
+  const d = ev(993001, { present: false, audio: true, via: "artist" });
+  ok("no preview anywhere, the artist's other songs don't sound like it: absent, from the artist's sound (not the recording); kept", d.state === "absent" && d.source === "artist-audio" && !E.exclusionOut(d), d);
   const c = ev(993001);
   ok("not heard: the artist's reading still decides (out)", c.state === "indeterminate" && E.exclusionOut(c), c);
 
@@ -76,5 +78,19 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     const v6 = await E.earListen([{ id: "dz:777001", prev: null }, { id: "dz:777002", prev: "trap" }], S(["reggaeton"]), T6, s1, B6);
     ok("a song heard before keeps its verdict: no preview needed, no budget spent, no second listen", JSON.stringify(v6) === '["present","clear"]' && n === 2 && T6.get().counts["ear: known"] === 2, [v6, n, T6.get().counts]);
     ok("a verdict is kept per ruled-out style", JSON.stringify(await E.earListen([{ id: "dz:777001", prev: null }], S(["trap"]), E.runTrace(null, "test"), s1, { n: 0 })) === "[null]"); }
+  /* more ways to hear a song with no Deezer preview: Apple's preview of the same song, then the artist's other songs */
+  { const heardU = []; const s3 = { fromUrl: async u => { heardU.push(u); return /^r/.test(u) ? REG : TRP; } };
+    const more = { apple: async (t, a) => (t === "On Apple" ? "r-apple" : null), tops: async aid => (aid === 501 ? [{ id: "x", prev: "r-a1" }, { id: "y", prev: "r-a2" }, { id: "z", prev: "t-a3" }] : aid === 502 ? [{ id: "x", prev: "t-b1" }, { id: "y", prev: "r-b2" }] : [{ id: "x", prev: "r-c1" }]) };
+    const T7 = E.runTrace(null, "test"), B7 = { n: 20 };
+    const v7 = await E.earListen([{ id: "s1", t: "On Apple", a: "A", aid: 500 }, { id: "s2", t: "Nowhere", a: "B", aid: 501 }, { id: "s3", t: "Nowhere", a: "C", aid: 502 }, { id: "s4", t: "Nowhere", a: "D", aid: 503 }],
+      S(["reggaeton"]), T7, s3, B7, more);
+    ok("no Deezer preview: Apple's preview is heard", v7[0] === "present" && heardU.includes("r-apple"), [v7, heardU]);
+    ok("no preview anywhere: most of the artist's other songs sound like reggaetón → present", v7[1] === "present", v7);
+    ok("…half or fewer → clear", v7[2] === "clear", v7);
+    ok("…fewer than two of the artist's songs heard → not heard (the artist reading decides)", v7[3] === null, v7);
+    ok("where each verdict came from is kept", JSON.stringify(v7.via) === JSON.stringify(["apple", "artist", "artist", null]), v7.via);
+    ok("every listen spends the budget (1 Apple + 3 + 2 + 1)", B7.n === 20 - 7, B7.n);
+    const n0 = heardU.length; await E.earListen([{ id: "s5", t: "Nowhere", a: "B", aid: 501 }], S(["reggaeton"]), E.runTrace(null, "test"), s3, B7, more);
+    ok("an artist's sound is heard once per session", heardU.length === n0, heardU.length - n0); }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

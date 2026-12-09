@@ -974,7 +974,7 @@ function styleOkAt(t, S) { const sf = styleFit((t.aid || [])[0], S); if (sf.no) 
 function styleEvidence(t, S, rec) {
   if (!(S.notS || []).length) return null;
   const sf = styleFit((t.aid || [])[0], S), prior = sf.no ? "present" : sf.known || sf.clear ? "absent" : null, r = rec && rec.get && rec.get(t.id);
-  if (r && r.audio) return { state: r.present ? (prior === "absent" ? "conflict" : "present") : "absent", source: "recording-audio", prior };
+  if (r && r.audio) return { state: r.present ? (prior === "absent" ? "conflict" : "present") : "absent", source: r.via === "artist" ? "artist-audio" : "recording-audio", prior };
   if (r && r.present) return { state: prior === "absent" ? "conflict" : "present", source: "recording-tags", prior };
   if (prior) return { state: "indeterminate", source: "artist-prior", prior };
   /* the song's own tags were read and don't name the style: looked at, but silence isn't absence */
@@ -1009,6 +1009,7 @@ function styleRelation(id, S) {
    them. Heard: the sound decides, both ways (a Latin trap song by an artist who also makes reggaetón gets in; a reggaetón song by
    a pop artist doesn't). Not heard (no preview, failed, over budget): the artist's reading decides, as before. */
 const EAR_STYLES = ["reggaeton"];
+const EAR_MORE = true; /* Apple previews and the artist's other songs for songs with no Deezer preview (see earListen) */
 const earDecides = S => { const n = S.notS || []; return !!n.length && n.every(x => EAR_STYLES.some(v => tagSim(x, v) >= .9)); };
 /* the rule: the ruled-out style is the song's top style, at a score of at least 0.25. An earlier rule
    (any of the top 3 at relative weight >= .6) caught a little more reggaetón but flagged about a third of bachata, dancehall and
@@ -1022,9 +1023,21 @@ const earVerdict = (top, S) => (top && top.length ? (topFlag(top, S) ? "present"
 /* verdicts heard this session, by ruled-out style and song: other parts of a run and later runs reuse them (a song heard as
    reggaetón can't get in later just because it goes unheard there) */
 const EARV = new Map();
-async function earListen(songs, S, TR, snd, budget) {
-  const t0 = Date.now(), out = songs.map(() => null), add = k => TR.add("ear: " + k), key = t => [...(S.notS || [])].map(skey).sort().join("+") + "|" + t.id;
-  songs.forEach((t, i) => { const v = t.id != null && EARV.get(key(t)); if (v) { out[i] = v; add("known"); } });
+/* A song with no Deezer preview (more, when given): Apple's preview of the same song; failing that, the artist's own sound, from up
+   to 3 of their top songs, reggaetón when most of those heard say so (at least 2 heard). Kept per artist for the session. */
+const EARA = new Map(), EARVIA = new Map();
+function artistEar(aid, k, S, snd, budget, more) {
+  const ak = k + "|a" + aid; if (EARA.has(ak)) return EARA.get(ak);
+  const p = (async () => { const tops = await Promise.resolve(more.tops(aid)).catch(() => []), vs = [];
+    for (const s of (tops || []).filter(s => s && s.prev).slice(0, 3)) { if (budget.n <= 0 || (budget.stop && budget.stop())) break; budget.n--;
+      try { const v = earVerdict(await snd.fromUrl(s.prev, 8), S); if (v) vs.push(v); } catch {} }
+    return vs.length >= 2 ? (vs.filter(v => v === "present").length > vs.length / 2 ? "present" : "clear") : null; })();
+  EARA.set(ak, p); return p;
+}
+async function earListen(songs, S, TR, snd, budget, more) {
+  const t0 = Date.now(), out = songs.map(() => null), add = k => TR.add("ear: " + k), sk = [...(S.notS || [])].map(skey).sort().join("+"), key = t => sk + "|" + t.id;
+  out.via = songs.map(() => null);
+  songs.forEach((t, i) => { const v = t.id != null && EARV.get(key(t)); if (v) { out[i] = v; out.via[i] = EARVIA.get(key(t)) || "song"; add("known"); } });
   if (out.every(Boolean)) return out;
   if (!snd || !snd.fromUrl || budget.dead) { add("no model"); return out; }
   /* a model that can't load (offline, blocked) is tried once per run, not once per song */
@@ -1032,9 +1045,13 @@ async function earListen(songs, S, TR, snd, budget) {
   const order = songs.map((t, i) => i).filter(i => !out[i]).sort((a, b) => !!songs[a].rescue - !!songs[b].rescue);
   for (const i of order) { const t = songs[i];
     if (budget.stop && budget.stop()) break;
-    if (!t.prev) { add("no preview"); continue; }
-    if (budget.n <= 0 || (t.rescue && !(budget.rescue > 0))) { add(t.rescue ? "rescue over budget" : "over budget"); continue; } budget.n--; if (t.rescue) budget.rescue--;
-    try { out[i] = earVerdict(await snd.fromUrl(t.prev, 8), S); add(out[i] ? "heard" : "failed"); if (out[i] && t.id != null) EARV.set(key(t), out[i]); } catch { add("failed"); } }
+    if (budget.n <= 0 || (t.rescue && !(budget.rescue > 0))) { add(t.rescue ? "rescue over budget" : "over budget"); continue; }
+    let url = t.prev, via = "song";
+    if (!url && more && more.apple && t.t) { try { url = await more.apple(t.t, t.a); } catch {} if (url) via = "apple"; }
+    if (!url) { const v = more && more.tops && t.aid != null ? await artistEar(t.aid, sk, S, snd, budget, more) : null;
+      if (v) { out[i] = v; out.via[i] = "artist"; add("heard the artist's other songs"); if (t.id != null) { EARV.set(key(t), v); EARVIA.set(key(t), "artist"); } } else add("no preview"); continue; }
+    budget.n--; if (t.rescue) budget.rescue--;
+    try { out[i] = earVerdict(await snd.fromUrl(url, 8), S); if (out[i]) out.via[i] = via; add(out[i] ? (via === "apple" ? "heard on Apple" : "heard") : "failed"); if (out[i] && t.id != null) { EARV.set(key(t), out[i]); EARVIA.set(key(t), via); } } catch { add("failed"); } }
   TR.add("ear ms", Date.now() - t0); return out;
 }
 /* Shadow mode (audit PR 4): for a ruled-out style the sound doesn't decide yet (earDecides), the song's own audio reading by the same
@@ -1140,7 +1157,7 @@ async function blendParts(ctx, opt, parts) {
     Object.assign({}, opt, { target: k, part: w.label, trace, ear, onProgress: m => { if (!found) say(m.startsWith("Finding songs") ? m.replace(/\d+\/\d+/, `0/${target}`) : m); },
       onBatch: async l => { const r = await opt.onBatch(l); found += r.added; got[i] += r.added; say(`Finding songs… ${found}/${target} found`); return r; } }))
     .then(r => { checked += (r && r.checked) || 0; if (r && r.reading) readings[i] = r.reading;
-      if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, sound: 0, artist: 0, none: 0, tags: 0 }; for (const k of ["sound", "artist", "none", "tags"]) c[k] += r.styleCheck[k] || 0; } }, e => { errs.push(e); });
+      if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, sound: 0, artistSound: 0, artist: 0, none: 0, tags: 0 }; for (const k of ["sound", "artistSound", "artist", "none", "tags"]) c[k] += r.styleCheck[k] || 0; } }, e => { errs.push(e); });
   const readings = parts.map(() => null);
   await Promise.all(parts.map((w, i) => run(w, i, share[i])));
   /* a part that couldn't fill its share leaves the room to the parts that could */
@@ -1162,7 +1179,7 @@ async function classicRun(ctx, opt) {
   const TR = opt.trace || runTrace(ctx.latest && ctx.latest() ? ctx.latest().id : null, opt.traceKind);
   /* a ruled-out style ("trap, no reggaetón"): how each added song was checked against it. On the song's own listener tags; only on what's
      known about its artist (its tags, the scene map, or the sound of one of its songs); or not at all. Songs found to be that style aren't added */
-  const SE = { sound: 0, artist: 0, none: 0, tags: 0 }, recEv = new Map();
+  const SE = { sound: 0, artistSound: 0, artist: 0, none: 0, tags: 0 }, recEv = new Map();
   /* shadow mode (off unless asked): songs added and songs left out by the artist reading, listened to after each batch is saved */
   const SH = shadowOn(opt) ? { out: [], q: Promise.resolve(), budget: { n: 12, stop } } : null;
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
@@ -1431,8 +1448,8 @@ async function classicRun(ctx, opt) {
       const why = dw ? [x.why ? x.why.replace(/\.?$/, ".") : "", dw].filter(Boolean).join(" ") : [x.why, v].filter(Boolean).join(", ") || null;
       return { t: x.t, why: (evOf(x.t) || {}).state === "not-checked" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked + "." : why }; })); /* a pick with no reason used to read "null" */
     TR.add("held back after passing: not saved", keep.length - (r.added || 0));
-    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "recording-audio" && ev.state === "absent" ? "sound" : ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : ev.state === "indeterminate" ? "tags" : null; if (k) SE[k]++;
-      TR.add("ruled-out style: " + (k === "sound" ? "cleared by how the song itself sounds" : k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : k === "tags" ? "cleared only because its own tags don't name it" : ev.state)); } } });
+    keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "recording-audio" && ev.state === "absent" ? "sound" : ev.source === "artist-audio" && ev.state === "absent" ? "artistSound" : ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : ev.state === "indeterminate" ? "tags" : null; if (k) SE[k]++;
+      TR.add("ruled-out style: " + (k === "sound" ? "cleared by how the song itself sounds" : k === "artistSound" ? "cleared by how the artist's other songs sound" : k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : k === "tags" ? "cleared only because its own tags don't name it" : ev.state)); } } });
     /* named styles (audit R1, measured only): did each added song's artist get in as the style itself or by a related one? */
     if (S.strict && (S.want || []).length) for (const x of keep) { if (!(r.addedIds && r.addedIds.includes(x.t.id))) continue; const rl = styleRelation((x.t.aid || [])[0], S); if (!rl) continue;
       TR.add("named style: " + (rl.kind === "member" ? "the style itself" : rl.kind === "relation" ? "a related style only" : rl.kind === "unknown" ? "artist's style unknown" : "neither"));
@@ -1495,15 +1512,17 @@ async function classicRun(ctx, opt) {
         if (no) recEv.set(picks[i].t0.id, { present: true }); else if (RT.exclude) recEv.set(picks[i].t0.id, { present: false, silent: true });
         if (no || off) offTag.set(i, no ? "song tagged as the ruled-out style" : "song's tags off-style"); } } catch {} })() : null;
     /* the song's own sound, when it decides: heard alongside the details and tags below */
-    const earCheck = EAR && picks.length ? earListen(picks.map(p => ({ id: p.t0.id, prev: p.t0.prev, rescue: !!p.ear })), S, TR, G.Sound, EAR) : null;
+    const earCheck = EAR && picks.length ? earListen(picks.map(p => ({ id: p.t0.id, prev: p.t0.prev, t: p.t0.t, a: p.t0.a, aid: (p.t0.aid || [])[0], rescue: !!p.ear })), S, TR, G.Sound, EAR,
+      EAR_MORE ? { apple: async (t, a) => { const x = await Cat.ITunes.find(t, a); return (x && x.prev) || null; }, tops: aid => Deezer.top(aid, 6) } : null) : null;
     const full = await Promise.all(picks.map(p => (p.t0.full && p.t0.y ? Promise.resolve(p.t0) : Deezer.track(p.t0.dz).then(t => (t ? Object.assign(t, { _why: p.t0._why, _trust: p.t0._trust, _lead: p.t0._lead }) : null)).catch(() => { fails++; return null; }))));
     await tagCheck; const heard = earCheck ? await earCheck : null;
     full.forEach((t, k) => {
       if (!t) { TR.add("before checks: details unavailable"); return; } checked++; if (offTag.has(k)) { TR.add("before checks: " + offTag.get(k)); return; }
       const ev = heard && heard[k];
-      if (ev === "present") { recEv.set(t.id, { present: true, audio: true }); TR.add("before checks: song sounds like the ruled-out style"); return; }
+      const via = heard && heard.via ? heard.via[k] : null;
+      if (ev === "present") { recEv.set(t.id, { present: true, audio: true, via }); TR.add(via === "artist" ? "before checks: the artist's other songs sound like the ruled-out style" : "before checks: song sounds like the ruled-out style"); return; }
       if (picks[k].ear && ev !== "clear") { TR.add("before checks: artist of the ruled-out style, song not heard"); return; } /* not heard: the artist's reading decides */
-      if (ev === "clear") recEv.set(t.id, { present: false, audio: true });
+      if (ev === "clear") recEv.set(t.id, { present: false, audio: true, via });
       /* dated after the era by an artist active in it: maybe a reissue, so the year is checked later instead of here */
       const aa = ART.get((t.aid || [])[0]) || {}, by = aa.by ? aa.by + (aa.type === "Person" ? 20 : 0) : null, maybeReissue = P.R.era && t.y > P.R.era[1] && by && by <= P.R.era[1];
       const nope = eligible(Object.assign({}, t, { lang: null }, maybeReissue ? { y: null } : {}), P.R, ctx.getTrack); if (nope) { TR.add("before checks: " + nope); return; }
