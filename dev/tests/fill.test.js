@@ -87,6 +87,14 @@ ok("after a direction change, the fill's cut keeps the songs that fit it now (10
   const got = [take(s1("Song A", "Artist 9")), take(s1("Song B", "Artist 9")), take(s1("Song C", "Artist 8")), take(s1("Song C", "Artist 8")), take(s1("Song D", "Artist 8")), take(s1("Song E", "Artist 8"))];
   ok("one more song by an artist already near the limit, the same recording never twice, at most two per artist in one fill", got.join() === "true,false,true,false,true,false", got); }
 
+/* Identity, as it stands (audit R7): the per-artist limit goes by the artist's name, not the catalog ID. Two catalog profiles with one
+   name share a limit. That is deliberate for now: the catalogs often hold several profiles for one artist, and limiting by ID would let
+   one artist fill a list through its duplicates. The cost is that two different artists with the same name also share a limit.
+   This test records the trade-off; if it fails, the limit changed what it counts and the change needs its own decision. */
+{ const take = E.fillTaker(new Map(), 9), s2 = (t, a, aid) => ({ id: "y" + Math.random(), t, a, aid: [aid] });
+  const got = [take(s2("Song F", "Artist 7", 101)), take(s2("Song G", "Artist 7", 202)), take(s2("Song H", "Artist 7", 303)), take(s2("Song I", "Artist 6", 404))];
+  ok("the per-artist limit counts one name once, whatever catalog profile each song came from (two profiles, one limit)", got.join() === "true,true,false,true", got); }
+
 /* the same terms as a recommendation run: requestFit gives one answer for both */
 const q = E.requestFit(farther, profile(loud), 2.2);
 ok("the run and the fill share one measure of closeness", q && typeof q.ssB === "number" && q.okReq === true && q.ss != null, q);
