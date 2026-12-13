@@ -488,11 +488,22 @@ const DIR_TRAITS = [
   { k: "exp", w: .05, tol: .4, hi: "explicit", lo: "clean", more: "explicit", less: "clean", get: t => { const x = xp(t); return x ? (x === "explicit" ? 1 : 0) : null; } }
 ];
 /* anchors: [{ t, w }] (starting songs weigh more than approvals) → the shared direction: one entry per trait the anchors can be measured on */
+/* A trait's range from weighted values (register O07 §8.2): the gaps between neighbouring values count in full once the values below
+   (above) them hold RANGE_Q of the weight, and in proportion before that. So a starting song with a negligible weight barely stretches
+   the range (its effect goes to nothing with its weight, where [min, max] jumped to include it), and up to 1/RANGE_Q songs of equal
+   weight keep [min, max] exactly. */
+const RANGE_Q = .05;
+function softRange(vals) {
+  const v = vals.slice().sort((a, b) => a[0] - b[0]), W = v.reduce((u, x) => u + x[1], 0) || 1; let lo = v[0][0], hi = v[v.length - 1][0], c = 0;
+  for (let i = 0; i < v.length - 1; i++) { c += v[i][1] / W; lo += (v[i + 1][0] - v[i][0]) * Math.max(0, Math.min(1, 1 - c / RANGE_Q)); }
+  c = 0; for (let i = v.length - 1; i > 0; i--) { c += v[i][1] / W; hi -= (v[i][0] - v[i - 1][0]) * Math.max(0, Math.min(1, 1 - c / RANGE_Q)); }
+  return lo <= hi ? [lo, hi] : [(lo + hi) / 2, (lo + hi) / 2];
+}
 function directionOf(anchors) {
   const tw = anchors.reduce((u, a) => u + a.w, 0) || 1, D = [];
   for (const tr of DIR_TRAITS) { const vals = []; for (const a of anchors) { const x = tr.get(a.t); if (x != null && !isNaN(x)) vals.push([x, a.w]); } if (!vals.length) continue;
-    const kw = vals.reduce((u, v) => u + v[1], 0); let mu = vals.reduce((u, [x, w]) => u + x * w, 0) / kw, lo = Math.min(...vals.map(v => v[0])), hi = Math.max(...vals.map(v => v[0]));
-    if (tr.circ) { const [a, span] = arcOf(vals.map(v => v[0])); lo = a; hi = a + span; mu = (((vals.reduce((u, [x, w]) => u + (((x - a) % 1) + 1) % 1 * w, 0) / kw + a) % 1) + 1) % 1; }
+    const kw = vals.reduce((u, v) => u + v[1], 0); let mu = vals.reduce((u, [x, w]) => u + x * w, 0) / kw, [lo, hi] = softRange(vals);
+    if (tr.circ) { const [a] = arcOf(vals.map(v => v[0])), rel = vals.map(([x, w]) => [(((x - a) % 1) + 1) % 1, w]), [l2, h2] = softRange(rel); lo = a + l2; hi = a + h2; mu = (((rel.reduce((u, [x, w]) => u + x * w, 0) / kw + a) % 1) + 1) % 1; }
     const agree = vals.length === 1 ? .5 : Math.max(0, 1 - (hi - lo) / (2 * tr.tol + .15));
     const d = { tr, mu, lo, hi, cov: kw / tw, agree, n: vals.length }; d.dist = salient(d, mu) || (tr.k === "bpm" ? false : tr.k === "m" ? false : mu >= .66 || mu <= .33);
     /* what sets the starting songs apart (a theme they're about, a tone, an energy level at either end) weighs most; a theme they're all

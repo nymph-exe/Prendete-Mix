@@ -34,4 +34,16 @@ const fit = (bpms, b) => { const D = E.directionOf(bpms.map(x => ({ t: { f: { bp
   ok("English asked, Mexican artist: to be checked before looking; after looking with only that clue, not admitted", before === "check" && after === "no", [before, after]);
   ok("…while lyrics actually read in Spanish still rule it out", E.langVerdict(Object.assign({}, t, { lang: { src: "lyrics", main: "es", langs: ["es"] } }), R) === "no", null); }
 
+/* register O07 §8.2: a trait's range from weighted values. A starting song with a negligible weight used to stretch the range to itself
+   (the fit of a candidate far from the others jumped); now its effect goes to nothing with its weight. Equal weights keep [min, max]. */
+{ const T = e => ({ f: { e } }), fitE = (A, x) => (E.dirFit(T(x), E.directionOf(A)) || {}).fit, two = [{ t: T(.82), w: 1 }, { t: T(.85), w: 1 }];
+  const f0 = fitE(two, .32), f1 = fitE(two.concat([{ t: T(.10), w: .001 }]), .32);
+  ok("a starting song at weight .001 barely moves the fit (.82 and .85, candidate .32)", Math.abs(f1 - f0) < .01, [f0, f1]);
+  const lo = w => E.directionOf(two.concat([{ t: T(.10), w }])).find(d => d.tr.k === "e").lo, ws = [0, .001, .01, .05, .1, .2, 1].map(lo);
+  ok("…and the range widens smoothly with its weight, reaching it once it holds 5% of the weight", ws.every((x, i) => !i || x <= ws[i - 1] + 1e-9) && Math.abs(ws[1] - .82) < .02 && Math.abs(ws[6] - .10) < 1e-9, ws);
+  const D3 = E.directionOf([.2, .5, .9].map(x => ({ t: T(x), w: 1 }))).find(d => d.tr.k === "e");
+  ok("three starting songs of equal weight keep the full range", D3.lo === .2 && D3.hi === .9, [D3.lo, D3.hi]);
+  const Db = E.directionOf([{ t: { f: { bpm: 172 } }, w: 1 }, { t: { f: { bpm: 176 } }, w: 1 }, { t: { f: { bpm: 90 } }, w: .001 }]).find(d => d.tr.k === "bpm");
+  ok("tempo too (along the circle): a negligible 90 bpm next to 172 and 176 barely stretches the range", Db.hi - Db.lo < .05, [Db.lo, Db.hi]); }
+
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
