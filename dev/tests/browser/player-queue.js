@@ -22,12 +22,20 @@ const { launch, URL: B } = require("./lib.js");
     document.querySelector("button[aria-label='Select songs']").click(); await wait(100);
     const ck = document.querySelector(`.row[data-k="${tr[3].id}"] .ckb`); if (ck) ck.click(); await wait(100);
     const bb = [...document.querySelectorAll(".batch button")].find(b => /^Skip 1$/.test(b.textContent)); res.batchSkip = !!bb; if (bb) { bb.click(); await wait(300); }
-    res.batchSkipped = !S.pls.get(pl.id).rels[tr[3].id]; res.ids = tr.map(t => t.id); return res; });
+    res.batchSkipped = !S.pls.get(pl.id).rels[tr[3].id];
+    /* paused on a song that then leaves the list: Play starts the next one still in it (review, 13 Dec) */
+    const tr2 = Array.from({ length: 3 }, (_, i) => ({ id: "dz:" + (990100 + i), t: "Song " + (11 + i), a: "Artist " + (11 + i), dur: 200, lang: { src: "title", main: "en", langs: ["en"] } }));
+    tr2.forEach(t => S.tmp.set(t.id, t)); await mutate(pl.id, p => Core.appendCandidates(p, tr2, { batchId: "b2" }, getTrack), { tracks: () => tr2 }); await wait(200);
+    Q["rec:" + pl.id] = tr2.map(t => t.id); togglePlay(tr2[0], "rec:" + pl.id, pl.id); await wait(100); A.pause(); await wait(50);
+    await mutate(pl.id, p => Core.skip(p, [tr2[0].id])); await wait(150); res.pausedMoved = P.k; res.stillPaused = A.paused;
+    $("#pplay").click(); await wait(150); res.playedAfter = P.k; res.playingAfter = !A.paused;
+    res.ids = tr.map(t => t.id); res.ids2 = tr2.map(t => t.id); return res; });
   const id = i => r.ids[i - 1];
   say("next skips a song that was skipped from the list", r.first === id(1) && r.afterNext === id(3), r);
   say("skipping the song that's playing moves the player to the next one still waiting", r.afterSkipPlaying === id(4), r);
   say("previous doesn't go back to skipped songs", r.afterPrev === id(1), r);
   say("list rows have a Skip button that skips with no record", r.rowSkip && r.rowSkipped, r);
+  say("paused on a song that leaves the list: the player moves to the next one, and Play plays that one", r.pausedMoved === r.ids2[1] && r.stillPaused && r.playedAfter === r.ids2[1] && r.playingAfter, r);
   say("the selection bar has Skip", r.batchSkip && r.batchSkipped, r);
   out.push(errs.length ? "  errors: " + errs.slice(0, 3).join(" | ") : "  no page errors"); await browser.close(); console.log(out.join("\n"));
 })();

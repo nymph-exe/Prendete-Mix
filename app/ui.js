@@ -330,7 +330,7 @@ async function sampleUrl(t) {
   if (t.prev) return t.prev;
   const r = await Catalog.resolve(t.t, t.a); if (r) { t.prev = r.prev; t.prevAt = Date.now(); if (r.dz && !t.dz) t.dz = r.dz; if (!t.cov) t.cov = r.cov; } return r && r.prev;
 }
-function togglePlay(t, q, ctx) { if (P.k === t.id && !P.loading) { if (A.paused) A.play().catch(playErr); else A.pause(); return; } P.q = (Q[q] || [t.id]).slice(); P.i = Math.max(0, P.q.indexOf(t.id)); if (P.q[P.i] !== t.id) { P.q = [t.id]; P.i = 0; } P.ctx = ctx || null; P.qk = q || null; P.scope = scopeOf(S.route); start(); }
+function togglePlay(t, q, ctx) { if (P.k === t.id && !P.loading) { resume(); return; } P.cue = false; P.q = (Q[q] || [t.id]).slice(); P.i = Math.max(0, P.q.indexOf(t.id)); if (P.q[P.i] !== t.id) { P.q = [t.id]; P.i = 0; } P.ctx = ctx || null; P.qk = q || null; P.scope = scopeOf(S.route); start(); }
 /* playing, or about to: a recommendation card that changes while its sample plays hands the sample to the new card */
 const playing = () => !!P.k && (P.loading || !A.paused);
 function start() {
@@ -350,7 +350,13 @@ function stillIn(id) { const m = /^(rec|pl|rj):(.+)$/.exec(P.qk || ""); if (!m) 
 function next() { let j = P.i + 1; while (j < P.q.length && !stillIn(P.q[j])) j++; if (j < P.q.length) { P.i = j; start(); cardFollows(); } else { A.pause(); toast("End of this list."); } }
 function prev() { if (A.currentTime > 3 && stillIn(P.k)) { A.currentTime = 0; return; } let j = P.i - 1; while (j >= 0 && !stillIn(P.q[j])) j--; if (j < 0) { A.currentTime = 0; return; } P.i = j; start(); cardFollows(); }
 /* after a song leaves the list being played (Skip, Remove, a new round): playing it moves on to the next one still there, or stops */
-function syncPlayer() { if (!P.k || stillIn(P.k)) return; if (playing()) { let j = P.i + 1; while (j < P.q.length && !stillIn(P.q[j])) j++; if (j < P.q.length) { P.i = j; start(); cardFollows(); } else A.pause(); } }
+function syncPlayer() { if (!P.k || stillIn(P.k)) return; let j = P.i + 1; while (j < P.q.length && !stillIn(P.q[j])) j++;
+  if (playing()) { if (j < P.q.length) { P.i = j; start(); cardFollows(); } else A.pause(); return; }
+  /* paused on a song that has since left the list: Play starts the next one still in it, not the one that left (review, 13 Dec) */
+  if (j < P.q.length) { P.i = j; P.k = P.q[j]; P.cue = true; const t = getTrack(P.k); if (t) { showPlayer(); media(t); } markRows(); cardFollows(); }
+  else { P.k = null; P.cue = false; try { A.removeAttribute("src"); A.load(); } catch {} $("#player").hidden = true; markRows(); } }
+/* Play from the player: a song queued while paused starts from its own sample */
+function resume() { if (P.cue) { P.cue = false; start(); return; } if (A.paused) A.play().catch(playErr); else A.pause(); }
 A.addEventListener("ended", () => { if (P.loading) return; A.currentTime = 0; A.play().catch(() => markRows()); }); /* in case a browser ignores loop */
 A.addEventListener("error", () => { if (P.loading || !A.src || A.src.startsWith("data:")) return; const t = getTrack(P.k); if (t && t.dz && P.retried !== t.id) { P.retried = t.id; t.prevAt = 0; start(); return; } toast("This sample couldn't load."); markRows(); updatePlayBtns(); });
 A.addEventListener("play", () => { markRows(); updatePlayBtns(); }); A.addEventListener("pause", () => { markRows(); updatePlayBtns(); });
@@ -360,7 +366,7 @@ function markRows() { $$(".row.cur,.rcard.cur").forEach(r => r.classList.remove(
 function showPlayer() { const t = getTrack(P.k); if (!t) return; $("#player").hidden = false; $("#pcov").replaceChildren(h("div", { class: "cov" }, coverEl(t))); $("#pt").textContent = t.t; $("#pm").textContent = artistsOf(t.a); updatePlayBtns(); if (!$("#npw").hidden) renderNp(); }
 function updatePlayBtns() { const paused = A.paused || P.loading; for (const id of ["#pplay", "#nplay"]) { const b = $(id); b.innerHTML = I(paused ? "play" : "pause"); b.setAttribute("aria-label", paused ? "Play" : "Pause"); } }
 function media(t) { if (!("mediaSession" in navigator)) return; try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.t, artist: artistsOf(t.a), album: t.al || "MIXER", artwork: https(t.cov) && !/^data:/.test(t.cov) ? [{ src: t.cov, sizes: "250x250" }] : [] });
-  navigator.mediaSession.setActionHandler("play", () => A.play().catch(playErr)); navigator.mediaSession.setActionHandler("pause", () => A.pause()); navigator.mediaSession.setActionHandler("nexttrack", next); navigator.mediaSession.setActionHandler("previoustrack", prev); } catch {} }
+  navigator.mediaSession.setActionHandler("play", () => (P.cue ? resume() : A.play().catch(playErr))); navigator.mediaSession.setActionHandler("pause", () => A.pause()); navigator.mediaSession.setActionHandler("nexttrack", next); navigator.mediaSession.setActionHandler("previoustrack", prev); } catch {} }
 let npLast = null;
 function openNp() { npLast = document.activeElement; renderNp(); $("#npw").hidden = false; $("#npw .x").focus(); }
 function closeNp() { $("#npw").hidden = true; if (npLast && npLast.focus) npLast.focus(); }
@@ -374,8 +380,8 @@ function renderNp() {
   updatePlayBtns(); const d = A.duration || 30; $("#seek").max = d; $("#seek").value = A.currentTime || 0; $("#tcur").textContent = fmt(A.currentTime); $("#tdur").textContent = fmt(d);
 }
 function initPlayer() {
-  $("#pplay").onclick = () => { if (A.paused) A.play().catch(playErr); else A.pause(); }; $("#pnext").innerHTML = I("next"); $("#pnext").onclick = next;
+  $("#pplay").onclick = resume; $("#pnext").innerHTML = I("next"); $("#pnext").onclick = next;
   $("#popen").onclick = openNp; $("#npw .x").innerHTML = I("x"); $("#npw").addEventListener("click", e => { if (e.target.closest("[data-close]")) closeNp(); });
-  $("#nprev").innerHTML = I("prev"); $("#nnext").innerHTML = I("next"); $("#nprev").onclick = prev; $("#nnext").onclick = next; $("#nplay").onclick = () => { if (A.paused) A.play().catch(playErr); else A.pause(); };
+  $("#nprev").innerHTML = I("prev"); $("#nnext").innerHTML = I("next"); $("#nprev").onclick = prev; $("#nnext").onclick = next; $("#nplay").onclick = resume;
   $("#seek").addEventListener("input", e => { seeking = true; $("#tcur").textContent = fmt(+e.target.value); }); $("#seek").addEventListener("change", e => { A.currentTime = +e.target.value; seeking = false; });
 }
