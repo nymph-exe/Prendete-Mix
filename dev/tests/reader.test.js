@@ -102,4 +102,23 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
   eq("a name typed capitalized can hold a word MIXER knows (like Green Day, Clean Bandit); a phrase it reads whole can't (like Old School)",
     [R.read("punk like Green Day").referenceArtists, R.read("like Clean Bandit").referenceArtists, R.read("something like Old School").referenceArtists], [["Green Day"], ["Clean Bandit"], []]);
   eq("a list that ends \"and more\" or \"or similar\" ends there", [names("Ryan Castro, Blessd y Mas"), names("Adele, Sam Smith and Stuff Like That"), names("Drake, Future or Similar")], [["Ryan Castro", "Blessd"], ["Adele", "Sam Smith"], ["Drake", "Future"]]); }
+// A fourth blind set (fresh author, 13 Dec 2026), after its one scoring: the causes, each as a mechanism
+{ const tr = t => R.read(t).traits, ex = t => R.read(t).excludeArtists, refs = t => R.read(t).referenceArtists;
+  eq("Portuguese and French \"no\": sem rap, pas de drill, mais pas de rap, sans paroles (instrumental)", [tr("músicas relaxantes pra dormir, MPB, sem rap").notStyles, tr("du rap français chill pour réviser, pas de drill").notStyles, tr("Stromae pour danser mais pas de rap").notStyles, !!tr("playlist pour courir, électro et house, sans paroles").instrumental], [["rap"], ["drill"], ["rap"], true]);
+  eq("…and their languages and moods: chansons françaises, pas de chansons en anglais, pour courir, pra treinar, une soirée",
+    [tr("chansons françaises romantiques").languages, tr("musique pour une soirée, pas de chansons en anglais").notLanguages, tr("playlist pour courir").moods, tr("funk pra treinar").moods, tr("musique pour une soirée").moods], [["fr"], ["en"], ["Workout"], ["Workout"], ["Party"]]);
+  eq("decades joined or written out: los 80 y 90, los 60 y 70, anos 90, années 80, los dosmiles, del 2024 pa' acá, de los 2000:",
+    ["rock en español de los 80 y 90", "música de los 60 y 70", "pagode dos anos 90", "années 80", "música de los dosmiles", "del 2024 pa' acá", "pop de los 2000: Shakira"].map(t => tr(t).era),
+    [[1980, 1999], [1960, 1979], [1990, 1999], [1980, 1989], [2000, 2009], [2024, new Date().getFullYear()], [2000, 2009]]);
+  eq("\"a little drill is fine\": some of it, neither the focus nor ruled out", [tr("gym hype mix, mostly trap, a little drill is fine").keywords, tr("gym hype mix, mostly trap, a little drill is fine").notStyles], [["trap"], undefined]);
+  eq("no uk drill rules out uk drill, not drill", tr("brooklyn drill, not uk drill").notStyles, ["uk drill"]);
+  eq("no Drake songs excludes Drake; nada de canciones de Bad Bunny excludes Bad Bunny", [ex("no Drake songs"), ex("nada de canciones de Bad Bunny"), ex("nada de Bad Bunny que ya me tiene harto")], [["Drake"], ["Bad Bunny"], ["Bad Bunny"]]);
+  eq("names with a period or an exclamation mark: Dr. Dre, Panic! at the Disco, St. Vincent", [refs("with Eminem, Dr. Dre"), refs("like My Chemical Romance, Panic! at the Disco"), R.read("St. Vincent and Bon Iver").maybeArtists.map(c => c.name)],
+    [["Eminem", "Dr. Dre"], ["My Chemical Romance", "Panic! at the Disco"], ["St. Vincent", "Bon Iver"]]);
+  eq("a capitalized stop word starts a name (tipo Sin Bandera); a purpose ends one (Camila pa' llorar)", refs("baladas tipo Sin Bandera, Reik y Camila pa' llorar"), ["Sin Bandera", "Reik", "Camila"]);
+  eq("…while a lowercase cue there is a cue: rap with no curse words isn't a reference", refs("rap with no curse words for the car"), []);
+  eq("a lowercase word joined by ni to a ruled-out style isn't a name (guaracha ni aleteo); a name still is (salsa ni marc anthony)", [ex("que no sea guaracha ni aleteo"), ex("sin salsa ni marc anthony")], [[], ["marc anthony"]]);
+  eq("descriptions aren't names: not the big singles, the cheesy ones; a side of a dash that is all description isn't an artist",
+    [ex("deep cuts, not the big singles"), ex("christmas music but not the cheesy ones"), R.read("Metallica, Iron Maiden, Black Sabbath - classic heavy metal only").references], [[], [], []]);
+  eq("a style typed one letter off is that style (no balads, no reggeton, no bachatta); names stay names", [tr("no balads").notStyles, tr("no bachatta").notStyles, ex("no drake")], [["ballad"], ["bachata"], ["drake"]]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
