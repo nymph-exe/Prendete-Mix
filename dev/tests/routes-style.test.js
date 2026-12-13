@@ -22,9 +22,10 @@ const songs = [
   song(4, 995004), /* a pop artist, nothing else known */
   song(5, 995005, { tg: [["reggaeton", 1], ["latin", .5]] }), /* a pop artist, the song's own listeners tag it reggaetón */
   song(6, 995006)]; /* nothing known at all */
-const admitted = ["dz:995002", "dz:995004", "dz:995006"];
+/* each route gets its own copies (own ids), so what one route heard can't answer for another */
+const admitted = r => ["2", "4", "6"].map(n => "dz:99" + r + "00" + n);
 const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
-const fresh = () => songs.map(t => JSON.parse(JSON.stringify(t)));
+const fresh = r => songs.map(t => { const c = JSON.parse(JSON.stringify(t)); c.id = c.id.replace("dz:995", "dz:99" + r); c.dz = Number(c.id.slice(3)); return c; });
 (async () => {
   const setup = (tracks, form) => {
     const by = new Map(tracks.map(t => [t.id, t])), getTrack = id => by.get(id) || null;
@@ -34,20 +35,25 @@ const fresh = () => songs.map(t => JSON.parse(JSON.stringify(t)));
   };
   const noReg = { notStyles: ["reggaeton"] };
   /* 1. AI's Random fill: the model is offered only the waiting songs that meet the direction, and whatever it picks is checked again */
-  { const { pl, getTrack, ctx } = setup(fresh(), noReg); const ask = E.AI.ask; E.AI.ask = async () => ({ pick: [1, 2, 3, 4, 5, 6] });
+  { const { pl, getTrack, ctx } = setup(fresh(1), noReg); const ask = E.AI.ask; E.AI.ask = async () => ({ pick: [1, 2, 3, 4, 5, 6] });
     try { const r = await E.AI.fill(ctx, 6); const kept = r.picks.filter(x => E.finalOk(getTrack(x.id), pl, [], getTrack)).map(x => x.id);
-      ok("AI Random fill: exactly the songs the evidence clears", same(r.picks.map(x => x.id), admitted) && same(kept, admitted), r.picks.map(x => x.id)); } finally { E.AI.ask = ask; } }
+      ok("AI Random fill: exactly the songs the evidence clears", same(r.picks.map(x => x.id), admitted(1)) && same(kept, admitted(1)), r.picks.map(x => x.id)); } finally { E.AI.ask = ask; } }
   /* 2. Classic's Random fill (offline, so the songs found here are all it has) */
-  { const { pl, getTrack, ctx } = setup(fresh(), noReg); const r = await E.Classic.fill(ctx, 3);
-    ok("Classic Random fill: exactly the songs the evidence clears", same(r.picks.map(x => x.id), admitted), r.picks.map(x => x.id)); }
+  { const { pl, getTrack, ctx } = setup(fresh(2), noReg); const r = await E.Classic.fill(ctx, 3);
+    ok("Classic Random fill: exactly the songs the evidence clears", same(r.picks.map(x => x.id), admitted(2)), r.picks.map(x => x.id)); }
   /* 3. AI's own suggestions, found in the catalog: checked the same way before they're offered for saving */
-  { const T = fresh(); const { pl, getTrack, ctx } = setup([], noReg); const ask = E.AI.ask, res = Catalog.resolve;
+  { const T = fresh(3); const { pl, getTrack, ctx } = setup([], noReg); const ask = E.AI.ask, res = Catalog.resolve;
     E.AI.ask = async () => ({ pick: [], new: T.map(t => ({ title: t.t, artist: t.a, why: "" })) }); Catalog.resolve = async title => JSON.parse(JSON.stringify(T.find(t => t.t === title)));
-    try { const r = await E.AI.fill(ctx, 6); ok("AI's own songs: exactly the ones the evidence clears", same(r.fresh.map(x => x.t.id), admitted), r.fresh.map(x => x.t.id)); }
+    try { const r = await E.AI.fill(ctx, 6); ok("AI's own songs: exactly the ones the evidence clears", same(r.fresh.map(x => x.t.id), admitted(3)), r.fresh.map(x => x.t.id)); }
     finally { E.AI.ask = ask; Catalog.resolve = res; } }
   /* 4. the last check itself, on what is known now: the same answers whichever route the song came by */
-  { const T = fresh(); const { pl, getTrack } = setup(T, noReg); const why = T.map(t => E.finalCheck(t, pl, [], getTrack));
-    ok("the last check: the same songs out, for the ruled-out style", same(T.filter((t, i) => !why[i]).map(t => t.id), admitted) && why[0] === "ruled-out style" && why[4] === "ruled-out style", why); }
+  { const T = fresh(1); const { pl, getTrack } = setup(T, noReg); const why = T.map(t => E.finalCheck(t, pl, [], getTrack));
+    ok("the last check, on what was heard: the same songs out, for the ruled-out style", same(T.filter((t, i) => !why[i]).map(t => t.id), admitted(1)) && why[0] === "ruled-out style" && why[4] === "ruled-out style", why);
+    /* a style named as well (review, 13 Dec): the song heard clear isn't then refused because its artist is read as the ruled-out style */
+    const { pl: pl2, getTrack: g2 } = setup(T, { keywords: ["latin trap"], notStyles: ["reggaeton"] });
+    E.ART.set(995002, { v: [["reggaeton", 1], ["latin trap", .9]], at: now });
+    ok("…and with a style named too, a song heard clear by an artist read as reggaetón still passes", !E.finalCheck(T[1], pl2, [], g2), E.finalCheck(T[1], pl2, [], g2));
+    E.ART.set(995002, { v: [["reggaeton", 1]], at: now }); }
   /* 5. named styles: a lead artist known only for other styles is out; an unknown one passes, as on Classic's route */
   { const T = [song(7, 995007), song(8, 995008), song(9, 995009)]; const { pl, getTrack } = setup(T, { keywords: ["jazz"] });
     const why = T.map(t => E.finalCheck(t, pl, [], getTrack));

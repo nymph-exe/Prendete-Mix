@@ -1058,7 +1058,7 @@ const exclusionOut = ev => !!ev && (ev.clauses ? ev.out : clauseOut(ev));
 /* What has been observed about recordings this session, kept as observations so a later instruction is judged afresh on them (register
    O05): a song's own listener tags (RTAG, by recording id) and, in EARV, what it sounded like for the styles the sound decides. */
 const RTAG = new Map();
-const tagsOf = t => RTAG.get(t.id) || (Array.isArray(t.tg) && t.tg.length ? t.tg : null);
+const tagsOf = t => (RTAG.has(t.id) ? RTAG.get(t.id) : Array.isArray(t.tg) && t.tg.length ? t.tg : null); /* RTAG null: read, nothing usable */
 /* every ruled-out style judged on what is known now, clause by clause: the song's sound for the styles it decides, else its own tags
    when they name the style, else its artist's reading */
 function evidenceNow(t, S) {
@@ -1077,7 +1077,7 @@ function evidenceNow(t, S) {
 function styleCheck(t, R) {
   const S = styleBase(R); if (!S.notS.length && !S.strict) return null; S.info = S.strict || S.broad.length > 0;
   if (S.notS.length && exclusionOut(evidenceNow(t, S))) return "ruled-out style";
-  if (S.strict) { const sf = styleFit((t.aid || [])[0], S); if (sf.known && !styleGate(sf, S, true)) return "style"; }
+  if (S.strict) { const SW = Object.assign({}, S, { notS: [] }), sf = styleFit((t.aid || [])[0], SW); if (sf.known && !styleGate(sf, SW, true)) return "style"; } /* ruled-out styles were decided above, on the song's evidence */
   return null;
 }
 /* which checks the song's own listener tags can run: a ruled-out style can always be looked for (it was skipped when no style was named,
@@ -1182,7 +1182,8 @@ async function hearSongs(tracks, S, budget, stop) {
   if (!pick.length) return;
   /* preview links expire: older ones are fetched again first */
   await Promise.all(pick.filter(x => x.t.dz && (!x.t.prev || !x.t.prevAt || Date.now() - x.t.prevAt > 30 * 60e3)).map(async x => { const n = await Deezer.track(x.t.dz).catch(() => null); if (n && n.prev) { x.t.prev = n.prev; x.t.prevAt = Date.now(); } }));
-  await earListen(pick.map(({ t, rescue }) => ({ id: t.id, prev: t.prev, t: t.t, a: t.a, aid: (t.aid || [])[0], rescue })), S, { add() {} }, G.Sound, Object.assign(budget, { stop }), null);
+  /* earListen counts every listen against n and rescue listens also against rescue */
+  await earListen(pick.map(({ t, rescue }) => ({ id: t.id, prev: t.prev, t: t.t, a: t.a, aid: (t.aid || [])[0], rescue })), S, { add() {} }, G.Sound, { n: pick.length, rescue: pick.filter(x => x.rescue).length, stop }, null);
 }
 /* Shadow mode (audit PR 4): for a ruled-out style the sound doesn't decide yet (earDecides), the song's own audio reading by the same
    rule as earVerdict, computed next to today's decision and written to the run's trace. It decides nothing: a style acts on it only
@@ -1648,7 +1649,7 @@ async function classicRun(ctx, opt) {
     const RT = recTagChecks(S, broadTaste);
     const tagCheck = (RT.exclude || RT.fit) && picks.length ? (async () => { try { const m = await Cat.LB.lookup(picks.map(p => ({ id: p.t0.id, t: p.t0.t, a: p.t0.a }))); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
       TR.add("song tags: asked", picks.length); TR.add("song tags: matched", m.size);
-      for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) continue; const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) continue; const V = vecOf(T); if (!V) continue; TR.add("song tags: enough to read"); RTAG.set(picks[i].t0.id, V);
+      for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) { if (v) RTAG.set(picks[i].t0.id, null); continue; } const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) { RTAG.set(picks[i].t0.id, null); continue; } const V = vecOf(T); RTAG.set(picks[i].t0.id, V || null); if (!V) continue; TR.add("song tags: enough to read");
         const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
         const off = RT.fit && (S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12);
