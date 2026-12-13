@@ -344,7 +344,7 @@ function readText(text) {
   const cap = /(?:^|[\s,(])((?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!-]*)(?:\s+(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!-]*|(?:de|del|la|the|of|da)\b)){0,3})/gu; const caps = [];
   while ((m = cap.exec(rest))) { let n = m[1].replace(/[.!-]+$/, "").trim(); while (n && /^(no|not|sin|must|like|tipo|como|include|with|something|some|also|and|y|or|songs?|music|upbeat|sunny)$/i.test(n.split(/\s+/)[0])) n = n.split(/\s+/).slice(1).join(" "); const words = n.split(/\s+/); if (!n || words.every(lexiconWord) || lexiconWord(n)) continue; if (words.length === 1 && n.length < 3) continue;
     const st = m.index + m[0].indexOf(n); const sentStart = /(^|[.!?\n]\s*)$/.test(rest.slice(0, st)); if (sentStart && words.length === 1 && lexiconWord(words[0])) continue;
-    if (isGenre(n)) continue; caps.push({ name: n, role: ctxRole(st) }); }
+    if (isGenre(n)) continue; caps.push({ name: n, role: POSTNEG.test(rest.slice(st + n.length).toLowerCase()) ? "ex" : ctxRole(st) }); } /* "Daddy Yankee no" */
   const sub = (a, b) => { a = deacc(a); b = deacc(b); return a === b || a.includes(b) || b.includes(a); };
   out.maybeArtists = caps.filter((c, i) => caps.findIndex(d => deacc(d.name) === deacc(c.name)) === i).filter(c => ![...out.referenceArtists, ...out.excludeArtists].some(x => sub(x, c.name)) && ![...out.include, ...out.references, ...out.excludeSongs].some(x => deacc(x.title) === deacc(c.name) || deacc(x.artist) === deacc(c.name)));
   /* what no rule used: kept, in the user's own words, and said back, instead of dropped without a word (audit R4). Names, titles and

@@ -44,6 +44,9 @@ for (const q of ["Upbeat songs not about grief", "Música alegre, no sobre el du
 { const r = rd("Soul, no jazz"); ok("“Soul, no jazz”", has(r.not, "jazz") && style(r, "soul"), r); }
 { const r = rd("Dub techno, no acid techno"); ok("“Dub techno, no acid techno”", has(r.not, "acid techno") && style(r, "dub techno"), r); }
 { const r = rd("sin Daddy Yankee, Feid ni Ozuna"); ok("“sin Daddy Yankee, Feid ni Ozuna” bans three artists, not “Feid ni Ozuna”", JSON.stringify(r.ex) === '["Daddy Yankee","Feid","Ozuna"]', r); }
+{ const m = R.read("Bad Bunny no, Feid sí").maybeArtists; ok("“Bad Bunny no, Feid sí”: Bad Bunny is a possible ban, Feid a possible reference", JSON.stringify(m) === '[{"name":"Bad Bunny","role":"ex"},{"name":"Feid","role":"ref"}]', m); }
+{ const m = R.read("reggaeton, Daddy Yankee no").maybeArtists; ok("“reggaeton, Daddy Yankee no”: Daddy Yankee is a possible ban, not a reference", JSON.stringify(m) === '[{"name":"Daddy Yankee","role":"ex"}]', m); }
+{ const m = R.read("Daddy Yankee and Don Omar").maybeArtists; ok("…while names with no “no” after them stay references", m.every(c => c.role === "ref") && m.length === 2, m); }
 { const r = rd("No Bad Bunny, solo Feid"); ok("“No Bad Bunny, solo Feid” bans only Bad Bunny", JSON.stringify(r.ex) === '["Bad Bunny"]', r); }
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
