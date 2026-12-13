@@ -270,8 +270,12 @@ function splitNames(chunk) {
 
     while ((y = x.replace(lead, "").replace(tail, "")) !== x) x = y.trim();
     return x;
-  }).filter(x => x && x.length >= 2 && x.split(/\s+/).length <= 5 && !(lexiconWord(x) && !digitName(x) && !titleName(x)) && (!x.split(/\s+/).every(w => lexiconWord(w)) || titleName(x) || digitName(x)));
+  /* a phrase holding a known word is a description, unless it's typed as a name: two or more words, each capitalized ("Green Day";
+     "Old School", all known words, still isn't) */
+  }).filter(x => x && x.length >= 2 && x.split(/\s+/).length <= 5 && !(lexiconWord(x) && !digitName(x) && !titleName(x) && !typedName(x)) && (!x.split(/\s+/).every(w => lexiconWord(w)) || titleName(x) || digitName(x)));
 }
+const typedName = x => { const w = x.split(/\s+/); if (w.length < 2 || x === x.toUpperCase() || /\d/.test(x) || !w.every(t => /^[A-ZÁÉÍÓÚÑÜ]/.test(t))) return false;
+  const d = deacc(x); return ![HITS_AVOID, HITS_NICHE, HITS_PREFER, CLEAN, EXPLICIT, VERSIONS, THROWBACK, RECENT].some(re => new RegExp("^(?:" + re.source.replace(/^\\b|\\b$/g, "") + ")$").test(d)); }; /* "Old School", "Deep Cuts" are phrases MIXER reads */
 /* "A Day to Remember", "Never Shout Never": three or more words, each capitalized except short connectors */
 const titleName = x => { const w = x.split(/\s+/); if (x === x.toUpperCase() || w.some(t => GENRES.some(([re]) => new RegExp(`^(?:${re.source.replace(/^\\b|\\b$/g, "")})$`).test(deacc(t))) || (genreIndex().has(gk(t)) && gk(t).length > 3))) return false;
   return w.length >= 3 && /^[A-ZÁÉÍÓÚÑÜ]/.test(w[0]) && w.every(t => /^[A-ZÁÉÍÓÚÑÜ\d]/.test(t) || /^(to|and|for|in|on|at|a|an|of|the|with|from|y|de|del|la|el|los|las)$/.test(t)) && w.filter(t => /^[A-ZÁÉÍÓÚÑÜ]/.test(t)).length >= 2; };
