@@ -1,7 +1,7 @@
 /* MIXER — the blind assessment's screens (#/assess). The protocol and the analysis live in assess.js; this file only shows them.
    Rounds are kept apart from playlists: "assess:<id>" records, listed in "assess:index", never read by any recommender. */
 "use strict";
-const AS = { draft: null, rounds: new Map(), loaded: false, cur: null, audio: null, building: false };
+const AS = { draft: null, rounds: new Map(), loaded: false, cur: null, audio: null, building: false, sel: 0 };
 const FIT_CHOICES = [["yes", "Fits well"], ["prob", "Probably fits"], ["unsure", "Unsure"], ["probnot", "Probably doesn't"], ["no", "Doesn't fit"]];
 const FAM_CHOICES = [["song", "I knew the song"], ["artist", "I knew the artist, not the song"], ["new", "New to me"]];
 const LIKE_CHOICES = [[1, "I like it"], [0, "Neutral"], [-1, "I don't like it"]];
@@ -112,7 +112,9 @@ async function asBuild() {
 
 /* ---------- rating: one song at a time, its source hidden ---------- */
 function asAudio() { if (!AS.audio) { AS.audio = new Audio(); AS.audio.preload = "none"; AS.audio.loop = true; } return AS.audio; }
-function asStopAudio() { if (AS.audio) { try { AS.audio.pause(); } catch {} } }
+/* every tap, stop and exit takes a new number; a sample lookup that comes back under an older one is dropped (two quick taps used to
+   end on whichever lookup finished last) */
+function asStopAudio() { AS.sel++; if (AS.audio) { try { AS.audio.pause(); } catch {} } }
 function asRate(m, round) {
   if (typeof stopPlayer === "function" && P.k) stopPlayer(); /* the app's player would show the title */
   try { if ("mediaSession" in navigator) { navigator.mediaSession.metadata = null; for (const a of ["play", "pause", "previoustrack", "nexttrack"]) navigator.mediaSession.setActionHandler(a, null); } } catch {}
@@ -146,9 +148,10 @@ function asRate(m, round) {
 function asPlayBtn(t, label) {
   const a = asAudio(); const b = ibtn(a.dataset.k === String(t.dz) && !a.paused ? "pause" : "play", label, async () => {
     if (a.dataset.k === String(t.dz) && !a.paused) { a.pause(); b.innerHTML = I("play"); return; }
-    a.pause(); b.innerHTML = I("pause"); let u = null; try { u = t.dz ? (await Catalog.Deezer.track(t.dz) || {}).prev : null; } catch {}
+    const my = ++AS.sel; a.pause(); b.innerHTML = I("pause"); let u = null; try { u = t.dz ? (await Catalog.Deezer.track(t.dz) || {}).prev : null; } catch {}
+    if (my !== AS.sel) { b.innerHTML = I("play"); return; }
     if (!u) { b.innerHTML = I("play"); toast("No sample for this one. Open the full song instead."); return; }
-    a.dataset.k = String(t.dz); a.src = u; a.play().catch(() => { b.innerHTML = I("play"); }); });
+    a.dataset.k = String(t.dz); a.src = u; a.play().catch(() => { if (my === AS.sel) b.innerHTML = I("play"); }); });
   return b;
 }
 
