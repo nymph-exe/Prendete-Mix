@@ -19,6 +19,12 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
   ok("…nor over a newer round that found only songs the old one had", C.restoreUndecided(pl, snapA).length === 0 && Object.keys(pl.rels).join() === "s2", Object.keys(pl.rels)); }
 { const pl = fresh(), snap = C.clearUndecided(pl, { keep: true });
   ok("its own failed round, with nothing newer, puts the queue back", C.restoreUndecided(pl, snap).length === 3 && valid(pl) === true, Object.keys(pl.rels)); }
+// review, 13 Dec: two rounds started one after the other (two tabs), both fail: the queue from before both comes back
+{ const pl = fresh(), snapA = C.clearUndecided(pl, { keep: true }), snapB = C.clearUndecided(pl, { keep: true });
+  const a = C.restoreUndecided(pl, snapA), b = C.restoreUndecided(pl, snapB);
+  ok("two overlapping rounds that both fail: the older one can't restore, the newer one puts back the queue from before both", a.length === 0 && b.length === 3 && valid(pl) === true, { a, b, rels: Object.keys(pl.rels) }); }
+{ const pl = fresh(), snapA = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(4)], { batchId: "A" }, get); const snapB = C.clearUndecided(pl, { keep: true });
+  ok("…but a round that had already found songs hands on only its own", snapB.rels.map(([id]) => id).join() === "s4" && !pl.cleared.rels.some(([id]) => id === "s1"), snapB.rels.map(([id]) => id)); }
 // ROUND-NEW-02: an older waiting pick, the same song suggested again in a new round
 { const pl = fresh(), pick = { id: "s1", rv: C.relToken(pl, "s1") }; C.clearUndecided(pl); C.appendCandidates(pl, [tr(1)], { batchId: "new" }, get);
   ok("a waiting pick from an older round doesn't approve the same song suggested again in a new round", C.fillCommit(pl, [pick], get).length === 0 && pl.rels.s1.state === "PENDING", pl.rels.s1); }

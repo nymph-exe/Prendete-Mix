@@ -217,7 +217,12 @@ function skip(pl, ids) { const out = uniq(ids).filter(id => stateOf(pl, id) === 
    suggestion (its round and when it was suggested), so a pick taken from it can't approve a later suggestion of the same song */
 const relToken = (pl, id) => { const r = pl.rels[id]; return r ? `${r.round || 0}:${r.v != null ? "v" + r.v : r.recAt || 0}` : null; };
 function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep ? ids.map(id => [id, JSON.parse(JSON.stringify(pl.rels[id]))]) : null;
+  /* a round that starts while the previous one has added nothing yet (still running in another tab, or failed) takes over what that
+     one cleared, so if this round fails too, the queue from before both comes back (review, 13 Dec) */
+  const prev = pl.cleared; if (o.keep && prev && prev.epoch === pl.epoch && prev.round === (pl.round || 0) && !ids.some(id => (pl.rels[id].round || 0) === prev.round))
+    for (const [id, rel] of prev.rels) if (!rels.some(([x]) => x === id) && !pl.rels[id]) rels.push([id, rel]);
   for (const id of ids) delete pl.rels[id]; pl.round = (pl.round || 0) + 1; if (ids.length) log(pl, "round", { cleared: ids.length });
+  if (o.keep) pl.cleared = { round: pl.round, epoch: pl.epoch, rels };
   return o.keep ? { ids, rels, epoch: pl.epoch, round: pl.round } : ids; }
 /* a round that failed (offline, out of AI requests…) or was stopped before adding anything puts the cleared suggestions back, but only
    while it still owns the queue: no newer round since (even an empty one), nothing added in it, no reset; a song that came back
@@ -251,6 +256,7 @@ function appendCandidates(pl, tracks, { batchId, source }, getTrack) {
     pl.relSeq = (pl.relSeq || 0) + 1; pl.rels[t.id] = { state: S.P, batch: batchId, source: source || "recalibrate", round: pl.round || 0, v: pl.relSeq, recAt: now(), changedAt: now() };
     added.push(t.id);
   }
+  if (added.length && pl.cleared && pl.cleared.round === (pl.round || 0)) delete pl.cleared; /* this round has its own queue now */
   if (batchId) { const b = pl.batches.find(x => x.id === batchId); if (b) b.count += added.length; else pl.batches.push({ id: batchId, at: now(), source: source || "recalibrate", count: added.length }); }
   log(pl, "candidates", { batchId, added: added.length, dupes, rejectedSkip });
   return { added, dupes, rejectedSkip };
