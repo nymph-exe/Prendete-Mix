@@ -347,7 +347,7 @@ async function startJob(id, kind) {
          added ones were cleared, at best, by their artist's reading */
       const sc = r && r.styleCheck, scN = sc ? (sc.sound || 0) + (sc.artistSound || 0) + sc.artist + sc.none + (sc.tags || 0) : 0;
       const andList = a => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
-      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${andList([sc.sound ? `${sc.sound} checked by how the song itself sounds` : "", sc.artistSound ? `${sc.artistSound} by how the artist's other songs sound` : "", sc.artist ? `${sc.artist} cleared only by what's known about the artist` : "", sc.tags ? `${sc.tags} only because the song's own tags don't name it` : "",
+      const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${andList([sc.sound ? `${sc.sound} checked by how the song itself sounds` : "", sc.artistSound ? `${sc.artistSound} by how one of the artist's songs sounds (not the song itself)` : "", sc.artist ? `${sc.artist} cleared only by what's known about the artist` : "", sc.tags ? `${sc.tags} only because the song's own tags don't name it` : "",
         sc.none ? `${sc.none} not checked at all (marked “Not checked”)` : ""].filter(Boolean))}.` : "";
       const prev = cleared.length === 1 ? "the earlier suggestion" : `the ${cleared.length} earlier suggestions`, prevIs = cleared.length === 1 ? "was" : "were";
       const was = cleared.length ? ` They replace ${prev}.` : "";
