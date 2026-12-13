@@ -664,7 +664,10 @@ function penalty(t, P) {
    community tags (ListenBrainz / MusicBrainz). This is what keeps Classic from drifting off-genre. ---------- */
 const GL = G.GENRES || (typeof require !== "undefined" ? (() => { try { return require("../data/genres.js"); } catch { return []; } })() : []);
 const tk = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, "").replace(/\s+/g, " ").trim();
-const skey = s => tk(s).replace(/ /g, "");
+/* one key per style: spellings of the same name share it ("reguetón" is reggaetón, not a related style), and a label written only in
+   another script keeps its own letters instead of becoming nothing (it used to score 0 even against itself) */
+const SPELL = { regueton: "reggaeton", reguetton: "reggaeton", reggaton: "reggaeton", regeton: "reggaeton", regaeton: "reggaeton", reggeaton: "reggaeton", regeaton: "reggaeton", regaton: "reggaeton", reggaetton: "reggaeton" };
+const skey = s => { const k = tk(s).replace(/ /g, ""); if (k) return SPELL[k] || k; return String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""); };
 const stoks = s => tk(s).replace(/hip hop/g, "hiphop").split(" ").filter(Boolean);
 const GMAP = new Map(GL.map(g => [skey(g), g]));
 const FAMILIES = [
@@ -1894,7 +1897,35 @@ async function freeFind(line) {
     if (hit) { try { const full = await Deezer.track(hit.dz || String(hit.id).replace(/^dz:/, "")); return full || hit; } catch { return hit; } } }
   return null;
 }
+/* Reading a description again replaces what the previous reading filled in (audit 12 Dec 2026, §8.1); it used to be merged into
+   it, so a form could keep "English" while the summary said "Nothing in English". dir.inferred records what the last reading
+   added; before the next one, those values are taken back out, unless the user has changed them by hand since (then theirs stay).
+   Values the user set by hand were never recorded, so they're never touched. */
+const READ_LISTS = ["genres", "keywords", "notStyles", "moods", "langs", "notLangs"];
+const READ_SCALARS = ["energy", "tempo", "bpm", "era", "explicit", "crowd", "instrumental", "versions", "avoidHits", "preferHits", "gems"];
+const itemKey = x => (typeof x === "string" ? x : !x ? "" : x.id != null ? "id:" + x.id : "n:" + Core.norm(x.name || ""));
+const banKey = x => (typeof x === "string" ? "n:" + Core.norm(x) : x && x.dz && x.dz.length ? "dz:" + x.dz[0] : "n:" + Core.norm((x && x.name) || ""));
+const sameVal = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+function readSnapshot(st) { const d = st.dir, f = d.form || {}, ex = d.exclude || { artists: [], songs: [] };
+  return { lists: Object.fromEntries(READ_LISTS.map(k => [k, (f[k] || []).map(itemKey)])), scalars: Object.fromEntries(READ_SCALARS.map(k => [k, f[k] === undefined ? null : JSON.parse(JSON.stringify(f[k]))])),
+    refs: [...(d.refs || [])], must: [...(st.must || [])], artists: (d.artists || []).map(a => a.id), exSongs: [...(ex.songs || [])], exArtists: (ex.artists || []).map(banKey) }; }
+function undoReading(st) {
+  const d = st.dir, prev = d.inferred; if (!prev) return; const f = d.form = d.form || {}, has = (a, k) => (a || []).includes(k);
+  for (const k of READ_LISTS) if ((prev.lists[k] || []).length) f[k] = (f[k] || []).filter(x => !has(prev.lists[k], itemKey(x)));
+  for (const [k, v] of Object.entries(prev.scalars || {})) if (sameVal(f[k], v.after)) f[k] = v.before;
+  d.refs = (d.refs || []).filter(id => !has(prev.refs, id)); if (st.must) st.must = st.must.filter(id => !has(prev.must, id) || has(st.mustLocked, id));
+  d.artists = (d.artists || []).filter(a => !has(prev.artists, a.id));
+  if (d.exclude) { d.exclude.songs = (d.exclude.songs || []).filter(id => !has(prev.exSongs, id)); d.exclude.artists = (d.exclude.artists || []).filter(a => !has(prev.exArtists, banKey(a))); }
+}
 async function applyReading(j, st, o = {}) {
+  undoReading(st); const b = readSnapshot(st);
+  const r = await applyReading0(j, st, o), a = readSnapshot(st), added = (x, y) => y.filter(k => !x.includes(k));
+  st.dir.inferred = { lists: Object.fromEntries(READ_LISTS.map(k => [k, added(b.lists[k], a.lists[k])])),
+    scalars: Object.fromEntries(READ_SCALARS.filter(k => !sameVal(b.scalars[k], a.scalars[k])).map(k => [k, { before: b.scalars[k], after: a.scalars[k] }])),
+    refs: added(b.refs, a.refs), must: added(b.must, a.must), artists: added(b.artists, a.artists), exSongs: added(b.exSongs, a.exSongs), exArtists: added(b.exArtists, a.exArtists) };
+  return r;
+}
+async function applyReading0(j, st, o = {}) {
   j = cleanReading(j);
   const say = o.say || (() => {}), d = st.dir, missing = [], unchecked = [], strict = !!j.verifyNames;
   d.exclude = d.exclude || { artists: [], songs: [] }; d.form = d.form || {};

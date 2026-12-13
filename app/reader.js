@@ -9,7 +9,16 @@ const FOLD = { "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "ł": "l", "đ": "
 /* accents off one character at a time, and only where that keeps the length (Hangul and ligatures stay as they are): positions found
    in folded text then point at the same place in the text as typed */
 const deacc = s => String(s || "").replace(/[\s\S]/gu, ch => { const d = ch.normalize("NFKD").replace(/[̀-ͯ]/g, ""); return d.length === ch.length ? d : ch; }).toLowerCase().replace(/[øßæœłđðþı]/g, c => FOLD[c]).replace(/[’`´]/g, "'");
-const NEG = /(?:^|\b)(anything but|everything but|all but|other than|apart from|aside from|lo que sea menos|cualquier cosa menos|todo menos|no quiero|no more|don'?t want|do not want|no|not|nothing|without|sin|nada|ni|never|nunca|avoid|avoiding|skip|except|excepto|excluding|minus|zero|don'?t|hate|odio|evita|evitar|menos|ningun[oa]?|cero|less)\b[^,]*$/;
+/* "no solo X, también Y" and "not only X but Y" ask for both; "no wave" and "no melody trap" are genres (audit 12 Dec 2026) */
+const NOT_NEG = "(?!\\s+(?:solo|solamente|nomas|only|just|merely|wave|melody trap)\\b)";
+const NEG = new RegExp(String.raw`(?:^|\b)(anything but|everything but|all but|other than|apart from|aside from|lo que sea menos|cualquier cosa menos|todo menos|no quiero|no more|don'?t want|do not want|no${NOT_NEG}|not${NOT_NEG}|nothing|without|sin|nada|ni|never|nunca|avoid|avoiding|skip|except|excepto|excluding|minus|zero|don'?t|hate|odio|evita|evitar|menos|ningun[oa]?|cero|less)\b[^,]*$`);
+/* Spanish often puts the "no" after the thing: "reguetón no, trap latino sí" */
+const POSTNEG = /^\s*(?:no|nah|nope)(?:\s+(?:me gustan?|gracias|thanks|please|por favor))?\s*(?=[,.;:!?]|$)/, POSTYES = /^\s*(?:si|yes|please|por favor)\s*(?=[,.;:!?]|$)/;
+/* where a negation stops reaching: the clause, then the last comma, then a colon that follows something ruled out ("no es reguetón:
+   es trap latino"); a colon right after the cue ("excluding: reggaeton") keeps the cue */
+function negSeg(low, c, i) { let s0 = c.s, seg = low.slice(c.s, i); const comma = seg.lastIndexOf(","); if (comma >= 0) { seg = seg.slice(comma + 1); s0 += comma + 1; }
+  const colon = seg.lastIndexOf(":"); if (colon >= 0) { const before = seg.slice(0, colon), nm = NEG.exec(before); if (!nm || /[a-z0-9]/.test(before.slice(nm.index + nm[1].length))) { seg = seg.slice(colon + 1); s0 += colon + 1; } }
+  return { seg, s0 }; }
 const OK_AFTER = /^\s*(?:is|are|es|son|esta|estan|also|tambien|too)?\s*(?:fine|ok|okay|bien|vale|allowed|welcome|permitid[oa]s?|bienvenid[oa]s?)\b/;
 const GENRES = [
   [/\b(reggaeton|regueton|reguetton|reggaton|regeton|regaeton|reggeaton|regeaton|regaton|reggaetton|perreo|dembow|urbano latino|musica urbana|latin urban)\b/, "Reggaeton"], [/\b(latin|latino|latina|latinos|musica latina|latin music)\b/, "Latin Music"],
@@ -53,12 +62,12 @@ const EXPLICIT = /\b(explicit|uncensored|dirty versions?)\b/;
 const VERSIONS = /\b(remix(es)?|live versions?|en vivo|sped[- ]up|slowed|acoustic|acustic[oa]s?|covers?)\b/;
 const THROWBACK = /\b(throwbacks?|old ?school|oldies|classics|clasicos|retro|vieja escuela|(?:reggaet?on|regg?ae?ton|reggeaton|reguet?on|perreo|dembow|musica|canciones|temas|rock|salsa|merengue|bachata|cumbia|pop|rap|trap|baladas?)\s+(?:viej[oa]s?|antigu[oa]s?|de antes))\b/;
 /* common spellings of reggaetón the genre list doesn't hold */
-const REGG_ALT = /\b(reggaton|regeton|regaeton|reggeaton|regeaton|regaton|reggaetton)\b/;
+const REGG_ALT = /\b(regueton|reguetton|reggaton|regeton|regaeton|reggeaton|regeaton|regaton|reggaetton)\b/, REGG_ONLY = new RegExp(`^(?:${REGG_ALT.source})$`);
 const RECENT = /\b(recent|new music|new songs|newest|latest|current|nuev[oa]s|recientes|actuales|de ahora|fresh|this year|este ano)\b/;
 const FILLER = new Set("the a an some songs song music tracks track stuff things vibes vibe artists artist bands band singers people like and or y o e de del la el los las con with by from of en mas more other otros otras canciones cancion musica temas tema artistas cosas rollo tipo estilo as such similar to also too even just only really very".split(" "));
 const CUE_REF = /\b(like|similar to|such as|in the style of|sounds? like|think|influenced by|inspired by|e\.?g\.?|for example|parecid[oa]s? a|como|tipo|estilo|onda|al estilo de|rollo|artists? like|songs? like|references?|reference|vibes? (?:of|like)|from artists like|similar a|influencias? de|songs by|music by|tracks by|canciones de|musica de|temas de|artists such as)(?![A-Za-z0-9À-ÿ])\s*[:]?\s*/g;
 const CUE_MUST = /\b(must (?:have|include|be on it)|has to have|have to include|include|including|add|make sure (?:to (?:add|include))?|needs?|with|incluye|incluir|incluya|que tenga|tiene que tener|agrega|agregar|anade|pon|ponle|que este|que esten)(?![A-Za-z0-9À-ÿ])\s*[:]?\s*/g;
-const CUE_EX = /\b(anything but|everything but|other than|apart from|aside from|cualquier cosa menos|lo que sea menos|todo menos|no|not|without|nothing (?:by|from)|except|excluding|exclude|avoid|skip|ban|never|hate|sin|nada de|excepto|menos|ni|odio|evita|evitar|cero|zero)\s+/g;
+const CUE_EX = new RegExp(String.raw`\b(anything but|everything but|other than|apart from|aside from|cualquier cosa menos|lo que sea menos|todo menos|no${NOT_NEG}|not${NOT_NEG}|without|nothing (?:by|from)|except|excluding|exclude|avoid|skip|ban|never|hate|sin|nada de|excepto|menos|ni|odio|evita|evitar|cero|zero)(?:\s*:)?\s+`, "g");
 const COMMON = new Set(("i you he she it we they me him her us them my your his its our their this that these those what which who whom whose when where why how all any both each few more most other some such no nor not only own same so than too very can will just don should now one two three first last new old good bad great best better high low big small long short little right left real true false hot cool nice sweet hard soft light heavy fast slow loud quiet happy sad fun funny joke jokes silly cringe corny cheesy generic boring basic typical random weird strange classic modern fresh clean dirty dark bright warm cold summer winter spring fall day night morning evening weekend time year years life love heart world man woman girl boy baby people friends family home house car road city street beach sun moon star fire water rain wind sky way thing things stuff something anything everything nothing someone anyone everyone song songs track tracks hit hits album albums artist artists band bands singer rapper producer music sound sounds beat beats vibe vibes mood energy playlist list mix set radio video tiktok snippet snippets anthem anthems throwback throwbacks must should could would might may also even still again ever never always sometimes often maybe please thanks hello hey yes yeah okay ok fine well much many lot lots kind sort type style feel feeling think want need like make get go come see know take give find tell ask work play put keep let begin seem help show hear run move live believe bring happen write sit stand lose pay meet include continue set learn change lead understand watch follow stop create speak read spend grow open walk win offer remember consider appear buy wait serve die send expect build stay fall cut reach kill remain suggest raise pass sell require report decide pull " +
   "yo tu el ella nosotros ustedes ellos mi mis su sus nuestro que cual quien cuando donde como todo todos nada algo alguien nadie bueno buena malo mala mejor peor alto bajo grande pequeno nuevo nueva viejo vieja rapido lento suave fuerte feliz triste caliente frio dia noche manana tarde semana ano anos vida amor corazon mundo hombre mujer chica chico gente amigos familia casa carro calle playa sol luna fuego agua cancion canciones tema temas musica artista artistas sonido ritmo vibra lista algo cosas tipo estilo onda rollo sin con para por pero tambien muy mas menos solo siempre nunca ahora hoy").split(" "));
 const MONTHS = /^(january|february|march|april|may|june|july|august|september|october|november|december|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)$/;
@@ -90,21 +99,30 @@ const lowOfRaw = (FM, n) => { if (!FM) return k => k; const R = new Int32Array(n
 function hits(low, re, cls, quiet) {
   const g = new RegExp(re.source, "g"); const res = []; let m;
   while ((m = g.exec(low))) {
-    const i = m.index, c = cls.find(c => i >= c.s && i < c.e) || { s: 0 }; let seg = low.slice(c.s, i), s0 = c.s; const comma = seg.lastIndexOf(","); if (comma >= 0) { seg = seg.slice(comma + 1); s0 += comma + 1; }
-    const after = low.slice(i + m[0].length, i + m[0].length + 24);
-    const ok = OK_AFTER.exec(after); if (ok) used(i + m[0].length, i + m[0].length + ok[0].length);
-    const nm = NEG.exec(seg), x = { m, i, neg: !!nm, negAt: nm ? s0 + nm.index : -1, allowed: !!ok }; res.push(x);
+    const i = m.index, c = cls.find(c => i >= c.s && i < c.e) || { s: 0 }, { seg, s0 } = negSeg(low, c, i), end = i + m[0].length;
+    const after = low.slice(end, end + 24);
+    const ok = OK_AFTER.exec(after); if (ok) used(end, end + ok[0].length);
+    const nm = NEG.exec(seg), pn = !nm && !ok && POSTNEG.exec(low.slice(end)), py = !nm && !pn && POSTYES.exec(low.slice(end));
+    if (pn) used(end, end + pn[0].length); if (py) used(end, end + py[0].length);
+    const x = { m, i, neg: !!nm || !!pn, negAt: nm ? s0 + nm.index : -1, allowed: !!ok }; res.push(x);
     /* a ruled-out phrase counts as read only where a rule takes it (took); the rest are said back as not used */
     if (x.neg && !x.allowed) { if (NEGHITS) NEGHITS.push(x); } else if (!quiet || x.allowed) used(i, i + m[0].length);
     if (m[0].length === 0) g.lastIndex++;
   }
   return res;
 }
+/* what follows a "no" that is not a name (audit 12 Dec 2026): a theme ("not about grief", "no sobre el duelo"), the listener's own history
+   ("no songs I already know") and a kind of song in lowercase ("not a wedding song"). Said back as not used instead. */
+const NOT_NAME = [/^(?:about|sobre|acerca de|regarding|de que|que hablen? de|que traten? de|que sean? de)\b/i,
+  /^(?:(?:songs?|tracks?|canciones|temas)\s+)?(?:(?:that|which|que)\s+)?(?:i|we|you)\s+(?:already\s+|don'?t\s+|do not\s+|never\s+)?(?:know|knew|heard|hear|like|love|hate|have heard|listen(?:ed)? to)\b/i,
+  /^(?:(?:canciones|temas)\s+)?(?:que\s+)?(?:ya|yo)\s+(?:conozco|me\s+s[eé]|escuch\w*|he\s+escuchado|o[ií]\w*)\b/i,
+  /^(?:a|an|un|una)\s+[^A-ZÁÉÍÓÚÑÜ]*\s(?:songs?|tracks?|tunes?|canci[oó]n(?:es)?|temas?)$/];
 function splitNames(chunk) {
   const lead = /^(?:i (?:want|need|like|love|wanna|mean)|we (?:want|need)|give me|gimme|quiero|queremos|dame|me gustan?|something|some|more|a few|a bunch of|lots of|mostly|mainly|just|only|maybe|especially|sobre todo|mucho|mucha|the music of|music by|songs by|canciones de|musica de|temas de|stuff by|artists like|songs like|canciones|songs)\s+/i;
   const tail = /\s+(?:vibes?|type(?: of)?|style|energy|songs?|music|stuff|canciones|musica|tracks)$/i;
-  return chunk.split(/\s*(?:,|\/|&| and | y | or | o | e | plus | as well as |\+)\s*/i).map(x => {
+  return chunk.split(/\s*(?:,|\/|&| and | y | or | o | e | ni | nor | plus | as well as |\+)\s*/i).map(x => {
     x = x.trim().replace(/^["“”'‘]+|["“”'‘]+$/g, "").trim(); let y;
+    if (NOT_NAME.some(re => re.test(x))) return ""; x = x.replace(/^(?:es|son|is|are|it'?s|it is|they'?re|they are)\s+/i, "");
     while ((y = x.replace(lead, "").replace(tail, "")) !== x) x = y.trim();
     return x;
   }).filter(x => x && x.length >= 2 && x.split(/\s+/).length <= 5 && !lexiconWord(x) && !x.split(/\s+/).every(w => lexiconWord(w)));
@@ -133,11 +151,12 @@ function findGenres(low, cls) {
     const words = toks.slice(i, i + n).map(t => t.w); let g = idx.get(gk(words.join(" ")));
     if (!g) g = idx.get(gk(words.map(w => (w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(" ")));
     /* an ambiguous word counts when it's clearly about music: "christmas songs", "house music", "lounge tracks" */
-    if (!g) continue; if (n > 1 && words.every(w => FUNCW.has(w))) continue; /* "pa la" (Spanish, "to the") isn't the genre pala */
+    if (!g) continue; if (n > 1 && words.every(w => FUNCW.has(w) || NEGW.has(w))) continue; /* "pa la" (Spanish, "to the") isn't the genre pala, "not a" isn't nóta */
     if (n === 1 && AMBIG.has(g) && !(CLEAR.has(g) && toks[i + 1] && MUSICW.test(toks[i + 1].w))) continue;
     if (n === 1 && gk(g) === "banda" && ((toks[i + 1] && /^(de|favorita|nueva|que|mas|más)$/.test(toks[i + 1].w)) || (toks[i - 1] && /^(una|mi|tu|su|esta|esa|otra|la|cualquier)$/.test(toks[i - 1].w)))) continue;
-    const at = toks[i].i; const c = cls.find(c => at >= c.s && at < c.e) || { s: 0 }; let seg = low.slice(c.s, at); const cm = seg.lastIndexOf(","); if (cm >= 0) seg = seg.slice(cm + 1);
-    for (let k = 0; k < n; k++) used.add(i + k); out.push({ g, neg: NEG.test(seg) }); if (SPANS) SPANS.push([at, toks[i + n - 1].i + toks[i + n - 1].w.length]);
+    const at = toks[i].i, end = toks[i + n - 1].i + toks[i + n - 1].w.length, c = cls.find(c => at >= c.s && at < c.e) || { s: 0 }, { seg } = negSeg(low, c, at);
+    const neg = NEG.test(seg) || POSTNEG.test(low.slice(end));
+    for (let k = 0; k < n; k++) used.add(i + k); out.push({ g, neg }); if (SPANS) SPANS.push([at, end]);
   }
   return out;
 }
@@ -278,7 +297,8 @@ function readText(text) {
   if (yr.length) markAll(low, THROWBACK); /* "no throwbacks" next to a year range: the range already decides it */
   if (yr.length) tr.era = [Math.min(...yr.map(y => y[0])), Math.max(...yr.map(y => y[1]))];
   // languages, read from lyrics later
-  if (!ANYLANG.test(low)) {
+  if (ANYLANG.test(low)) { for (const [re, l] of LANGS) for (const x of hits(low, re, cls)) if (x.neg && !x.allowed) { add(tr.notLanguages, l); took(x); } } /* "any language except English" */
+  else {
     for (const [re, l] of LANGS) for (const x of hits(low, re, cls)) { if (x.allowed) continue; if (x.neg) { add(tr.notLanguages, l); took(x); } else add(tr.languages, l); }
     if (BILINGUAL.test(low)) { add(tr.languages, "es"); add(tr.languages, "en"); }
     tr.notLanguages = tr.notLanguages.filter(l => !tr.languages.includes(l));
@@ -297,7 +317,7 @@ function readText(text) {
   if (!tr.avoidHits) for (const x of hits(low, HITS_PREFER, cls)) if (!x.neg && !x.allowed) tr.preferHits = true;
   // names: quoted titles, "Title by Artist", then cue-word lists, "X vibes", Capitalized names
   const seen = new Set(); const role = (s, base) => base;
-  const isGenre = n => { const ix = genreIndex(), k = gk(n); return ix.has(k) || ix.has(k.replace(/s$/, "")) || (tr.keywords || []).concat(tr.notStyles || []).some(x => gk(x) === k); };
+  const isGenre = n => { const ix = genreIndex(), k = gk(n); return REGG_ONLY.test(deacc(n).trim()) || ix.has(k) || ix.has(k.replace(/s$/, "")) || (tr.keywords || []).concat(tr.notStyles || []).some(x => gk(x) === k); };
   const push = (kind, item) => { if (typeof item === "string" && isGenre(item)) return; const k = kind + "|" + deacc(JSON.stringify(item)); if (seen.has(k)) return; seen.add(k); out[kind].push(item); };
   const ctxRole = i => { const c = cls.find(c => i >= c.s && i < c.e) || { s: 0 }; const before = low.slice(Math.max(c.s, i - 60), i);
     const lastMatch = (re) => { let mm, last = -1; const g = new RegExp(re.source, "g"); while ((mm = g.exec(before))) last = mm.index; return last; };
@@ -314,7 +334,7 @@ function readText(text) {
     if (/^(songs?|music|tracks|stuff|anything|something|canciones)$/i.test(t0)) continue; const r = ctxRole(m.index + m[0].indexOf(t0)); push(r === "ex" ? "excludeSongs" : r === "must" ? "include" : "references", { title: t0, artist: m[2].trim() }); }
   const cueNames = (re, kind) => { const g = new RegExp(re.source, "g"); let mm;
     while ((mm = g.exec(restLow))) { const st = mm.index + mm[0].length; const c = cls.find(c => st >= c.s && st <= c.e) || { e: restLow.length }; let end = c.e;
-      const nxt = restLow.slice(st, end).search(/\b(like|similar to|such as|but|pero|must|include|without|except|no |not |sin |also|tambien|with|con |for |para |that |que |who |which )/); if (nxt > 0) end = st + nxt;
+      const nxt = restLow.slice(st, end).search(/:|\b(like|similar to|such as|but|pero|must|include|without|except|no |not |sin |also|tambien|with|con |for |para |that |que |who |which |solo |solamente |only |just |instead|en cambio|mas bien)/); if (nxt > 0) end = st + nxt;
       const chunkRaw = restSlice(st, end); for (const n of splitNames(chunkRaw)) { if (/\sby\s/i.test(n)) continue; if (kind === "excludeArtists") push("excludeArtists", n); else if (kind === "include") push("referenceArtists", n); else push("referenceArtists", n); } } };
   cueNames(CUE_REF, "referenceArtists"); cueNames(CUE_EX, "excludeArtists"); cueNames(CUE_MUST, "include");
   const vre = /([^.;!?\n]{2,90}?)\s+(?:vibes|type beat|type of|style|energy|wave)\b/gu;
