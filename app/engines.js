@@ -158,7 +158,9 @@ function langVerdict(t, R) {
   if (L.src === "title" && other(L.main) && al && !other(al)) return "unknown"; /* a one-word title ("Baby") against the artist's own language */
   const sure = L.src === "lyrics" || L.src === "artist"; /* "artist": the lyrics of two or more of their songs agree */
   if (R.notLangs.length && L.main && R.notLangs.includes(L.main)) return sure ? "no" : "doubt";
-  if (R.langs.length && !L.langs.some(l => R.langs.includes(l))) return sure ? "no" : "doubt";
+  /* a song in the language asked for is mainly in it: an English song with a Spanish verse isn't "en español"; a Spanish one with an
+     English hook is ("spanglish"/"bilingual" asks for both) */
+  if (R.langs.length && !(L.main ? R.langs.includes(L.main) : L.langs.some(l => R.langs.includes(l)))) return sure ? "no" : "doubt";
   return "ok";
 }
 /* an explicit BPM range is a requirement; tempo words (slow/mid/fast) only rank */

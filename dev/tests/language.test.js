@@ -29,6 +29,8 @@ const unk = { main: null, langs: [], src: "unknown" };
   ok("an English title by a US artist, no lyrics: not admitted", E.eligible(song("s9", 7003, "Love Me Baby", { main: "en", langs: ["en"], src: "title" }), ES, () => null) === "language", null);
   ok("“nothing in English”: a US artist's song with no lyrics anywhere isn't admitted either", E.eligible(song("s10", 7003, "Song 10", { ...unk }), NOEN, () => null) === "language", E.langVerdict(song("s10", 7003, "Song 10", { ...unk }), NOEN));
   ok("an early pass before the lookup doesn't drop it (so a US artist singing in Spanish can still be checked)", E.eligible(song("s12", 7003, "Song 12"), ES, () => null, { beforeLookup: true }) === null, null);
+  ok("an English song with a Spanish verse isn't “en español”; a Spanish song with an English hook is", E.eligible(song("s13", 7003, "Song 13", { main: "en", langs: ["en", "es"], src: "lyrics" }), ES, () => null) === "language" && E.eligible(song("s14", 7004, "Song 14", { main: "es", langs: ["es", "en"], src: "lyrics" }), ES, () => null) === null, null);
+  ok("…and a bilingual request takes both", E.eligible(song("s15", 7003, "Song 15", { main: "en", langs: ["en", "es"], src: "lyrics" }), R({ langs: ["es", "en"] }), () => null) === null, null);
   ok("no language asked: nothing changes", E.eligible(song("s11", 7003, "Song 11", { ...unk }), R({}), () => null) === null, null);
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
