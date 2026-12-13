@@ -107,7 +107,7 @@ function createPlaylist({ name, method, direction, capacity, engine, artwork }) 
   const t = now();
   return { id: uid("p"), name: nm, artwork: artwork || null, method: method || "ARTISTS_AND_SONGS", direction: direction || {},
     capacity, engine: engine || { mode: "classic" }, status: "IN_PROGRESS", completedAt: null, createdAt: t, updatedAt: t,
-    epoch: 1, rels: {}, order: [], history: [], batches: [] };
+    epoch: 1, round: 0, rels: {}, order: [], history: [], batches: [] };
 }
 function counts(pl) {
   let approved = 0, pending = 0, rejected = 0;
@@ -213,14 +213,18 @@ function confirmKeep(pl, id) { const r = pl.rels[id]; if (r && r.state === S.A &
 function skip(pl, ids) { const out = uniq(ids).filter(id => stateOf(pl, id) === S.P); for (const id of out) delete pl.rels[id]; if (out.length) pl.updatedAt = now(); return out; }
 /* Recalibrate replaces every undecided suggestion: they're cleared before the new round is looked for, so they can come back in it.
    Only how many were cleared is recorded */
+/* rounds (register O09): pl.round counts them; every waiting suggestion carries the round that found it, and relToken names one exact
+   suggestion (its round and when it was suggested), so a pick taken from it can't approve a later suggestion of the same song */
+const relToken = (pl, id) => { const r = pl.rels[id]; return r ? `${r.round || 0}:${r.v != null ? "v" + r.v : r.recAt || 0}` : null; };
 function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep ? ids.map(id => [id, JSON.parse(JSON.stringify(pl.rels[id]))]) : null;
-  for (const id of ids) delete pl.rels[id]; if (ids.length) log(pl, "round", { cleared: ids.length });
-  return o.keep ? { ids, rels, epoch: pl.epoch } : ids; }
-/* a round that failed (offline, out of AI requests…) or was stopped before adding anything: the cleared suggestions come back, except
-   one that came back meanwhile, and none into a playlist reset since */
+  for (const id of ids) delete pl.rels[id]; pl.round = (pl.round || 0) + 1; if (ids.length) log(pl, "round", { cleared: ids.length });
+  return o.keep ? { ids, rels, epoch: pl.epoch, round: pl.round } : ids; }
+/* a round that failed (offline, out of AI requests…) or was stopped before adding anything puts the cleared suggestions back, but only
+   while it still owns the queue: no newer round since (even an empty one), nothing added in it, no reset; a song that came back
+   meanwhile isn't duplicated */
 function restoreUndecided(pl, snap) {
-  if (!snap || !snap.rels || snap.epoch !== pl.epoch) return []; const had = new Set(snap.ids || snap.rels.map(x => x[0]));
-  if (idsIn(pl, S.P).some(id => !had.has(id))) return []; /* another tab's round saved meanwhile: that one stands */ const back = [];
+  if (!snap || !snap.rels || snap.epoch !== pl.epoch || (snap.round != null && (pl.round || 0) !== snap.round)) return [];
+  if (Object.values(pl.rels).some(r => r.state === S.P && (r.round || 0) === snap.round)) return []; const back = [];
   for (const [id, rel] of snap.rels) if (!pl.rels[id]) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
   if (back.length) log(pl, "round-back", { restored: back.length }); return back; }
 /* Removing an approved song is neutral: out of the playlist and its approval withdrawn, never a rejection, so it can be suggested
@@ -244,7 +248,7 @@ function appendCandidates(pl, tracks, { batchId, source }, getTrack) {
     const dup = findDuplicate(pl, t, getTrack);
     if (dup) { if (stateOf(pl, dup) === S.R) rejectedSkip++; else dupes++; continue; }
     if (added.some(x => sameRecording(getTrack(x) || { id: x }, t))) { dupes++; continue; }
-    pl.rels[t.id] = { state: S.P, batch: batchId, source: source || "recalibrate", recAt: now(), changedAt: now() };
+    pl.relSeq = (pl.relSeq || 0) + 1; pl.rels[t.id] = { state: S.P, batch: batchId, source: source || "recalibrate", round: pl.round || 0, v: pl.relSeq, recAt: now(), changedAt: now() };
     added.push(t.id);
   }
   if (batchId) { const b = pl.batches.find(x => x.id === batchId); if (b) b.count += added.length; else pl.batches.push({ id: batchId, at: now(), source: source || "recalibrate", count: added.length }); }
@@ -257,6 +261,7 @@ function fillCommit(pl, picks, getTrack) {
   for (const p of picks) {
     if (room <= 0) break;
     const st = stateOf(pl, p.id);
+    if (st === S.P && p.rv != null && relToken(pl, p.id) !== p.rv) continue; /* picked from an earlier suggestion of this song */
     if (st === S.P) { const r = pl.rels[p.id]; r.state = S.A; r.origin = ORIGIN.FILL; r.changedAt = now(); pl.order.push(p.id); approved.push(p.id); room--; continue; }
     /* a waiting pick that was skipped or cleared while Fill ran isn't waiting any more: it never comes back as a new approval */
     if (st || !p.isNew) continue;
@@ -370,7 +375,7 @@ function evidence(pl, getTrack) {
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

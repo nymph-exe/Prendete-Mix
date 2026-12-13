@@ -26,7 +26,8 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
 // a round that fails puts the cleared suggestions back (review of 12 Dec: an offline or quota error used to lose them all)
 { const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(4)], { batchId: "b2" }, get);
   const back = C.restoreUndecided(pl, snap);
-  ok("a failed round puts the cleared suggestions back, except one that came back meanwhile", JSON.stringify(back) === '["s3"]' && pl.rels.s3.state === "PENDING" && pl.rels.s3.batch === "b1" && pl.rels.s4.batch === "b2", { back, rels: pl.rels });
+  /* round ownership (rounds.test.js): once the new round has added a suggestion it owns the queue, so the old one isn't put back */
+  ok("a round that already added something keeps the queue (the old suggestions aren't put back over it)", back.length === 0 && !pl.rels.s3 && pl.rels.s4.batch === "b2", { back, rels: pl.rels });
   ok("…and the playlist stays valid", valid(pl) === true, valid(pl)); }
 { const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(8)], { batchId: "other-tab" }, get);
   ok("…but not on top of a round another tab saved meanwhile", C.restoreUndecided(pl, snap).length === 0 && !pl.rels.s3 && pl.rels.s8, null); }

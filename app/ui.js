@@ -343,8 +343,14 @@ function playErr(e) { if (e && e.name === "NotAllowedError") toast("Tap play to 
 /* next/previous from the player while reviewing recommendation cards turns the card too, so the card and the sample match */
 function cardFollows() { const pid = P.qk && P.qk.startsWith("rec:") ? P.qk.slice(4) : null; if (!pid || !(pid in S.ui.card)) return;
   S.ui.card[pid] = P.k; const r = S.route; if (r.v === "pl" && r.id === pid && r.tab === "recs" && (S.ui.view[pid] || {}).recView !== "list") render(); }
-function next() { if (P.i < P.q.length - 1) { P.i++; start(); cardFollows(); } else { A.pause(); toast("End of this list."); } }
-function prev() { if (A.currentTime > 3 || P.i <= 0) { A.currentTime = 0; return; } P.i--; start(); cardFollows(); }
+/* the player's queue is a snapshot of a list: next and previous skip songs that have left it since (skipped, replaced by a new round,
+   approved, rejected or removed), so a dismissed suggestion is never played again from a stale queue (register PLAYER-NEW-01) */
+function stillIn(id) { const m = /^(rec|pl|rj):(.+)$/.exec(P.qk || ""); if (!m) return true; const pl = S.pls.get(m[2]); if (!pl) return false;
+  const st = Core.stateOf(pl, id); return m[1] === "rec" ? st === "PENDING" : m[1] === "pl" ? st === "APPROVED" : st === "REJECTED"; }
+function next() { let j = P.i + 1; while (j < P.q.length && !stillIn(P.q[j])) j++; if (j < P.q.length) { P.i = j; start(); cardFollows(); } else { A.pause(); toast("End of this list."); } }
+function prev() { if (A.currentTime > 3 && stillIn(P.k)) { A.currentTime = 0; return; } let j = P.i - 1; while (j >= 0 && !stillIn(P.q[j])) j--; if (j < 0) { A.currentTime = 0; return; } P.i = j; start(); cardFollows(); }
+/* after a song leaves the list being played (Skip, Remove, a new round): playing it moves on to the next one still there, or stops */
+function syncPlayer() { if (!P.k || stillIn(P.k)) return; if (playing()) { let j = P.i + 1; while (j < P.q.length && !stillIn(P.q[j])) j++; if (j < P.q.length) { P.i = j; start(); cardFollows(); } else A.pause(); } }
 A.addEventListener("ended", () => { if (P.loading) return; A.currentTime = 0; A.play().catch(() => markRows()); }); /* in case a browser ignores loop */
 A.addEventListener("error", () => { if (P.loading || !A.src || A.src.startsWith("data:")) return; const t = getTrack(P.k); if (t && t.dz && P.retried !== t.id) { P.retried = t.id; t.prevAt = 0; start(); return; } toast("This sample couldn't load."); markRows(); updatePlayBtns(); });
 A.addEventListener("play", () => { markRows(); updatePlayBtns(); }); A.addEventListener("pause", () => { markRows(); updatePlayBtns(); });

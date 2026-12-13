@@ -25,7 +25,7 @@ function render(nav) {
   if (r.v === "new") vNew(v); else if (r.v === "settings") vSettings(v); else if (r.v === "assess") vAssess(v, r); else if (r.v === "pl") vPlaylist(v, r); else vHome(v);
   scrollTo(0, y); markRows(); notesWatch();
 }
-function refresh(id) { const r = S.route; if (r.v === "home") return render(); if (r.v === "pl" && r.id === id) { if (r.tab === "settings") return updateHead(id); render(); } }
+function refresh(id) { if (typeof syncPlayer === "function") syncPlayer(); const r = S.route; if (r.v === "home") return render(); if (r.v === "pl" && r.id === id) { if (r.tab === "settings") return updateHead(id); render(); } }
 function setTop(title, sub, back) {
   $("#gear").hidden = S.route.v === "settings";
   $("#ttl").textContent = title; $("#ttl").classList.toggle("brand", title === "MIXER"); const s = $("#sub"); s.replaceChildren(); if (sub) s.append(...[].concat(sub)); $("#back").hidden = !back; $("#back").onclick = () => go(back);
@@ -588,11 +588,11 @@ function tabRecs(box, pl) {
   }
   const rows = h("div"); box.append(rows); const acts = () => recBatch(pl, sel, full); const onSel = selHandler(box, sel, acts);
   rowsInto(rows, list, "rec:" + pl.id, t => { const r = pl.rels[t.id];
-    return { why: r.why, ctx: pl.id, tags: r.restoredAt ? [{ t: "Restored" }] : [], acts: u.recSel ? [] : [ibtn("x", "Reject " + t.t, () => rejectFlow(pl.id, [t.id]), "rj"), ibtn("check", "Approve " + t.t, () => approveFlow(pl.id, [t.id]), "ap", { disabled: full ? true : null })],
+    return { why: r.why, ctx: pl.id, tags: r.restoredAt ? [{ t: "Restored" }] : [], acts: u.recSel ? [] : [ibtn("x", "Reject " + t.t, () => rejectFlow(pl.id, [t.id]), "rj"), ibtn("next", "Skip " + t.t, () => act(() => mutate(pl.id, p => Core.skip(p, [t.id]))), "sk"), ibtn("check", "Approve " + t.t, () => approveFlow(pl.id, [t.id]), "ap", { disabled: full ? true : null })],
       sel: u.recSel ? { checked: sel.has(t.id), onchange: on => { if (on) sel.add(t.id); else sel.delete(t.id); onSel(); } } : null }; });
   if (u.recSel) { const b = batchBar(sel, acts()); if (b) box.append(b); }
 }
-const recBatch = (pl, sel, full) => [btn(`Reject ${sel.size}`, "danger sm", () => rejectFlow(pl.id, [...sel], () => sel.clear())), btn(`Approve ${sel.size}`, "ok sm", () => approveFlow(pl.id, [...sel], Core.ORIGIN.BATCH, () => sel.clear()), { disabled: full ? true : null })];
+const recBatch = (pl, sel, full) => [btn(`Reject ${sel.size}`, "danger sm", () => rejectFlow(pl.id, [...sel], () => sel.clear())), btn(`Skip ${sel.size}`, "sm", () => act(() => mutate(pl.id, p => Core.skip(p, [...sel]))).then(() => { sel.clear(); render(); })), btn(`Approve ${sel.size}`, "ok sm", () => approveFlow(pl.id, [...sel], Core.ORIGIN.BATCH, () => sel.clear()), { disabled: full ? true : null })];
 function tabRejected(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "rj");
   const list = Core.idsIn(pl, "REJECTED").sort((a, b) => (pl.rels[b].changedAt || 0) - (pl.rels[a].changedAt || 0)).map(getTrack).filter(Boolean);

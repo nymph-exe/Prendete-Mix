@@ -1692,7 +1692,7 @@ const Classic = {
     const pool = sc.slice(0, Math.max(slots * 2, slots + 5)); const picks = []; const took = fillTaker(apBy, P.pat.repetition ? 2 : 5);
     while (picks.length < slots && pool.length) {
       const ws = pool.map(x => Math.exp(x.s * 2)); const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, i = 0; for (; i < pool.length; i++) { r -= ws[i]; if (r <= 0) break; }
-      const x = pool.splice(Math.min(i, pool.length - 1), 1)[0]; if (took(x.t)) picks.push({ id: x.t.id });
+      const x = pool.splice(Math.min(i, pool.length - 1), 1)[0]; if (took(x.t)) picks.push({ id: x.t.id, rv: Core.relToken(P.pl, x.t.id) }); /* this exact suggestion */
     }
     const fresh = [];
     if (picks.length < slots && !(opt.stopped && opt.stopped())) {
@@ -1894,7 +1894,7 @@ const AI = {
     say(`Asking ${PROVIDERS[ctx.ai.provider].label} to pick ${slots}…`);
     const user = `${directionBlock(pl, ctx.never, ctx.getTrack)}\n\n${stateBlock(pl, ctx.getTrack, { pendingIdx: pend })}\n\nThe playlist has ${slots} open spot${slots === 1 ? "" : "s"}. Fill them with the songs that fit best. Prefer numbers from the waiting list; only suggest new songs if not enough of them fit. Never pick anything that doesn't fit just to fill space. Return JSON: {"pick":[numbers],"new":[{"title":"","artist":"","why":""}]}`;
     const j = await this.ask(ctx, SYS, user, say);
-    const picks = []; for (const n of arr(j && j.pick)) { const t = pend[(+n) - 1]; if (t && !picks.some(p => p.id === t.id) && picks.length < slots) picks.push({ id: t.id }); }
+    const picks = []; for (const n of arr(j && j.pick)) { const t = pend[(+n) - 1]; if (t && !picks.some(p => p.id === t.id) && picks.length < slots) picks.push({ id: t.id, rv: Core.relToken(pl, t.id) }); }
     let fresh = [], missing = [];
     const nu = songsOf(j && j.new);
     if (picks.length < slots && nu.length) { const v = await verifyAll(nu.slice(0, slots - picks.length + 5), R, Object.assign({ stopped: opt.stopped }, ctx), say, "Checking each song in the catalog"); fresh = v.ok.slice(0, slots - picks.length); missing = v.missing; }
