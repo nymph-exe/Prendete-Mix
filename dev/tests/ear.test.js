@@ -15,7 +15,8 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("“no reggaetón”: the sound decides", E.earDecides(S(["reggaeton"])) === true);
   ok("…spelled with the accent too", E.earDecides(S(["reggaetón"])) === true);
   ok("“no trap”: not tested, so the artist's reading still decides", E.earDecides(S(["trap"])) === false);
-  ok("“no reggaetón, no trap”: one untested style keeps today's behaviour for the request", E.earDecides(S(["reggaeton", "trap"])) === false);
+  /* changed 12 Dec (audit GEN-03): each ruled-out style is its own clause, so an untested one no longer switches the tested one off */
+  ok("“no reggaetón, no trap”: the sound still decides reggaetón; trap keeps the artist's reading", E.earDecides(S(["reggaeton", "trap"])) === true && JSON.stringify(E.earClauses(S(["reggaeton", "trap"]))) === '["reggaeton"]');
   ok("nothing ruled out: nothing to decide", E.earDecides(S([])) === false);
 
   /* the verdict: the ruled-out style is the song's top style, at a score of at least 0.25 */

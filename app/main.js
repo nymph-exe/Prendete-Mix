@@ -310,7 +310,7 @@ async function startJob(id, kind) {
       if (job.stop) { report(id, "Stopped. Nothing was added."); return; } /* Random fill approves songs: stopping it means none */
       const why = new Map(r.fresh.map(x => [x.t.id, x.why])); const fresh = new Map(r.fresh.map(x => [x.t.id, x.t]));
       const gt = x => getTrack(x) || fresh.get(x);
-      const ok = (p, x) => Engines.allowedNow(gt(x), p, S.meta.never, gt);
+      const ok = (p, x) => Engines.finalOk(gt(x), p, S.meta.never, gt); /* the current direction, whichever route the pick came by */
       const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.filter(x => ok(p, x.id)).concat(r.fresh.filter(x => ok(p, x.t.id)).map(x => ({ id: x.t.id, isNew: true }))), gt); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
         { epoch: job.epoch, rev: job.rev, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true, cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
       if (!got) { report(id, "Stopped. Nothing was added."); return; }
