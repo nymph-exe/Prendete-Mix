@@ -81,4 +81,23 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
     [R.read("salsa pero que no sea romántica, salsa dura").traits.notStyles, R.read("jazz but nothing smooth").traits.notStyles, R.read("rock, no metal or punk").traits.notStyles.slice().sort()],
     [["salsa romántica"], ["smooth jazz"], ["metal", "punk"]]);
   eq("las limpias: the clean versions, not a name", [R.read("las versiones explícitas del trap, no las limpias").excludeArtists, R.read("las versiones explícitas del trap, no las limpias").traits.explicit], [[], "explicit"]); }
+// An independent review's fresh requests (13 Dec 2026), each a mechanism, not a case:
+{ const tr = t => R.read(t).traits, names = t => { const r = R.read(t); return [...r.referenceArtists, ...r.excludeArtists, ...(r.maybeArtists || []).map(c => c.name)]; };
+  eq("a described kind of lyrics or voice isn't \"no lyrics\": no explicit/english/sad lyrics, no female/autotuned vocals are not instrumental",
+    ["pop for the office, no explicit lyrics", "rock, no english lyrics", "no sad lyrics, indie pop", "no female vocals, rock", "no autotuned vocals, r&b", "sin letras tristes"].map(t => !!tr(t).instrumental), [false, false, false, false, false, false]);
+  eq("…while none at all still is: no lyrics, sin letra, nada con letra, songs without vocals, no singing at all",
+    ["no lyrics, lofi", "sin letra", "música para dormir, nada con letra", "songs without vocals for studying", "instrumental only, no singing at all"].map(t => !!tr(t).instrumental), [true, true, true, true, true]);
+  eq("a describing word before a ruled-out style keeps the style (said back): no mumble rap; but no more rap, nada de rap, no quiero rap rule rap out",
+    [tr("hip hop, no mumble rap").notStyles, tr("no more rap").notStyles, tr("nada de rap").notStyles, tr("no quiero rap").notStyles, tr("No es salsa, es bachata").notStyles], [undefined, ["rap"], ["rap"], ["rap"], ["salsa"]]);
+  eq("each ruled-out item with its own \"no\": what follows without one is wanted (no trap, no drill, uk garage and 2-step)",
+    [tr("no trap, no drill, uk garage and 2-step").keywords, tr("no metal, no punk, indie and shoegaze").keywords], [["uk garage", "2-step"], ["indie", "shoegaze"]]);
+  eq("…while one \"no\" over a list still covers it (no metal, punk, or emo)", tr("no metal, punk, or emo").notStyles.slice().sort(), ["emo", "metal", "punk"]);
+  eq("\"no es para fiesta\": the party is not wanted", [tr("no es para fiesta, es para estudiar").moods, tr("no es para bailar, es para dormir").moods], [["Focus"], []]);
+  eq("songs for kids ruled out: no children's music, and no clean-only rule either", ["no songs for kids please, hip hop", "no music for kids, just trap", "sin musica para niños, reggaeton"].map(t => [R.mentions(t, /\b(kids|niños)\b/i), tr(t).explicit]),
+    [["no", "any"], ["no", "any"], ["no", "any"]]);
+  eq("…while music for kids still asks for clean versions", [tr("music for kids").explicit, tr("canciones para niños").explicit], ["clean", "clean"]);
+  eq("a style word naming something else isn't the style: house party, house cleaning, rock climbing", [tr("playlist for a house party, mostly hip hop").keywords, tr("hip hop for house cleaning").keywords, tr("rock climbing playlist, punk").keywords], [["hip hop"], ["hip hop"], ["punk"]]);
+  eq("a name a cue placed keeps its style words to itself: like Daft Punk and Justice; no Soul Asylum, 90s rock", [tr("like Daft Punk and Justice").keywords, tr("no Soul Asylum, 90s rock").keywords], [[], ["rock"]]);
+  eq("descriptions after nothing or a degree word aren't names: nothing too harsh, nothing distracting", [R.read("hyperpop and glitchcore, nothing too harsh").excludeArtists, R.read("focus music, nothing distracting").excludeArtists, R.read("no drake, no future").excludeArtists], [[], [], ["drake", "future"]]);
+  eq("a list that ends \"and more\" or \"or similar\" ends there", [names("Ryan Castro, Blessd y Mas"), names("Adele, Sam Smith and Stuff Like That"), names("Drake, Future or Similar")], [["Ryan Castro", "Blessd"], ["Adele", "Sam Smith"], ["Drake", "Future"]]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
