@@ -64,4 +64,21 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
   eq("a genre word inside another word isn't that genre (урок, ロックンロール)", [R.read("урок музыки").traits.keywords, R.read("ロックンロール・ウィドウ - 山口百恵").traits.keywords], [[], []]); }
 { const k = t => R.read(t).traits.keywords;
   eq("Vietnamese genres typed with or without marks (đ folds to d)", [k("nhạc đỏ và nhạc vàng").sort(), k("nhac do va nhac vang").sort()], [["nhạc vàng", "nhạc đỏ"], ["nhạc vàng", "nhạc đỏ"]]); }
+// Items of one list are one kind of thing (a third blind set, 13 Dec 2026): a capitalized item listed with a name is a name, unless it
+// reads as something else on its own; and a style asked for with one kind of it ruled out rules out only that kind.
+{ const names = t => { const r = R.read(t); return [...r.referenceArtists, ...r.excludeArtists, ...(r.maybeArtists || []).map(c => c.name)]; };
+  eq("names by their place in a list: Low and Slowdive; Yes, Genesis and Rush; Calle 13 y Orishas; 311, Sublime…",
+    [names("Low and Slowdive, slowcore and shoegaze"), names("Yes, Genesis and Rush, prog"), names("Calle 13 y Orishas"), names("311, Sublime and Slightly Stoopid for the beach")],
+    [["Low", "Slowdive"], ["Yes", "Genesis", "Rush"], ["Calle 13", "Orishas"], ["311", "Sublime", "Slightly Stoopid"]]);
+  eq("a name kept out of the rest of the reading: Japanese Breakfast sets no language, Beach House no house, Grupo Niche no hidden gems",
+    [R.read("Japanese Breakfast and Mitski").traits.languages, R.read("songs like Beach House and Cigarettes After Sex, dreamy and slow").traits.keywords, !!R.read("salsa para bailar, Grupo Niche y Joe Arroyo").traits.gems],
+    [[], [], false]);
+  eq("…but a style, a mood or a year in the list is not a name: Reggaeton, Bad Bunny and Ozuna; Chill, Bon Iver…; UK drill…; Trap Latino 2023",
+    [names("Reggaeton, Bad Bunny and Ozuna"), names("Chill, Bon Iver and Sufjan Stevens"), R.read("UK drill and grime, like Central Cee and Skepta").traits.keywords, names("Hip Hop & Trap Latino 2023 🔥 Lo mejor del Rap")],
+    [["Bad Bunny", "Ozuna"], ["Bon Iver", "Sufjan Stevens"], ["grime", "uk drill"], []]);
+  eq("a lowercase description beside capitalized names isn't a name (…, dreamy and slow)", R.read("songs like Beach House and Cigarettes After Sex, dreamy and slow").referenceArtists, ["Beach House", "Cigarettes After Sex"]);
+  eq("one kind of a wanted style ruled out: salsa pero que no sea romántica; jazz but nothing smooth; rock, no metal or punk stays two styles",
+    [R.read("salsa pero que no sea romántica, salsa dura").traits.notStyles, R.read("jazz but nothing smooth").traits.notStyles, R.read("rock, no metal or punk").traits.notStyles.slice().sort()],
+    [["salsa romántica"], ["smooth jazz"], ["metal", "punk"]]);
+  eq("las limpias: the clean versions, not a name", [R.read("las versiones explícitas del trap, no las limpias").excludeArtists, R.read("las versiones explícitas del trap, no las limpias").traits.explicit], [[], "explicit"]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

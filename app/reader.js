@@ -144,7 +144,7 @@ const HITS_NICHE = /\b(underground|deep cuts?|hidden gems?|lesser[- ]known|less 
 const HITS_PREFER = /\b(hits|top hits|popular|chart|charting|exitos|famous|famos[oa]s?|bangers everyone knows|well[- ]known|conocid[oa]s?)\b/;
 /* words that mean clean and words that mean explicit; the polarity map decides which way each is meant ("no swearing" is clean,
    "no clean edits" is explicit) */
-const CLEAN = /\b(clean|family[- ]friendly|kid[- ]friendly|for kids|for the kids|radio edits?|para ninos|apto para ninos|apta para ninos|censored|censura|censurad[oa]s?)\b/;
+const CLEAN = /\b(clean|limpi[oa]s|versi(?:o|ó)n(?:es)? limpias?|family[- ]friendly|kid[- ]friendly|for kids|for the kids|radio edits?|para ninos|apto para ninos|apta para ninos|censored|censura|censurad[oa]s?)\b/;
 const EXPLICIT = /\b(explicit(?: lyrics| content| versions?)?|explicitas?|explicitos?|uncensored|dirty versions?|swearing|swear words|cursing|curse words|cuss words|profanity|bad words|groserias|groseras?|malas palabras|palabrotas|lenguaje fuerte|vulgar(?:idades)?)\b/;
 const VERSIONS = /\b(remix(es)?|live versions?|en vivo|sped[- ]up|slowed|acoustic|acustic[oa]s?|covers?)\b/;
 const THROWBACK = /\b(throwbacks?|old ?school|oldies|classics|clasicos|retro|vieja escuela|(?:reggaet?on|regg?ae?ton|reggeaton|reguet?on|perreo|dembow|musica|canciones|temas|rock|salsa|merengue|bachata|cumbia|pop|rap|trap|baladas?)\s+(?:viej[oa]s?|antigu[oa]s?|de antes))\b/;
@@ -356,7 +356,52 @@ function inlineSongs(raw, base, tr) {
   }
   return songs;
 }
-function read(text) { try { return readText(text); } finally { SPANS = null; NEGHITS = null; POLC = null; } }
+function read(text) {
+  const once = t => { try { return readText(t); } finally { SPANS = null; NEGHITS = null; POLC = null; } };
+  const r = once(text), P = listNames(text, r, once); if (!P.length) return r;
+  /* names found by their place in a list are kept out of the second reading (so "Beach House" adds no "house", "Japanese Breakfast"
+     no language) and put back afterwards, with the role that reading gives their place */
+  let t2 = String(text || "").normalize("NFC"); const map = new Map();
+  P.forEach((n, i) => { const ph = "Qzx" + String.fromCharCode(97 + i) + "q"; map.set(ph, n); t2 = t2.replace(new RegExp(`(^|[^\\p{L}\\d])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "gu"), (m, a) => a + ph); });
+  const back = v => (typeof v === "string" ? v.replace(/Qzx[a-z]q/g, ph => map.get(ph) || ph) : Array.isArray(v) ? v.map(back) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, back(x)])) : v);
+  return back(once(t2));
+}
+/* Names by their place in a list: "Yes, Genesis and Rush", "Low and Slowdive", "Calle 13 y Orishas", "311, Sublime and Slightly
+   Stoopid". Items of one list are the same kind of thing, so a capitalized item listed with a name the reading found is a name too,
+   unless it reads as something else on its own (a style, a mood, a decade: "Reggaeton, Bad Bunny and Ozuna", "Chill, Bon Iver…") or
+   the reading said it back as not understood only because it couldn't place it. */
+const LIST_SKIP = /^(please|hey|hi|hello|ok|okay|so|also|just|maybe|some|songs?|music|like|give|play|put|make|add|mix|i|i'm|im|i'd|i've|it's|its|that's|let's|we|you|they|he|she|my|me|mi|dame|pon|ponme|quiero|algo|canciones|musica|temas|tipo|como|and|y|or|o|but|pero|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend|lunes|martes|miercoles|jueves|viernes|sabado|domingo|january|february|march|april|june|july|august|september|october|november|december|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)$/;
+const LIST_CUE = /^(?:(?:no|not|sin|without|solo|only|just|ni|nor|except|excepto|menos|like|tipo|como|also|tambien|plus|more|mas)\s+)+/i;
+const isGenreWord = w => { const k = gk(w); return genreIndex().has(k) || GENRES.some(([re]) => new RegExp(`^(?:${re.source.replace(/^\\b|\\b$/g, "")})$`).test(deacc(w))); };
+function listNames(text, r, once) {
+  const t = String(text || "").normalize("NFC"), known = new Set([...r.referenceArtists, ...r.excludeArtists, ...(r.maybeArtists || []).map(c => c.name),
+    ...[...r.include, ...r.references, ...r.excludeSongs].flatMap(x => [x.title, x.artist, ...(x.artists || [])])].filter(Boolean).map(x => deacc(String(x)).trim()));
+  if (!known.size) return [];
+  const unread = new Set((r.unread || []).map(u => deacc(u).trim())), out = [];
+  const W = "[A-ZÁÉÍÓÚÑÜ$\\d][\\p{L}\\d$'’.!*-]*", C = "(?:de|del|la|el|los|las|the|of|da)";
+  const itemRe = new RegExp(`(${W}(?:\\s+(?:${W}|${C}(?=\\s+[A-ZÁÉÍÓÚÑÜ\\d])))*)`, "u");
+  /* text typed in capitals says nothing by its capitals */
+  const letters = t.replace(/[^\p{L}]/gu, ""), shouting = letters.length >= 8 && letters.replace(/[^\p{Lu}]/gu, "").length / letters.length > .6;
+  const facet = x => { if (unread.has(deacc(x)) || x.split(/\s+/).some(w => unread.has(deacc(w)))) return false;
+    const q = once(x), tr = q.traits, k = gk(x); if ([...(tr.keywords || []), ...(tr.notStyles || [])].some(y => gk(y) === k)) return true;
+    if ((q.unread || []).length || (q.referenceArtists || []).length || (q.maybeArtists || []).length) return false;
+    const set = Object.entries(tr).filter(([key, v]) => v && v !== "any" && (!Array.isArray(v) || v.length) && !(key === "genres")).map(([key]) => key);
+    if (x.split(/\s+/).length === 1) return set.length > 0;
+    /* words it reads as something else, with a year or in capitals ("Trap Latino 2023", "CLASICOS DEL PERREO"): a description */
+    return set.length > 0 && (/\d/.test(x) || x === x.toUpperCase()) || (set.length === 1 && !set.includes("keywords")); };
+  const PREP = /^(?:for|para|pa|to|in|en|at|on|with|con|from|desde|please|por|porfa|pls|y|and|o|or|,)$/i, inKnown = x => [...known].some(k => (" " + k + " ").includes(" " + deacc(x) + " ") || (" " + deacc(x) + " ").includes(" " + k + " "));
+  for (const seg of t.split(/[.;:!?\n()]|\s[-–—]\s/)) {
+    const items = seg.split(/\s*,\s*|\s+(?:and|y|e|&|\+|or|o|ni|nor)\s+/i).map(x0 => { const x1 = x0.trim().replace(LIST_CUE, ""), m = itemRe.exec(x1); if (!m) return null;
+      const run = m[1].replace(/[.!-]+$/, "").trim(), next = (x1.slice(m.index + m[0].length).trim().split(/\s+/)[0] || "");
+      /* a capitalized word right before a style or other described word modifies it ("Irish folk", "UK drill", "Sunday dinner") */
+      return next && !PREP.test(next) && (lexiconWord(next) || isGenreWord(next)) ? null : run; });
+    if (!items.some(x => x && known.has(deacc(x)))) continue;
+    for (const x of items) { if (!x || known.has(deacc(x)) || out.includes(x) || x.split(/\s+/).length > 5 || LIST_SKIP.test(deacc(x).toLowerCase()) || (shouting && x === x.toUpperCase()) || !/\p{L}{2}|\d{3}/u.test(x)) continue;
+      if (/^\d{1,2}s?$|^\d{2,4}s$|^(?:19|20)\d\d$|^'\d\ds$/.test(x) || inKnown(x)) continue; /* a decade, a year, a short number; part of a known name, or holding one */
+      if (!facet(x)) out.push(x); }
+  }
+  return out.slice(0, 8);
+}
 function readText(text) {
   /* "la disco" / "discoteca" in Spanish is the club, not the genre */
   /* Spanish genre names, in the English form the genre list and the scene map use */
@@ -395,6 +440,11 @@ function readText(text) {
     add(tr.genres, name); if (x.m[0].length > 2 && !/^(latin[oa]?s?|pop|rock|dance music|alt|asian)$/.test(x.m[0])) add(tr.keywords, styleWord(x.m[0])); }
   for (const x of hits(low, /\b(lo-?fi|ambient|piano|acoustic guitar|synthwave|city pop|bedroom pop|phonk|jersey club|drill|baile funk|guaracha|bachata|merengue|vallenato|tango|flamenco|bolero|kizomba|dancehall|soca|grime|garage|deep house|tech house|afro house|trance|hyperpop|shoegaze|emo|neo soul|boom bap|jazz rap|jazz-hop|chillhop|bossa nova)\b/, cls)) { if (x.soft) continue; if (x.neg) { notStyle(x.m[0]); took(x); } else add(tr.keywords, x.m[0]); }
   for (const x of FG) { if (x.soft || gk(x.g) === "instrumental") continue; if (x.neg) { if (!qualified(x.at)) notStyle(x.g); continue; } if (!tr.keywords.some(k => gk(k) === gk(x.g))) add(tr.keywords, x.g); }
+  /* a style asked for with one kind of it ruled out by a word alone ("salsa, pero que no sea romántica", "jazz but nothing smooth"):
+     that kind is out, the style stays in */
+  for (const x of FG) { if (x.neg || x.soft) continue; const stop = low.slice(x.end).search(/[.;!?\n]/), e = stop < 0 ? low.length : x.end + stop, wre = /\p{L}+/gu; wre.lastIndex = x.end; let w;
+    while ((w = wre.exec(low)) && w.index < e) { if (POLC.pol[w.index] !== NE || w[0].length < 4 || isGenreWord(w[0]) || LANGS.some(([re]) => re.test(w[0])) || SPANS.some(([a, b]) => a <= w.index && w.index < b)) continue; /* a style, a language or a word another rule read is itself */
+      const g = [w[0] + " " + x.g, x.g + " " + w[0]].map(ph => genreIndex().get(gk(ph))).find(Boolean); if (g) { notStyle(g); used(w.index, w.index + w[0].length); } } }
   for (const x of hits(low, REGG_ALT, cls)) { if (x.soft) continue; took(x); if (x.neg) notStyle("reggaeton"); else if (!tr.keywords.some(k => gk(k) === "reggaeton")) add(tr.keywords, "reggaeton"); }
   tr.keywords = tr.keywords.filter(k => !(tr.notStyles || []).some(n => gk(n) === gk(k)));
   tr.genres = tr.genres.filter(g => !(tr.notStyles || []).some(n => gk(n) === gk(g)));
@@ -489,7 +539,8 @@ function readText(text) {
     while ((mm = g.exec(restLow))) { const st = mm.index + mm[0].length; const c = cls.find(c => st >= c.s && st <= c.e) || { e: restLow.length }; let end = c.e;
       const nxt = restLow.slice(st, end).search(/:|,\s*(?:es|son|is|are|it'?s|it is)\s|\b(like|similar to|such as|but|pero|must|include|without|except|no |not |sin |also|tambien|with|con |for |para |that |que |who |which |solo |solamente |only |just |instead|en cambio|mas bien)/); if (nxt > 0) end = st + nxt;
       if (POLC.pol[st] !== PO) continue; /* ruled out or softened: the polarity map's runs below decide those */
-      const chunkRaw = restSlice(st, end); for (const n of splitNames(chunkRaw)) { if (/\sby\s/i.test(n)) continue; push("referenceArtists", cleanName(n)); } } };
+      const chunkRaw = restSlice(st, end), ns = splitNames(chunkRaw), capd = ns.some(n => /^[A-ZÁÉÍÓÚÑÜ$\d]/.test(n));
+      for (const n of ns) { if (/\sby\s/i.test(n) || (capd && n === n.toLowerCase() && !/\s/.test(n) && /(?:y|ful|ous|ive|ic|al|ish|ing|ed)$/.test(deacc(n)))) continue; push("referenceArtists", cleanName(n)); } } }; /* names typed capitalized: a lowercase item beside them describes ("…, dreamy and slow") */
   cueNames(CUE_REF, "referenceArtists"); cueNames(CUE_MUST, "include");
   /* ruled-out names: whatever a "no" governs, cut where the map says the "no" stops, so a positive request after it ("pon salsa", "folk
      is ok", "punk sí") is never banned */
