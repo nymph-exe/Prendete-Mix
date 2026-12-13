@@ -219,7 +219,8 @@ function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep 
 /* a round that failed (offline, out of AI requests…) or was stopped before adding anything: the cleared suggestions come back, except
    one that came back meanwhile, and none into a playlist reset since */
 function restoreUndecided(pl, snap) {
-  if (!snap || !snap.rels || snap.epoch !== pl.epoch) return []; const back = [];
+  if (!snap || !snap.rels || snap.epoch !== pl.epoch) return []; const had = new Set(snap.ids || snap.rels.map(x => x[0]));
+  if (idsIn(pl, S.P).some(id => !had.has(id))) return []; /* another tab's round saved meanwhile: that one stands */ const back = [];
   for (const [id, rel] of snap.rels) if (!pl.rels[id]) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
   if (back.length) log(pl, "round-back", { restored: back.length }); return back; }
 /* Removing an approved song is neutral: out of the playlist and its approval withdrawn, never a rejection, so it can be suggested
@@ -231,8 +232,8 @@ function remove(pl, ids) {
 }
 /* undo of a removal: back where it was, as it was, if it hasn't come back meanwhile and there's room */
 function unremove(pl, snap, why) {
-  const done = []; if (why) why.full = [];
-  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (pl.rels[x.id] || (x.epoch != null && x.epoch !== pl.epoch)) continue; if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
+  const done = []; if (why) { why.full = []; why.reset = []; }
+  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (x.epoch != null && x.epoch !== pl.epoch) { if (why) why.reset.push(x.id); continue; } if (pl.rels[x.id]) continue; if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
     pl.rels[x.id] = Object.assign(JSON.parse(JSON.stringify(x.rel)), { changedAt: now() }); pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); done.push(x.id); }
   if (done.length) log(pl, "unremove", { ids: done }); return done;
 }

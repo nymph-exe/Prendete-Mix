@@ -28,6 +28,10 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
   const back = C.restoreUndecided(pl, snap);
   ok("a failed round puts the cleared suggestions back, except one that came back meanwhile", JSON.stringify(back) === '["s3"]' && pl.rels.s3.state === "PENDING" && pl.rels.s3.batch === "b1" && pl.rels.s4.batch === "b2", { back, rels: pl.rels });
   ok("…and the playlist stays valid", valid(pl) === true, valid(pl)); }
+{ const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(8)], { batchId: "other-tab" }, get);
+  ok("…but not on top of a round another tab saved meanwhile", C.restoreUndecided(pl, snap).length === 0 && !pl.rels.s3 && pl.rels.s8, null); }
+{ const pl = fresh(); C.approve(pl, ["s3"]); const snap = C.remove(pl, ["s3"]); pl.epoch++; const why = {};
+  ok("undo after a reset says why it couldn't", C.unremove(pl, snap, why).length === 0 && JSON.stringify(why.reset) === '["s3"]', why); }
 { const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); pl.epoch++; ok("…but not into a playlist that was reset meanwhile", C.restoreUndecided(pl, snap).length === 0 && !pl.rels.s3, null); }
 { const pl = fresh(); C.approve(pl, ["s3"]); const snap = C.remove(pl, ["s3"]); pl.epoch++;
   ok("undo of a removal doesn't reach into a playlist reset since", C.unremove(pl, snap).length === 0 && !pl.rels.s3, null); }

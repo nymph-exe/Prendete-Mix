@@ -635,6 +635,7 @@ async function removeFlow(id, ids, after) {
   if (after) after(); render(); if (!snap.length) return; const n = snap.length;
   rejectNote(`${n === 1 ? "Song" : n + " Songs"} Removed`, null, async () => {
     const why = {}, got = await act(() => mutate(id, p => Core.unremove(p, snap, why))); if (got === undefined) return; render();
+    if ((why.reset || []).length) { toast("Couldn't put back: the playlist was reset since."); return; }
     const full = (why.full || []).length, back = n - got.length - full, who = k => (k === n ? (n === 1 ? "it" : "they") : String(k)), one = k => k === 1;
     const parts = [full ? `the playlist is full, so ${who(full)} ${one(full) ? "stays" : "stay"} out` : "", back ? `${who(back)} came back as ${one(back) ? "a suggestion" : "suggestions"} meanwhile` : ""].filter(Boolean).join("; ");
     toast(got.length === n ? "Put back." : `${got.length ? `Put back ${got.length} of ${n}` : "Couldn't put back"}: ${parts}.`); });
