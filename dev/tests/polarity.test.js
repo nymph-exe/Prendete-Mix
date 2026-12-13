@@ -47,6 +47,13 @@ for (const q of ["Upbeat songs not about grief", "Música alegre, no sobre el du
 { const m = R.read("Bad Bunny no, Feid sí").maybeArtists; ok("“Bad Bunny no, Feid sí”: Bad Bunny is a possible ban, Feid a possible reference", JSON.stringify(m) === '[{"name":"Bad Bunny","role":"ex"},{"name":"Feid","role":"ref"}]', m); }
 { const m = R.read("reggaeton, Daddy Yankee no").maybeArtists; ok("“reggaeton, Daddy Yankee no”: Daddy Yankee is a possible ban, not a reference", JSON.stringify(m) === '[{"name":"Daddy Yankee","role":"ex"}]', m); }
 { const m = R.read("Daddy Yankee and Don Omar").maybeArtists; ok("…while names with no “no” after them stay references", m.every(c => c.role === "ref") && m.length === 2, m); }
+// review of 12 Dec: names that start with a copula word, "no es X, es Y" with a comma, and tag questions
+{ const r = R.read("indie like Son Lux and Bon Iver"); ok("“Son Lux” keeps its name (only a lowercase “es/son/is” after “no” is dropped)", JSON.stringify(r.referenceArtists) === '["Son Lux","Bon Iver"]', r.referenceArtists); }
+{ const r = R.read("pop, no Son Lux, no Is Tropical"); ok("“no Son Lux, no Is Tropical” bans the whole names", r.excludeArtists.includes("Son Lux") && r.excludeArtists.includes("Is Tropical") && !r.excludeArtists.includes("Lux"), r.excludeArtists); }
+{ const r = R.read("no es Bad Bunny, es Feid"), ban = [...r.excludeArtists, ...(r.maybeArtists || []).filter(c => c.role === "ex").map(c => c.name)];
+  ok("“no es Bad Bunny, es Feid” bans Bad Bunny only; Feid isn't banned", JSON.stringify(ban) === '["Bad Bunny"]', { ex: r.excludeArtists, maybe: r.maybeArtists }); }
+{ const m = R.read("me gusta Feid no?").maybeArtists; ok("“me gusta Feid no?” (a tag question) is no ban", m.every(c => c.role !== "ex"), m); }
+{ const r = rd("reguetón no?"); ok("“reguetón no?” doesn't rule reggaetón out", !has(r.not, "reggaeton"), r); }
 { const r = rd("No Bad Bunny, solo Feid"); ok("“No Bad Bunny, solo Feid” bans only Bad Bunny", JSON.stringify(r.ex) === '["Bad Bunny"]', r); }
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

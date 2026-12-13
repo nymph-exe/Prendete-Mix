@@ -23,6 +23,15 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
   ok("two rounds leave only the second one waiting (it used to add up)", (() => { const p = fresh(); C.clearUndecided(p); C.appendCandidates(p, [5, 6].map(tr), { batchId: "b2" }, get); return C.idsIn(p, "PENDING").sort().join() === "s5,s6"; })(), null);
   ok("…and the playlist stays valid", valid(pl) === true, valid(pl)); }
 
+// a round that fails puts the cleared suggestions back (review of 12 Dec: an offline or quota error used to lose them all)
+{ const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(4)], { batchId: "b2" }, get);
+  const back = C.restoreUndecided(pl, snap);
+  ok("a failed round puts the cleared suggestions back, except one that came back meanwhile", JSON.stringify(back) === '["s3"]' && pl.rels.s3.state === "PENDING" && pl.rels.s3.batch === "b1" && pl.rels.s4.batch === "b2", { back, rels: pl.rels });
+  ok("…and the playlist stays valid", valid(pl) === true, valid(pl)); }
+{ const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); pl.epoch++; ok("…but not into a playlist that was reset meanwhile", C.restoreUndecided(pl, snap).length === 0 && !pl.rels.s3, null); }
+{ const pl = fresh(); C.approve(pl, ["s3"]); const snap = C.remove(pl, ["s3"]); pl.epoch++;
+  ok("undo of a removal doesn't reach into a playlist reset since", C.unremove(pl, snap).length === 0 && !pl.rels.s3, null); }
+
 // Remove: neutral
 { const pl = fresh(); C.approve(pl, ["s3"]); const order0 = pl.order.slice(), snap = C.remove(pl, ["s1"]);
   ok("Remove takes an approved song out of the playlist", !pl.rels.s1 && !pl.order.includes("s1") && C.counts(pl).approved === 1, { order: pl.order });

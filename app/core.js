@@ -213,18 +213,26 @@ function confirmKeep(pl, id) { const r = pl.rels[id]; if (r && r.state === S.A &
 function skip(pl, ids) { const out = uniq(ids).filter(id => stateOf(pl, id) === S.P); for (const id of out) delete pl.rels[id]; if (out.length) pl.updatedAt = now(); return out; }
 /* Recalibrate replaces every undecided suggestion: they're cleared before the new round is looked for, so they can come back in it.
    Only how many were cleared is recorded */
-function clearUndecided(pl) { const ids = idsIn(pl, S.P); for (const id of ids) delete pl.rels[id]; if (ids.length) log(pl, "round", { cleared: ids.length }); return ids; }
+function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep ? ids.map(id => [id, JSON.parse(JSON.stringify(pl.rels[id]))]) : null;
+  for (const id of ids) delete pl.rels[id]; if (ids.length) log(pl, "round", { cleared: ids.length });
+  return o.keep ? { ids, rels, epoch: pl.epoch } : ids; }
+/* a round that failed (offline, out of AI requests…) or was stopped before adding anything: the cleared suggestions come back, except
+   one that came back meanwhile, and none into a playlist reset since */
+function restoreUndecided(pl, snap) {
+  if (!snap || !snap.rels || snap.epoch !== pl.epoch) return []; const back = [];
+  for (const [id, rel] of snap.rels) if (!pl.rels[id]) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
+  if (back.length) log(pl, "round-back", { restored: back.length }); return back; }
 /* Removing an approved song is neutral: out of the playlist and its approval withdrawn, never a rejection, so it can be suggested
    again. Returns what undo needs */
 function remove(pl, ids) {
-  ids = uniq(ids).filter(id => stateOf(pl, id) === S.A); const snap = ids.map(id => ({ id, rel: JSON.parse(JSON.stringify(pl.rels[id])), pos: pl.order.indexOf(id) }));
+  ids = uniq(ids).filter(id => stateOf(pl, id) === S.A); const snap = ids.map(id => ({ id, rel: JSON.parse(JSON.stringify(pl.rels[id])), pos: pl.order.indexOf(id), epoch: pl.epoch }));
   for (const id of ids) delete pl.rels[id]; pl.order = pl.order.filter(x => !ids.includes(x));
   if (ids.length) log(pl, "remove", { ids }); return snap;
 }
 /* undo of a removal: back where it was, as it was, if it hasn't come back meanwhile and there's room */
 function unremove(pl, snap, why) {
   const done = []; if (why) why.full = [];
-  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (pl.rels[x.id]) continue; if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
+  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (pl.rels[x.id] || (x.epoch != null && x.epoch !== pl.epoch)) continue; if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
     pl.rels[x.id] = Object.assign(JSON.parse(JSON.stringify(x.rel)), { changedAt: now() }); pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); done.push(x.id); }
   if (done.length) log(pl, "unremove", { ids: done }); return done;
 }
@@ -361,7 +369,7 @@ function evidence(pl, getTrack) {
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

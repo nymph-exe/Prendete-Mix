@@ -1493,10 +1493,10 @@ async function classicRun(ctx, opt) {
       return [d.cont.length ? `Shares: ${d.cont.join(", ")}.` : "", d.diff.length ? `Differs: ${d.diff.join(", ")}.` : ""].filter(Boolean).join(" ") || null; };
     const EV = new Map(keep.map(x => [x.t.id, styleEvidence(x.t, S, recEv)])), evOf = t => EV.get(t.id);
     /* 4. nothing was known: neither the song's own tags nor its artist (tag look-ups miss many songs; artist look-ups can fail or run out) */
-    const unchecked = `Not checked for ${S.notS.join(" or ")}: no style information was available for this song or its artist`;
+    const unchecked = ev => `Not checked for ${(ev && ev.clauses ? ev.clauses.filter(c => c.state === "not-checked").map(c => c.style) : S.notS).join(" or ")}: no style information was available for this song or its artist`; /* only the styles it wasn't checked for */
     const r = await opt.onBatch(keep.map(x => { const dw = dirWhy(x.t), v = dw ? null : vibe(x.t.f);
       const why = dw ? [x.why ? x.why.replace(/\.?$/, ".") : "", dw].filter(Boolean).join(" ") : [x.why, v].filter(Boolean).join(", ") || null;
-      return { t: x.t, why: (evOf(x.t) || {}).state === "not-checked" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked + "." : why }; })); /* a pick with no reason used to read "null" */
+      return { t: x.t, why: (evOf(x.t) || {}).state === "not-checked" ? (why ? why.replace(/\.?$/, ". ") : "") + unchecked(evOf(x.t)) + "." : why }; })); /* a pick with no reason used to read "null" */
     TR.add("held back after passing: not saved", keep.length - (r.added || 0));
     keep.forEach(x => { if (r.addedIds && r.addedIds.includes(x.t.id)) { const ev = evOf(x.t); if (ev) { const k = ev.source === "recording-audio" && ev.state === "absent" ? "sound" : ev.source === "artist-audio" && ev.state === "absent" ? "artistSound" : ev.source === "artist-prior" ? "artist" : ev.source === "none" ? "none" : ev.state === "indeterminate" ? "tags" : null; if (k) SE[k]++;
       TR.add("ruled-out style: " + (k === "sound" ? "cleared by how the song itself sounds" : k === "artistSound" ? "cleared by how one of the artist's songs sounds" : k === "artist" ? "cleared by the artist's reading only" : k === "none" ? "not checked" : k === "tags" ? "cleared only because its own tags don't name it" : ev.state)); } } });
@@ -1929,11 +1929,12 @@ function undoReading(st) {
   if (d.exclude) { d.exclude.songs = (d.exclude.songs || []).filter(id => !has(prev.exSongs, id)); d.exclude.artists = (d.exclude.artists || []).filter(a => !has(prev.exArtists, banKey(a))); }
 }
 async function applyReading(j, st, o = {}) {
-  undoReading(st); const b = readSnapshot(st);
-  const r = await applyReading0(j, st, o), a = readSnapshot(st), added = (x, y) => y.filter(k => !x.includes(k));
+  undoReading(st); const b = readSnapshot(st); let r;
+  /* recorded even when the reading stops part-way, so what it did add is still known as the reading's, not the user's */
+  try { r = await applyReading0(j, st, o); } finally { const a = readSnapshot(st), added = (x, y) => y.filter(k => !x.includes(k));
   st.dir.inferred = { lists: Object.fromEntries(READ_LISTS.map(k => [k, added(b.lists[k], a.lists[k])])),
     scalars: Object.fromEntries(READ_SCALARS.filter(k => !sameVal(b.scalars[k], a.scalars[k])).map(k => [k, { before: b.scalars[k], after: a.scalars[k] }])),
-    refs: added(b.refs, a.refs), must: added(b.must, a.must), artists: added(b.artists, a.artists), exSongs: added(b.exSongs, a.exSongs), exArtists: added(b.exArtists, a.exArtists) };
+    refs: added(b.refs, a.refs), must: added(b.must, a.must), artists: added(b.artists, a.artists), exSongs: added(b.exSongs, a.exSongs), exArtists: added(b.exArtists, a.exArtists) }; }
   return r;
 }
 async function applyReading0(j, st, o = {}) {

@@ -4,7 +4,7 @@ const { launch, URL: B } = require("./lib.js");
 (async () => {
   const out = []; const say = (n, c, x) => out.push((c ? "ok   " : "FAIL ") + n + (c ? "" : "  " + JSON.stringify(x)));
   const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
-  const run = (emit, skipDuring) => page.evaluate(async ([emit, skipDuring]) => {
+  const run = (emit, skipDuring, mode) => page.evaluate(async ([emit, skipDuring, mode]) => {
     const tr = i => ({ id: "dz:" + (970000 + i), t: "Song " + i, a: "Artist " + i, aid: [970000 + i], dur: 200, lang: { src: "title", main: "en", langs: ["en"] } });
     const pl = Core.createPlaylist({ name: "Rounds " + Math.random(), method: "ARTISTS_AND_SONGS", direction: emptyDir(), capacity: 50, engine: { mode: "classic" } });
     await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }]); S.pls.set(pl.id, pl); S.meta.order.push(pl.id); await saveMeta();
@@ -12,6 +12,8 @@ const { launch, URL: B } = require("./lib.js");
     await mutate(pl.id, p => { Core.appendCandidates(p, first, { batchId: "b1" }, getTrack); Core.approve(p, [first[0].id]); Core.reject(p, [first[1].id]); }, { tracks: () => first });
     const real = Engines.Classic.generate; let takenAtStart = null;
     Engines.Classic.generate = async (ctx, o) => { takenAtStart = Object.keys(ctx.latest().rels).sort();
+      if (mode === "throw") { const e = new Core.OpError("OFFLINE", "Couldn't reach the catalog."); throw e; }
+      if (mode === "stop") { S.jobs.get(pl.id).stop = true; return { found: 0, checked: 0 }; }
       const list = emit.map(i => ({ t: tr(i), why: null })); if (list.length) await o.onBatch(list);
       if (skipDuring) { await mutate(pl.id, p => Core.skip(p, [tr(skipDuring).id])); await o.onBatch([{ t: tr(skipDuring), why: null }]); }
       return { found: list.length, checked: list.length }; };
@@ -19,7 +21,7 @@ const { launch, URL: B } = require("./lib.js");
     const p = S.pls.get(pl.id), saved = (await DB.get("kv", "pl:" + pl.id)).value;
     return { pending: Core.idsIn(p, "PENDING").sort(), savedPending: Core.idsIn(saved, "PENDING").sort(), approved: Core.idsIn(p, "APPROVED"), rejected: Core.idsIn(p, "REJECTED"),
       takenAtStart, last: p.history.filter(e => e.type === "round").pop() || null, report: (S.reports.get(pl.id) || {}).text || "" };
-  }, [emit, skipDuring || 0]);
+  }, [emit, skipDuring || 0, mode || ""]);
   const id = i => "dz:" + (970000 + i);
 
   const a = await run([3, 6, 7]);
@@ -31,6 +33,11 @@ const { launch, URL: B } = require("./lib.js");
 
   const b = await run([]);
   say("a round that finds nothing still clears the old suggestions, and says so", !b.pending.length && /The 3 earlier suggestions were cleared; tap Recalibrate to try again\./.test(b.report), b);
+
+  const d = await run([], 0, "throw");
+  say("a round that fails (offline) puts the earlier suggestions back and says so", JSON.stringify(d.pending) === JSON.stringify([id(3), id(4), id(5)]) && JSON.stringify(d.savedPending) === JSON.stringify(d.pending) && /Your 3 earlier suggestions are still there\./.test(d.report), d);
+  const e = await run([], 0, "stop");
+  say("a round stopped before adding anything keeps the earlier suggestions", JSON.stringify(e.pending) === JSON.stringify([id(3), id(4), id(5)]) && /Stopped\. Nothing was added\. The 3 earlier suggestions were kept\./.test(e.report), e);
 
   const c = await run([6], 6);
   say("a song skipped while the round runs isn't offered again by the same round", !c.pending.length, c);

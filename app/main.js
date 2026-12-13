@@ -34,7 +34,7 @@ function tabSettings(box, pl) {
 }
 function histText(e) {
   const n = e.ids ? e.ids.length : 0;
-  return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, reason: `Reason given for ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, undo: `Undid the rejection of ${n}`, remove: `Removed ${n} from the playlist`, unremove: `Put back ${n}`, round: `Recalibrated: ${e.cleared} earlier suggestion${e.cleared === 1 ? "" : "s"} cleared`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
+  return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, reason: `Reason given for ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, undo: `Undid the rejection of ${n}`, remove: `Removed ${n} from the playlist`, unremove: `Put back ${n}`, round: `Recalibrated: ${e.cleared} earlier suggestion${e.cleared === 1 ? "" : "s"} cleared`, "round-back": `Kept ${e.restored} earlier suggestion${e.restored === 1 ? "" : "s"} (the round didn't finish)`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
     capacity: `Capacity ${e.from} → ${e.to}`, status: e.status === "COMPLETED" ? "Marked as completed" : "Reopened curation", direction: "Direction edited", reset: "Curation reset", rename: "Renamed", engine: `Recommendations by ${e.mode === "ai" ? "AI" : "Classic"}`,
     confirm: "Kept an auto-filled song", migrated: "Set up", artwork: "Artwork changed", "undo-reset": "Reset undone" })[e.type] || e.type;
 }
@@ -302,6 +302,8 @@ async function startJob(id, kind) {
   const netNote = short => { if (!net || !short) return ""; const n = net.get();
     return n.failed > 0 ? ` ${plural(n.failed, "request")} to Deezer or the song table failed during this run (of ${n.asked}${n.shared ? ", counting another run that was going at the same time" : ""}), so songs that fit may have been missed. Try again in a little while.` : ""; };
   const ctx = { latest: () => S.pls.get(id) || null, getTrack, never: S.meta.never, saveTracks, ai: eng.ai, stopped: () => job.stop || !S.pls.has(id) };
+  let round = null; /* Recalibrate's cleared suggestions, to put back if the round fails or is stopped before adding anything */
+  const putBack = async () => { if (!round || !round.ids.length || job.found) return 0; const r = await mutate(id, p => Core.restoreUndecided(p, round)).catch(() => []); round = null; return (r || []).length; };
   try {
     if (kind === "fill") {
       const slots = Core.counts(S.pls.get(id)).available;
@@ -321,8 +323,9 @@ async function startJob(id, kind) {
     } else {
       /* Recalibrate replaces every undecided suggestion (owner's decision, 12 Dec 2026): they're cleared first, from the screen and from
          what the search counts as already taken, so the new round can bring any of them back */
-      const cleared = await mutate(id, p => Core.clearUndecided(p), { epoch: job.epoch, rev: job.rev });
+      round = await mutate(id, p => Core.clearUndecided(p, { keep: true }), { epoch: job.epoch, rev: job.rev });
       if (!S.pls.has(id)) return;
+      const cleared = round.ids;
       const batchId = "b" + Date.now().toString(36); const target = targetFor(S.pls.get(id));
       const seen = new Set(); /* this round only, in memory: a song skipped during the run isn't offered again by the same run */
       const r = await eng.impl.generate(ctx, { target, onProgress: say, stopped: ctx.stopped,
@@ -337,6 +340,7 @@ async function startJob(id, kind) {
         } });
       const miss = (r.missing || []).length;
       const stopped = job.stop && S.pls.has(id);
+      const backN = stopped ? await putBack() : 0; /* stopped before anything was added: as if it never ran */
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
       /* Classic's reading of the starting songs: what they share and what varies (each part's own when the playlist was built in parts) */
       const readOne = (rd, label) => !rd ? "" : (label ? `${label}: ` : "") + [rd.shared.length ? rd.shared.join(", ") : "", rd.varies.length ? `varying in ${rd.varies.join(", ")}` : ""].filter(Boolean).join("; ");
@@ -351,7 +355,7 @@ async function startJob(id, kind) {
         sc.none ? `${sc.none} not checked at all (marked “Not checked”)` : ""].filter(Boolean))}.` : "";
       const prev = cleared.length === 1 ? "the earlier suggestion" : `the ${cleared.length} earlier suggestions`, prevIs = cleared.length === 1 ? "was" : "were";
       const was = cleared.length ? ` They replace ${prev}.` : "";
-      report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.${was}` : `Stopped. Nothing was added.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared.` : ""}`)
+      report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.${was}` : `Stopped. Nothing was added.${backN ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} kept.` : ""}`)
         : job.found ? `${plural(job.found, "new recommendation")} added.${was}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
         : `No new songs that fit turned up this time.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared; tap Recalibrate to try again.` : " Nothing else changed."}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,
         reading ? { action: h("a", { class: "lnk", href: `#/p/${encodeURIComponent(id)}/settings`, text: "Change the direction" }) } : undefined);
@@ -360,7 +364,8 @@ async function startJob(id, kind) {
     if (typeof console !== "undefined" && !(e instanceof Core.OpError)) console.error("[mixer] job", e);
     if (!S.pls.has(id) || (e && e.code === "GONE")) return;
     const msg = e instanceof Core.OpError ? e.message : "Something unexpected went wrong. Try again.";
-    report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg, { err: !job.found });
+    const backN = await putBack(); const kept = backN ? ` Your ${backN === 1 ? "earlier suggestion is" : backN + " earlier suggestions are"} still there.` : "";
+    report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg + kept, { err: !job.found });
   } finally { if (net) net.end(); S.jobs.delete(id); if (S.pls.has(id)) refresh(id); }
 }
 

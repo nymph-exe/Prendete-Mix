@@ -28,5 +28,12 @@ const view = st => { const f = st.dir.form, so = a => [...(a || [])].map(x => (t
   { const st = await read(empty(), "Jazz from 1995"); st.dir.form.era = [1980, 1989]; /* the user changed the years by hand */
     await read(st, "Techno");
     ok("a field the user changed by hand after the reading isn't reset by the next one", JSON.stringify(st.dir.form.era) === "[1980,1989]", st.dir.form.era); }
+  { const st = await read(empty(), "Jazz in English"), keep = R.isInstrumental; let threw = false, mid = null;
+    /* a reading that stops part-way, after it changed the form (here a late step throws): what it added is still the reading's */
+    R.isInstrumental = () => { throw new Error("boom"); };
+    try { st.dir.text = "Techno in German"; await E.applyReading(R.read("Techno in German"), st, { genres: [] }); } catch { threw = true; } finally { R.isInstrumental = keep; }
+    mid = st.dir.form.langs.slice(); await read(st, "Soul");
+    ok("(the injected failure came after German was added)", threw && mid.includes("de"), { threw, mid });
+    ok("a reading that failed part-way doesn't leave its additions behind as if typed by hand", !st.dir.form.langs.includes("de") && !st.dir.form.genres.some(g => /electro/i.test(g.name)), { threw, form: st.dir.form }); }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
