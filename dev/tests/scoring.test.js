@@ -30,7 +30,8 @@ const fit = (bpms, b) => { const D = E.directionOf(bpms.map(x => ({ t: { f: { bp
 // 4. language: a lookup that found nothing adds no evidence, so the verdict is the one before the lookup
 { E.ART.set(992222, { v: [["jazz", 1]], area: "Mexico", at: Date.now() }); const R = E.rules({ direction: { form: { langs: ["en"] } } }, []), t = { id: "s1", t: "Song 1", a: "Artist 1", aid: [992222] };
   const before = E.langVerdict(t, R), after = E.langVerdict(Object.assign({}, t, { lang: { src: "unknown" } }), R);
-  ok("English asked, Mexican artist, lyrics not found: the same doubt as before looking (not a ban)", before === "doubt" && after === "doubt", [before, after]);
+  /* 13 Dec 2026 (owner): language is a requirement admitted on evidence; the artist's other lyrics are checked first (language.test.js) */
+  ok("English asked, Mexican artist: to be checked before looking; after looking with only that clue, not admitted", before === "check" && after === "no", [before, after]);
   ok("…while lyrics actually read in Spanish still rule it out", E.langVerdict(Object.assign({}, t, { lang: { src: "lyrics", main: "es", langs: ["es"] } }), R) === "no", null); }
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

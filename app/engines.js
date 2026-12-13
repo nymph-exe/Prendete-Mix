@@ -143,15 +143,20 @@ const areaLang = t => { const id = (t.aid || [])[0], a = ART.get(id); const ar =
 const ATL = new Map();
 function titleLang(id, tracks) { if (!id || ATL.has(id)) return; const g = (tracks || []).filter(t => (t.aid || [])[0] === id).map(t => Cat.guessLang(t.t)).filter(Boolean); if (g.length < 3) return;
   const c = new Map(); g.forEach(l => c.set(l, (c.get(l) || 0) + 1)); const [l, n] = [...c].sort((a, b) => b[1] - a[1])[0]; if (n / g.length >= .7) ATL.set(id, l); }
+/* A language request ("en español", "nothing in English") is a requirement, so a song gets in on evidence (owner's decision, 13 Dec 2026):
+   its own lyrics; else the lyrics of the artist's other songs (artistLangs looks them up); else its title, read together with the
+   artist's country and scenes. The country alone never says what a song is in, but when it is the only clue and it points to another
+   language, the song isn't admitted: an English song by a US artist can't reach a Spanish playlist for want of lyrics on file.
+   "check": not looked up yet with only a contrary clue, so not admitted until looked up. */
 function langVerdict(t, R) {
   if (!R.langs.length && !R.notLangs.length) return "ok";
   const L = t.lang, al = areaLang(t), other = l => !!l && ((R.langs.length > 0 && !R.langs.includes(l)) || R.notLangs.includes(l));
-  /* not looked up yet, or looked up and no lyrics found: the artist's country only raises a doubt. An instrumental isn't "in Spanish" */
-  if (!L || !L.src) return other(al) ? "doubt" : "unknown";
-  if (L.src === "unknown") return other(al) ? "doubt" : "unknown"; /* found nothing: the same as before looking (the country is only a prior) */
+  if (!L || !L.src) return other(al) ? "check" : "unknown";
+  if (L.src === "unknown") return other(al) ? "no" : "unknown"; /* looked up (lyrics, the artist's lyrics): nothing but a contrary clue */
   if (L.src === "instrumental") return R.langs.length ? "no" : "ok";
   if (L.src === "title" && other(L.main) && other(al)) return "no";
-  const sure = L.src === "lyrics" || L.src === "artist"; /* "artist": the lyrics of two or more of their songs already agreed */
+  if (L.src === "title" && other(L.main) && al && !other(al)) return "unknown"; /* a one-word title ("Baby") against the artist's own language */
+  const sure = L.src === "lyrics" || L.src === "artist"; /* "artist": the lyrics of two or more of their songs agree */
   if (R.notLangs.length && L.main && R.notLangs.includes(L.main)) return sure ? "no" : "doubt";
   if (R.langs.length && !L.langs.some(l => R.langs.includes(l))) return sure ? "no" : "doubt";
   return "ok";
@@ -177,7 +182,7 @@ function eligible(t, R, getTrack, opts = {}) {
   if (R.explicit === "explicit" && t.exp === "clean") return "clean";
   { const y = t.firstY || t.y; if (R.era && y && (y < R.era[0] || y > R.era[1])) return "era"; } /* the first release decides, as in eraVerdict */
   if (R.avoidHits && ((t.rank || 0) > (R.gems ? 560000 : 750000) || (popOf(t) || 0) >= (R.gems ? 75 : 85))) return "hit";
-  if (langVerdict(t, R) === "no") return "language";
+  { const lv = langVerdict(t, R); if (lv === "no" || (lv === "check" && !opts.beforeLookup)) return "language"; } /* beforeLookup: an early pass; the language check comes after the lookup */
   if (!bpmOk(t, R)) return "tempo";
   return null;
 }
@@ -210,6 +215,25 @@ async function songTagsFor(tracks, { lastfm = 0 } = {}) {
       const T = v && tg.get(v.rec); const tot = T ? Object.values(T).reduce((a, b) => a + b, 0) : 0; t.tg = tot >= 2 ? vecOf(T) || [] : []; } } catch {}
   const LF = Cat.LastFm; if (lastfm && LF && LF.key()) await Promise.all(need.filter(t => !(t.tg || []).length).slice(0, lastfm).map(async t => {
     try { const T = await LF.trackTags(t.t, Core.firstArtist(t.a)); if (T) t.tg = vecOf(T) || []; } catch {} }));
+}
+/* songs with no lyrics of their own on file and only a clue pointing away from the request: the lyrics of up to three of the artist's
+   other songs decide (two agreeing). Cached per artist on the artist record; budget: artists per call and a time limit */
+const ALY = new Map();
+async function artistLyricLang(aid) {
+  if (aid == null) return null; if (ALY.has(aid)) return ALY.get(aid); const a = ART.get(aid);
+  if (a && a.lyl && Date.now() - (a.lyl.at || 0) < ART_TTL) { ALY.set(aid, a.lyl.main || null); return a.lyl.main || null; }
+  const p = (async () => { const tops = await Deezer.top(aid, 5).catch(() => []); const by = {}; let n = 0;
+    for (const x of tops.slice(0, 4)) { if (n >= 3) break; const L = await Cat.languageOf(x, true).catch(() => null); if (L && L.src === "lyrics" && L.main) { by[L.main] = (by[L.main] || 0) + 1; n++; } }
+    const top = Object.entries(by).sort((u, v) => v[1] - u[1])[0], main = top && top[1] >= 2 && top[1] / n >= .66 ? top[0] : null;
+    ART.set(aid, Object.assign({}, ART.get(aid) || {}, { lyl: { main, n, at: Date.now() } })); artSave(); return main; })();
+  ALY.set(aid, p); const v = await p; ALY.set(aid, v); return v;
+}
+async function artistLangs(tracks, R, budget = { n: 6 }, wait = 6000) {
+  if (!R.langs.length && !R.notLangs.length) return;
+  const need = tracks.filter(t => t && t.lang && t.lang.src === "unknown" && (t.aid || [])[0] != null && langVerdict(t, R) === "no");
+  const aids = [...new Set(need.map(t => t.aid[0]))].filter(a => ALY.has(a) || (ART.get(a) || {}).lyl || budget.n-- > 0);
+  await Promise.race([Promise.all(aids.map(a => artistLyricLang(a).catch(() => null))), Core.sleep(wait)]);
+  for (const t of need) { const m = ALY.get(t.aid[0]); if (typeof m === "string") t.lang = { main: m, langs: [m], src: "artist" }; }
 }
 async function langsFor(tracks, save, deep = false) {
   const need = tracks.filter(t => t && (!t.lang || (deep && !t.lang.deep && (t.lang.src === "unknown" || t.lang.src === "title"))));
@@ -661,7 +685,7 @@ function rejPenalty(t, P) {
 /* the rest: language and what the request asks for. At 1.2 or more a song is left out */
 function penalty(t, P) {
   let p = 0; const pop = popOf(t);
-  const lv = langVerdict(t, P.R); if (lv === "doubt") p += .8; else if (lv === "unknown") p += .25;
+  const lv = langVerdict(t, P.R); if (lv === "doubt" || lv === "check") p += .8; else if (lv === "unknown") p += .25;
   /* a soft preference, so it uses what's already known (lyrics language, the artist's country, the title) instead of fetching lyrics */
   if (P.home && !(t.lang && t.lang.src === "instrumental")) { const l = (t.lang && t.lang.main) || areaLang(t) || Cat.guessLang(t.t); if (l && !P.home.includes(l)) p += t.lang && t.lang.src === "lyrics" ? .7 : .4; }
   if (P.R.preferHits) p -= .4 * Math.min(1, (t.rank || 0) / 800000) + (pop != null && pop >= 70 ? .2 : 0);
@@ -944,7 +968,7 @@ async function styleProfile(P, ctx, say) {
     if (bare.length) await lfmFill(bare.map(t => ({ id: t.aid[0], name: Core.firstArtist(t.a) })), P.lfBudget).catch(() => {}); }
   P.spBudget = { n: 10 }; if (Cat.Spotify && Cat.Spotify.ready()) { const bare = sample.map(x => x[0]).filter(t => (t.aid || [])[0] && !((ART.get(t.aid[0]) || {}).v)).slice(0, 6);
     if (bare.length) await spFill(bare.map(t => ({ id: t.aid[0], name: Core.firstArtist(t.a) })), P.spBudget).catch(() => {}); }
-  P.sndBudget = { n: 4 }; const thinSeeds = sample.map(x => x[0]).filter(t => (t.aid || [])[0] && t.prev && !((ART.get(t.aid[0]) || {}).v)).slice(0, 3);
+  P.alyBudget = { n: 8 }; P.sndBudget = { n: 4 }; const thinSeeds = sample.map(x => x[0]).filter(t => (t.aid || [])[0] && t.prev && !((ART.get(t.aid[0]) || {}).v)).slice(0, 3);
   if (thinSeeds.length && G.Sound) { say && say("Listening to songs no database knows yet…"); await soundFill(thinSeeds.map(t => ({ id: t.aid[0], name: Core.firstArtist(t.a), prev: t.prev, dz: t.dz, prevAt: t.prevAt })), P.sndBudget).catch(() => {}); }
   if (want.length) { const unk = [...P.W.values()].filter(c => { const a = ART.get(c.id); return a && !a.v; }).sort((a, b) => b.w - a.w).slice(0, 4).map(c => ({ id: c.id, name: c.name }));
     discogsFill(unk, P.dgBudget).catch(() => {}); /* not awaited: later checks pick the answers up */ }
@@ -1450,7 +1474,7 @@ async function classicRun(ctx, opt) {
          no lyrics look-up needed. Songs with missing or conflicting clues still get checked. */
       for (const x of b) { if (x.t.lang) continue; const al = areaLang(x.t), tg = Cat.guessLang(x.t.t);
         if (al && tg === al && (!P.R.langs.length || P.R.langs.includes(al)) && !P.R.notLangs.includes(al)) x.t.lang = { main: al, langs: [al], src: "artist" }; }
-      await langsFor(b.map(x => x.t), ctx.saveTracks, true).catch(() => {}); b.forEach(x => noteLang(x.t));
+      await langsFor(b.map(x => x.t), ctx.saveTracks, true).catch(() => {}); await artistLangs(b.map(x => x.t), P.R, P.alyBudget).catch(() => {}); b.forEach(x => noteLang(x.t));
     } else langsFor(b.map(x => x.t), ctx.saveTracks, false).catch(() => {}); /* fills in afterwards */
     /* last word on style: whatever path a song came by, an off-style lead artist doesn't get in */
     if (S.strict) { const unk = b.filter(x => !(ART.get((x.t.aid || [])[0]) || {}).v); if (unk.length) { MBQ.n = Math.max(MBQ.n, Math.min(4, unk.length)); await stylesFor(unk.map(x => x.t), { retry: true }); } }
@@ -1539,7 +1563,7 @@ async function classicRun(ctx, opt) {
         const skip = k => { TR.add("before checks: " + k); };
         const art = primary(t0); if ((inPl.get(art) || 0) >= plCap) { skip("artist limit"); continue; }
         if ([...buf, ...picks].filter(x => primary(x.t0 || x.t) === art).length >= capOf(t0) + 1) { skip("artist limit"); continue; }
-        const nope = eligible(Object.assign({}, t0, { y: null }), P.R, ctx.getTrack); if (nope) { skip(nope); continue; }
+        const nope = eligible(Object.assign({}, t0, { y: null }), P.R, ctx.getTrack, { beforeLookup: true }); if (nope) { skip(nope); continue; }
         if (Core.findDuplicate(cur, t0, ctx.getTrack) || songKeys(t0).some(k => runKeys.has(k))) { skip("same song already there"); continue; }
         if ((c.via === "known" || c.via === "ref") && (t0.aid || [])[0] !== c.id) { skip("guest spot"); continue; } /* their own songs, not guest spots on someone else's */
         let sf = c.sf, ear = c.ear; if (c.pool) { sf = styleFit((t0.aid || [])[0], S); ear = false; if (!styleGate(sf, S, t0._trust)) { if (sf.no && byEar((t0.aid || [])[0], t0._trust)) ear = true; else { skip(sf.no ? "artist of the ruled-out style" : "off-style"); continue; } } if (broadTaste && !(sf.known && sf.fit >= .35)) { skip("off the playlist's taste"); continue; } }
@@ -1575,7 +1599,7 @@ async function classicRun(ctx, opt) {
       if (ev === "clear") recEv.set(t.id, { present: false, audio: true, via });
       /* dated after the era by an artist active in it: maybe a reissue, so the year is checked later instead of here */
       const aa = ART.get((t.aid || [])[0]) || {}, by = aa.by ? aa.by + (aa.type === "Person" ? 20 : 0) : null, maybeReissue = P.R.era && t.y > P.R.era[1] && by && by <= P.R.era[1];
-      const nope = eligible(Object.assign({}, t, { lang: null }, maybeReissue ? { y: null } : {}), P.R, ctx.getTrack); if (nope) { TR.add("before checks: " + nope); return; }
+      const nope = eligible(Object.assign({}, t, { lang: null }, maybeReissue ? { y: null } : {}), P.R, ctx.getTrack, { beforeLookup: true }); if (nope) { TR.add("before checks: " + nope); return; }
       const c = picks[k].c; const from = [...(c.from || [])].filter(Boolean).slice(0, 2);
       const hint = (P.hints || []).find(h => h.id === c.id);
       const why = c.pool ? picks[k].t0._why : c.via === "known" ? `More from ${c.name}, already on this playlist` : hint ? `${c.name} comes up in ${hint.via}'s songs` : c.via === "ref" ? `By ${c.name}, one of your reference artists`
@@ -1656,7 +1680,7 @@ const Classic = {
     const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say);
     say(`Weighing ${P.ev.pending.length} recommendations…`);
     const pend0 = P.ev.pending.slice(-240);
-    await Promise.all([featuresFor(pend0, ctx.saveTracks), (P.R.langs.length || P.R.notLangs.length) ? langsFor(pend0.slice(-120), ctx.saveTracks, true) : null]);
+    await Promise.all([featuresFor(pend0, ctx.saveTracks), (P.R.langs.length || P.R.notLangs.length) ? langsFor(pend0.slice(-120), ctx.saveTracks, true).then(() => artistLangs(pend0, P.R)) : null]);
     const S = await styleProfile(P, ctx, null); await stylesFor(pend0);
     const S0f = earDecides(S) ? Object.assign({}, S, { notS: S.notS.filter(n => !earCovers(n)) }) : null, keyOf = t => earClauses(S).map(skey).sort().join("+") + "|" + t.id;
     const pend = pend0.filter(t => !eligible(t, P.R, ctx.getTrack) && /* versions follow the current direction too */ (S0f && EARV.get(keyOf(t)) === "present" ? false
@@ -1812,7 +1836,7 @@ async function verifyAll(items, R, ctx, say, label) {
     const title = String(it.title || "").trim(), artist = String(it.artist || "").trim(); if (!title || !artist) continue;
     let t; try { t = await Cat.resolve(title, artist); } catch { throw new Core.OpError("OFFLINE", "Couldn't reach Deezer or Apple Music to check the suggestions. Check your connection and try again; nothing was added."); }
     if (!t) { missing.push(`${title} — ${artist}`); continue; }
-    await langsFor([t], ctx.saveTracks, !!(R.langs.length || R.notLangs.length));
+    await langsFor([t], ctx.saveTracks, !!(R.langs.length || R.notLangs.length)); await artistLangs([t], R).catch(() => {});
     if (eligible(t, R, ctx.getTrack)) { skipped.push(line(t)); continue; }
     if (ok.some(x => Core.sameRecording(x.t, t))) continue;
     ok.push({ t, why: String(it.why || "").slice(0, 160) });
@@ -1993,7 +2017,7 @@ async function applyReading0(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY, FUSION);
