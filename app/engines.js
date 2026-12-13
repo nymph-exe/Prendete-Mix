@@ -1032,7 +1032,10 @@ function styleRelation(id, S) {
    them. Heard: the sound decides, both ways (a Latin trap song by an artist who also makes reggaetón gets in; a reggaetón song by
    a pop artist doesn't). Not heard (no preview, failed, over budget): the artist's reading decides, as before. */
 const EAR_STYLES = ["reggaeton"];
-const EAR_MORE = true; /* Apple previews and the artist's other songs for songs with no Deezer preview (see earListen) */
+/* Apple previews and the artist's other songs for songs with no Deezer preview (see earListen). Off: on a fresh sample of 700 songs
+   scored by a protocol written before collection it gained 0.017 balanced accuracy (interval −0.005 to 0.048, short of the 0.02 with an
+   interval above 0 it needed) and left out more bachata and dembow. Kept for the next test, not used. */
+const EAR_MORE = false;
 const earCovers = n => EAR_STYLES.some(v => tagSim(n, v) >= .9);
 /* the ruled-out styles the sound decides in this request; the others keep the artist's reading (clauseEvidence) */
 const earClauses = S => (S.notS || []).filter(earCovers);
