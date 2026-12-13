@@ -341,6 +341,7 @@ async function startJob(id, kind) {
       const miss = (r.missing || []).length;
       const stopped = job.stop && S.pls.has(id);
       const backN = stopped ? await putBack() : 0; /* stopped before anything was added: as if it never ran */
+      if (!stopped && round && S.pls.has(id)) { const rn = round.round; await mutate(id, p => Core.roundDone(p, rn), { quiet: true }).catch(() => {}); } /* it ended: its cleared queue is no longer handed on */
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
       /* Classic's reading of the starting songs: what they share and what varies (each part's own when the playlist was built in parts) */
       const readOne = (rd, label) => !rd ? "" : (label ? `${label}: ` : "") + [rd.shared.length ? rd.shared.join(", ") : "", rd.varies.length ? `varying in ${rd.varies.join(", ")}` : ""].filter(Boolean).join("; ");

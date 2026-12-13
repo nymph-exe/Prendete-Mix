@@ -219,7 +219,7 @@ const relToken = (pl, id) => { const r = pl.rels[id]; return r ? `${r.round || 0
 function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep ? ids.map(id => [id, JSON.parse(JSON.stringify(pl.rels[id]))]) : null;
   /* a round that starts while the previous one has added nothing yet (still running in another tab, or failed) takes over what that
      one cleared, so if this round fails too, the queue from before both comes back (review, 13 Dec) */
-  const prev = pl.cleared; if (o.keep && prev && prev.epoch === pl.epoch && prev.round === (pl.round || 0) && !ids.some(id => (pl.rels[id].round || 0) === prev.round))
+  const prev = pl.cleared; if (o.keep && prev && Array.isArray(prev.rels) && prev.epoch === pl.epoch && prev.round === (pl.round || 0) && !ids.some(id => (pl.rels[id].round || 0) === prev.round))
     for (const [id, rel] of prev.rels) if (!rels.some(([x]) => x === id) && !pl.rels[id]) rels.push([id, rel]);
   for (const id of ids) delete pl.rels[id]; pl.round = (pl.round || 0) + 1; if (ids.length) log(pl, "round", { cleared: ids.length });
   if (o.keep) pl.cleared = { round: pl.round, epoch: pl.epoch, rels };
@@ -231,7 +231,9 @@ function restoreUndecided(pl, snap) {
   if (!snap || !snap.rels || snap.epoch !== pl.epoch || (snap.round != null && (pl.round || 0) !== snap.round)) return [];
   if (Object.values(pl.rels).some(r => r.state === S.P && (r.round || 0) === snap.round)) return []; const back = [];
   for (const [id, rel] of snap.rels) if (!pl.rels[id]) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
-  if (back.length) log(pl, "round-back", { restored: back.length }); return back; }
+  if (back.length) log(pl, "round-back", { restored: back.length }); if (pl.cleared && pl.cleared.round === snap.round) delete pl.cleared; return back; }
+/* a round that ended (whether or not it found anything) no longer hands its cleared queue on (review, 13 Dec) */
+function roundDone(pl, round) { if (pl.cleared && (round == null || pl.cleared.round === round)) { delete pl.cleared; return true; } return false; }
 /* Removing an approved song is neutral: out of the playlist and its approval withdrawn, never a rejection, so it can be suggested
    again. Returns what undo needs */
 function remove(pl, ids) {
@@ -307,6 +309,7 @@ function setOrder(pl, ids) {
 }
 function editDirection(pl, direction, { reset = false } = {}) {
   pl.direction = direction; pl.dirRev = (pl.dirRev || 0) + 1; /* a run started on the old direction can't save into the new one */
+  delete pl.cleared; /* suggestions cleared under the old direction are never put back under the new one */
   if (reset) {
     const keep = {}; const keepOrder = [];
     for (const id of pl.order) { const r = pl.rels[id]; if (r && r.mandatory) { keep[id] = { state: S.A, mandatory: true, origin: ORIGIN.MANDATORY, recAt: r.recAt, changedAt: now() }; keepOrder.push(id); } }
@@ -342,6 +345,7 @@ function checkShape(pl) {
   if (!isObj(pl.rels)) bad(`${nm} is missing its songs`);
   for (const k in pl.rels) if (!isObj(pl.rels[k])) bad(`${nm} has a damaged song entry`);
   if (!Array.isArray(pl.order) || pl.order.some(x => typeof x !== "string")) bad(`${nm} has a damaged song order`);
+  if ("cleared" in pl && !(isObj(pl.cleared) && Array.isArray(pl.cleared.rels) && pl.cleared.rels.every(x => Array.isArray(x) && typeof x[0] === "string" && isObj(x[1])))) delete pl.cleared; /* optional; a damaged one is dropped */
   if (!Number.isFinite(pl.capacity) || pl.capacity < 1) bad(`${nm} has no capacity`);
   if (!Array.isArray(pl.history)) pl.history = []; else pl.history = pl.history.filter(isObj);
   if (!Array.isArray(pl.batches)) pl.batches = []; else pl.batches = pl.batches.filter(isObj);
@@ -381,7 +385,7 @@ function evidence(pl, getTrack) {
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

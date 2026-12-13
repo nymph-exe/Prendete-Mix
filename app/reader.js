@@ -31,7 +31,7 @@ const CUE_TABLE = [
   ["soft", String.raw`(?:a little(?: bit)?(?: of)?|a bit of|some|un poco de|un poquito de|algo de)(?=\s[^,.;!?]{1,30}\s(?:is|are|esta|estan|es)\s+(?:fine|ok|okay|bien|cool|good))|less|fewer|not (?:too|so|as) much|no tant[oa]s?|no tan|no muy|no tan seguido|un poco menos|a (?:bit|little) less|maybe fewer`],
   ["instead", String.raw`instead of|en vez de|en lugar de|rather than|in place of`],
   ["neg", String.raw`don'?t (?:want|like|need|play|include|add|give|put|love)|do not (?:want|like|need|play|include|add|give|put)|no (?:quiero|queremos|me gustan?|me encantan?|soporto|aguanto|pongas|incluyas|metas|agregues|pongan)|can'?t stand|cannot stand|can'?t take|can'?t deal with|(?:tired|sick) of|fed up with|done with|not (?:into|feeling|a (?:big )?fan of)|(?:hard |i'?ll |i will )?pass on|paso de(?:l)?|hasta (?:la madre|el gorro|la coronilla|el copete) de(?:l)?|i'?m (?:so )?over|i am (?:so )?over|(?:ya )?me (?:canse|harte|aburri|aburre|aburren|cansa|cansan|harta|hartan|tiene(?:n)? (?:cansad[oa]s?|hart[oa]s?|aburrid[oa]s?))(?: con| de(?:l)?)?|no soy (?:muy )?(?:fan|fanatic[oa]) de(?:l)?|hart[oa]s? de(?:l)?|cansad[oa]s? de(?:l)?|basta de(?:l)?|enough (?:with|of)|no more|ya no|no mas|leave out|keep out|rule out|get rid of|remove|ban|banned|exclude|excluding|exclu(?:ye|yan|ir|yendo|yamos)|elimin(?:a|ar|en|emos|ando)|quit(?:a|ale|ales|ar|en|emos|ando)|qu[ií]tale|sac(?:a|ale|ales|ar|ando)|saquen|saquemos|dej(?:a|ar|en|emos) fuera|fuera(?! de)|without|w/o|sin|nada de(?:l)?|nada|nothing|none|ningun[oa]?|never|nunca|jamas|avoid|avoiding|evit(?:a|ar|ando|emos|en|es)|skip|skipping|hate|hating|odi(?:o|amos|an)|detest(?:o|amos|an)|dislike|minus|zero|cero|ni|nor|neither|tampoco|isn'?t|is not|aren'?t|are not|wasn'?t|no(?!\s+(?:wave|melody trap)(?![\p{L}]))|not|pas de|pas d'|pas d’|sans|aucune?(?: de)?|jamais de|sem|nem|nao`],
-  ["posv", String.raw`give me|gimme|play|i want|we want|i'?d like|i would like|i like|i love|me gustan?|me encantan?|quiero|queremos|pon|ponme|ponle|dame|danos|prefer|prefiero|add|agrega|anade|include|incluye|instead|en cambio|mejor|mas bien|rather|solo|solamente|unicamente|only|just|puro|pura|puros|puras|exclusively|purely|tambien|also|as well|plus|more|mas|y con|and with|pero si|y si|but yes|and yes|quero|queremos|coloca|toca|bota|je veux|on veut|donne-moi|mets|mais plutot|plutot`],
+  ["posv", String.raw`mas que nada|sobre todo|give me|gimme|play|i want|we want|i'?d like|i would like|i like|i love|me gustan?|me encantan?|quiero|queremos|pon|ponme|ponle|dame|danos|prefer|prefiero|add|agrega|anade|include|incluye|instead|en cambio|mejor|mas bien|rather|solo|solamente|unicamente|only|just|puro|pura|puros|puras|exclusively|purely|tambien|also|as well|plus|more|mas|y con|and with|pero si|y si|but yes|and yes|quero|queremos|coloca|toca|bota|je veux|on veut|donne-moi|mets|mais plutot|plutot`],
   ["bound", String.raw`but|pero|sino|however|though|although|aunque|yet|mais`],
   ["purpose", String.raw`for|para|pa|pa'|pa'l|pal|pour|pra|pro`],
   ["copula", String.raw`[,:]\s*(?:es|son|it'?s|it is|they'?re|they are)`],
@@ -40,7 +40,7 @@ const CUE_TABLE = [
 ];
 /* where a sentence ends: not after "Dr" or "St" ("Dr. Dre"), not in ".." ("Fred again.."), not "!" inside a name ("Panic! at the
    Disco"); an ellipsis does end one */
-const SENT_END = String.raw`\.{3,}|…|(?<!(?:^|[^\p{L}])(?:dr|mr|mrs|ms|st|jr|sr|ft|feat|vs|mt|vol|no)|\.)\.(?!\.)|!(?!\s+(?:at|the|and|of|in|on|de|del|y|en)\s)|[;?\n¿¡]`;
+const SENT_END = String.raw`\.{3,}|…|(?<!(?:^|[^\p{L}])(?:dr|mr|mrs|ms|st|jr|sr|ft|feat|vs|mt|vol|no)|\.)\.(?!\.)|!(?!\s+(?:at|of|in|on|de|del|en)\s)|[;?\n¿¡]`;
 const CUE_RE = new RegExp(CUE_TABLE.map(([, s]) => `(?<![\\p{L}\\p{N}'])(${s})(?![\\p{L}\\p{N}])`).join("|") + "|(" + SENT_END + ")|(,)|(:)", "giu");
 const CUE_TYPES = [...CUE_TABLE.map(([t]) => t), "sent", "comma", "colon"];
 const UNIVERSAL = /(?:^|[^\p{L}])(?:todo|toda|todos|todas|cualquier|cualquiera|lo que sea|everything|anything|all|whatever|anyone|everyone)(?:[^\p{L}]|$)/u;
@@ -86,6 +86,8 @@ function polarity(low, raw, fm) {
            be a list or a fresh request, so what follows is softened (said back) rather than guessed */
         const nx = E.slice(j + 1).find(y => y.t !== "comma"), stop = nx ? nx.s : n, between = low.slice(x.e, stop);
         if (nx && nx.t === "neg" && /^(ni|nor|neither)$/.test(nx.w)) break;
+        /* what the "no" covered was lyrics or vocals: what's listed after is another kind of thing, and wanted ("without lyrics, lofi or piano") */
+        if (VOCALW.test(low.slice(ce, x.s)) && !/[\p{L}]/u.test(low.slice(ce, x.s).replace(VOCALW_G, " ").replace(/\b(?:the|any|las?|los|el|con|with)\b/g, " "))) { set(PO, x); negComma = true; break; }
         if (/(?:^|[^\p{L}])(?:or|o|u|ni|nor)(?:[^\p{L}]|$)/u.test(between) && (!nx || !["pos", "posv", "copula", "okafter", "postyes"].includes(nx.t))) break;
         if (!repeated && /(?:^|[^\p{L}])(?:and|y|e)(?:[^\p{L}]|$)/u.test(between) && (!nx || ["sent", "bound"].includes(nx.t))) { set(SO, x); break; }
         set(PO, x); negComma = true; break; }
@@ -101,7 +103,7 @@ function polarity(low, raw, fm) {
   const cut = new Set(["comma", "colon", "sent", "bound", "copula", "neg", "pos", "posv", "exc", "instead", "soft"]);
   for (let j = 0; j < E.length; j++) { const x = E[j]; if (!["postneg", "postyes", "okafter"].includes(x.t)) continue;
     let b = x.s, k = j - 1; while (k >= 0 && !cut.has(E[k].t)) k--; let a = k >= 0 ? E[k].e : 0;
-    if (!low.slice(a, b).trim() && k >= 0 && (E[k].t === "comma" || (E[k].t === "sent" && E[k].w === "?"))) { b = E[k].s; let k2 = k - 1; while (k2 >= 0 && !cut.has(E[k2].t)) k2--; a = k2 >= 0 ? E[k2].e : 0; }
+    if (!low.slice(a, b).trim() && k >= 0 && (E[k].t === "comma" || E[k].t === "colon" || (E[k].t === "sent" && E[k].w === "?"))) { b = E[k].s; let k2 = k - 1; while (k2 >= 0 && !cut.has(E[k2].t)) k2--; a = k2 >= 0 ? E[k2].e : 0; }
     /* "a little drill is fine": allowed, but still only some of it (the soft cue right before keeps it softened) */
     if (x.t === "okafter" && k >= 0 && E[k].t === "soft" && E[k].e === a) continue;
     const v = x.t === "postneg" ? NE : PO; for (let i = a; i < b; i++) { pol[i] = v; cue[i] = v === NE ? x.s : -1; cueEnd[i] = v === NE ? x.e : -1; } }
@@ -121,7 +123,7 @@ const GENRES = [
   [/\b(christian|gospel|worship|cristianas?|cristianos|alabanza)\b/, "Christian"], [/\b(soundtracks?|film music|movie music|game music|ost)\b/, "Films/Games"]
 ];
 const MOODS = [
-  [/\b((?<!dinner |cocktail |tea |garden |book |slumber |pajama |pijama |sleepover )part(y|ies)|(?<!cena |cena de )fiesta|pregame|pre-game|turn up|club|perreo|rumba|jangueo|janguear|bellaqueo|antro|discoteca|carrete|parrandas?|vacil[oó]n|peda|previa|soiree|fete|festa|balada funk)\b/, "Party"],
+  [/\b((?<!dinner |cocktail |tea |garden |book |slumber |pajama |pijama |sleepover )part(y|ies)|(?<!cena |cena de )fiestas?|pregame|pre-game|turn up|club|perreo|rumba|jangueo|janguear|bellaqueo|antro|discoteca|carrete|parrandas?|vacil[oó]n|peda|previa|soiree|fete|festa|balada funk)\b/, "Party"],
   [/\b(hype|hyped|pump(ed)? up|intense|aggressive|bangers?|turnt|hard[- ]hitting|motivat\w*)\b/, "Hype"],
   [/\b(workout|gym|training|running|cardio|lifting|lift heavy|weightlifting|weights|spin class|spinning|entreno|entrenar|ejercicio|correr|pesas|treinar|treino|academia|malhar|courir|muscu|musculation|entrainement)\b/, "Workout"],
   [/\b(chill|chilling|relax\w*|calm|mellow|laid[- ]back|lo-?fi|tranquil[oa]s?|tranqui|easy listening|unwind|sunday morning)\b/, "Chill"],
@@ -140,11 +142,12 @@ const LANGS = [[/\b(spanish|espanol|castellano|en espanol|latin lyrics|espagnol|
   [/\b(french|frances|francais|francaises?|francesa)\b/, "fr"], [/\b(italian|italiano)\b/, "it"], [/\b(german|aleman|deutsch)\b/, "de"], [/\b(korean|coreano|k-?pop)\b/, "ko"], [/\b(japanese|japones|j-?pop)\b/, "ja"],
   [/\b(chinese|chino|mandarin|c-?pop)\b/, "zh"], [/\b(russian|ruso)\b/, "ru"], [/\b(arabic|arabe)\b/, "ar"], [/\b(hindi|bollywood)\b/, "hi"]];
 const FRAMEW = new Set("do does doing have has having get play put hear add is are be was were it's its es son sea sean era fue and or nor plus & y o e u ni more any other some all too so very much the a an this that those these de del mas más otro otra otros otras ningun algun algo nada mucho mucha muchos muchas tanto tanta demasiado demasiada tipo kind sort style estilo like como even ever really nunca".split(" "));
-const FUNCW = new Set("pa pa' pal la el lo los las de del al a en y o u e un una mi tu su se te me que".split(" "));
+const FUNCW = new Set("pa pa' pal la el lo los las de del al a en y o u e un una mi tu su se te me que is it as at on to in of an be or so".split(" "));
 /* instrumental: "instrumental" wanted means no vocals, ruled out ("no instrumentals") means vocals; vocals, lyrics or singing ruled out
    means instrumental, unless what follows says it's about their content ("no lyrics about drugs", "sin letras vulgares") */
 const INSTRW = /\b(instrumentales|instrumentals?)\b/;
 const VOCALW = /\b(vocals?|voces|voz|vocales|vocalistas?|cantantes?|singers?|lyrics|letras?|singing|cantar|words|palabras|paroles|chant|vozes)\b(?!\s+(?:about|that|with|on|sobre|de|que|con|vulgar\w*|explicit\w*|groser\w*|fuertes?|mal[ao]s?|suci[ao]s?|obscen\w*|sexual\w*|violent\w*|fe[ao]s?|vulgar\w*)\b)/;
+const VOCALW_G = new RegExp(VOCALW.source, "g");
 const VOCAL_AFTER = /^(?:at|please|porfa|por|pls|plz|for|para|pa|and|y|or|o|ni|nor|but|pero|just|solo|only|whatsoever|alguna|ninguna|nada|in|en|on|either|tampoco|so|así)$/;
 function instrOf(low, cls, mark) { let v = null;
   for (const x of hits(low, INSTRW, cls || [])) { if (x.soft) continue; v = !x.neg; if (mark) took(x); }
@@ -246,7 +249,9 @@ function cleanName(n) { let w = String(n || "").trim().split(/\s+/);
   w = w.join(" ").replace(/\s+(?:por favor|porfa|please|pls|plz|xfa|thanks|gracias)$/i, "").split(/\s+/);
   while (w.length > 1 && w[w.length - 1] === w[w.length - 1].toLowerCase() && FILLER.has(deacc(w[w.length - 1]))) w = w.slice(0, -1);
   return w.join(" "); }
-const DEGREE = /^(?:too|so|very|overly|super|that|really|extra|muy|tan|demasiado|bien|re|medio)\s+\S/;
+const DEGREE = /^(?:too|so|very|overly|super|that|really|extra|muy|tan|tanto|tanta|demasiado|bien|re|medio|mucho|mucha)\s+\S/;
+const QUANTW = /^(?:mucho|mucha|muchos|muchas|tanto|tanta|demasiado|demasiada|much|lots?|poco|poca|nada|algo)$/i;
+const PEOPLEW = /^(?:(?:boy|girl|male|female|k-?pop|pop|rock|latin)\s+)?(?:groups?|bands?|dancers?|singers?|rappers?|artists?|djs?|producers?|guys?|girls?|chicas?|chicos?|cantantes?|grupos?|bandas?|raperos?|artistas?|mucho|mucha|muchos|muchas|tanto|tanta)$/;
 const VERB_ES = /^(?:pon|pongas?|pongan|ponga|ponemos|meta[ns]?|metas|salga[ns]?|suene[ns]?|toque[ns]?|toques|incluya[ns]?|incluyas|agregue[ns]?|agregues|falte[ns]?|faltar|puede[ns]?|haya[ns]?|hay|sea[ns]?|este[ns]?|escuche[ns]?|escuches|oiga[ns]?|repita[ns]?|vuelva[ns]?|aparezca[ns]?)$/;
 const ADJ_END = /(?:ive|ous|ful|ic|ical|able|ible|ish|less|ivo|iva|ivos|ivas|oso|osa|osos|osas|ico|ica|icos|icas|ante|antes|ente|entes|ble|bles)$/;
 /* the name in a ruled-out piece: a capitalized name after lowercase lead-in words ("pongas a Bad Bunny", "anything by Drake"), unless the
@@ -409,12 +414,14 @@ const LIST_SKIP = /^(please|hey|hi|hello|ok|okay|so|also|just|maybe|some|songs?|
 const LIST_CLOSER = /^(?:m[aá]s|more|similar|similares|parecid[oa]s|others?|otr[oa]s|etc\.?|etcetera|stuff|stuff like that|things like that|that kind of thing|and so on|so on|the like|whatever|cosas? as[ií]|lo que sea|todo eso|tal)$/i;
 const LIST_CUE = /^(?:(?:no|not|sin|without|solo|only|just|ni|nor|except|excepto|menos|like|tipo|como|also|tambien|plus|more|mas)\s+)+/i;
 /* a style typed with one letter wrong, missing, extra or swapped ("balads", "reggeaton" are caught too): words of 6+ letters only */
-function styleTypo(w) { w = deacc(String(w || "")).toLowerCase(); if (w.length < 6 || !/^[a-z]+$/.test(w) || genreIndex().has(gk(w))) return null;
+function styleTypo(w) { w = deacc(String(w || "")).toLowerCase(); if (w.length < 6 || !/^[a-z]+$/.test(w) || genreIndex().has(gk(w)) || lexiconWord(w) || VERB_ES.test(w) || /(?:ar|er|ir)$/.test(w)) return null;
   const one = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; if (i === a.length && i === b.length) return false;
     const ra = a.slice(i), rb = b.slice(i); return ra.slice(1) === rb.slice(1) || ra.slice(1) === rb || ra === rb.slice(1) || (ra.length > 1 && ra[0] === rb[1] && ra[1] === rb[0] && ra.slice(2) === rb.slice(2)); };
   const c = []; for (const [k, g] of genreIndex()) { if (/\s/.test(k) || k.length < 5) continue; if (one(w, k) || (w.endsWith("s") && one(w.slice(0, -1), k))) c.push(g); }
-  /* several near ones: a style the reader knows by name first ("ballad" over "bagad") */
-  return c.find(g => lexiconWord(g)) || (c.length === 1 ? c[0] : null); }
+  /* only a style the reader knows by name ("ballad", not "bagad"; "chicas" isn't "chicha") */
+  return c.find(g => lexiconWord(g) || new RegExp("^(?:" + EXTRA_STY.source.replace(/^\\b|\\b$/g, "") + ")$").test(deacc(g))) || null; }
+/* styles named on their own besides the main table (read as keywords) */
+const EXTRA_STY = /\b(lo-?fi|ambient|piano|acoustic guitar|synthwave|city pop|bedroom pop|phonk|jersey club|drill|baile funk|guaracha|bachata|merengue|vallenato|tango|flamenco|bolero|kizomba|dancehall|soca|grime|garage|deep house|tech house|afro house|trance|hyperpop|shoegaze|emo|neo soul|boom bap|jazz rap|jazz-hop|chillhop|bossa nova)\b/;
 const isGenreWord = w => { const k = gk(w); return genreIndex().has(k) || GENRES.some(([re]) => new RegExp(`^(?:${re.source.replace(/^\\b|\\b$/g, "")})$`).test(deacc(w))); };
 function listNames(text, r, once) {
   const t = String(text || "").normalize("NFC"), known = new Set([...r.referenceArtists, ...r.excludeArtists, ...(r.maybeArtists || []).map(c => c.name),
@@ -434,7 +441,7 @@ function listNames(text, r, once) {
     return set.length > 0 && (/\d/.test(x) || x === x.toUpperCase()) || (set.length === 1 && !set.includes("keywords")); };
   const PREP = /^(?:for|para|pa|to|in|en|at|on|with|con|from|desde|please|por|porfa|pls|y|and|o|or|,)$/i, inKnown = x => [...known].some(k => (" " + k + " ").includes(" " + deacc(x) + " ") || (" " + deacc(x) + " ").includes(" " + k + " "));
   for (const seg of t.split(new RegExp(SENT_END + String.raw`|[:()]|\s[-–—]\s`, "giu"))) { if (seg === undefined) continue;
-    const items = seg.split(/\s*,\s*|\s+(?:and|y|e|&|\+|or|o|ni|nor)\s+/i).map(x0 => { const x1 = x0.trim().replace(LIST_CUE, ""), m = itemRe.exec(x1); if (!m) return null;
+    const items = seg.split(/\s*,\s*|\s+(?:and|y|e|&|\+|or|o|ni|nor)\s+/i).map(x0 => { const x1 = x0.trim().replace(LIST_CUE, ""); if (/^[a-z]{3,}-?\d{2,}$/.test(x1)) return x1; /* "blink-182" */ const m = itemRe.exec(x1); if (!m) return null;
       const run = m[1].replace(/[.!-]+$/, "").trim(), next = (x1.slice(m.index + m[0].length).trim().split(/\s+/)[0] || "");
       /* a capitalized word right before a style or other described word modifies it ("Irish folk", "UK drill", "Sunday dinner") */
       return next && !PREP.test(next) && (lexiconWord(next) || isGenreWord(next)) ? null : run; });
@@ -486,7 +493,7 @@ function readText(text) {
     return !FRAMEW.has(w) && !NEGW.has(w) && !FUNCW.has(w) && !isGenreWord(w) && !/^\d/.test(w) && P.pol[at - pw[0].length] !== PO; };
   for (const [re, name] of GENRES) for (const x of hits(low, re, cls)) { if (x.soft) continue; if (x.neg) { if (!/^(latin[oa]?s?|alt|asian)$/.test(x.m[0]) && !inLonger(x) && !qualified(x.i)) { notStyle(styleWord(x.m[0])); took(x); } continue; }
     add(tr.genres, name); if (x.m[0].length > 2 && !/^(latin[oa]?s?|pop|rock|dance music|alt|asian)$/.test(x.m[0])) add(tr.keywords, styleWord(x.m[0])); }
-  for (const x of hits(low, /\b(lo-?fi|ambient|piano|acoustic guitar|synthwave|city pop|bedroom pop|phonk|jersey club|drill|baile funk|guaracha|bachata|merengue|vallenato|tango|flamenco|bolero|kizomba|dancehall|soca|grime|garage|deep house|tech house|afro house|trance|hyperpop|shoegaze|emo|neo soul|boom bap|jazz rap|jazz-hop|chillhop|bossa nova)\b/, cls)) { if (x.soft) continue; if (x.neg) { if (!inLonger(x) && !qualified(x.i)) notStyle(x.m[0]); took(x); } else add(tr.keywords, x.m[0]); } /* "no uk drill" isn't "no drill" */
+  for (const x of hits(low, EXTRA_STY, cls)) { if (x.soft) continue; if (x.neg) { if (!inLonger(x) && !qualified(x.i)) notStyle(x.m[0]); took(x); } else add(tr.keywords, x.m[0]); } /* "no uk drill" isn't "no drill" */
   for (const x of FG) { if (x.soft || gk(x.g) === "instrumental") continue; if (x.neg) { if (!qualified(x.at)) notStyle(x.g); continue; } if (!tr.keywords.some(k => gk(k) === gk(x.g))) add(tr.keywords, x.g); }
   /* a style asked for with one kind of it ruled out by a word alone ("salsa, pero que no sea romántica", "jazz but nothing smooth"):
      that kind is out, the style stays in */
@@ -621,9 +628,11 @@ function readText(text) {
           /* a lone lowercase word that reads as a verb or an adjective ("que no salga nada…", "nothing too repetitive") isn't a name */
           if (!/\s/.test(piece) && piece === piece.toLowerCase() && (VERB_ES.test(deacc(piece)) || ADJ_END.test(deacc(piece)))) continue;
           /* …nor one after "nothing", "nada" or a word of degree: "nothing too harsh", "nothing distracting", "nada muy cursi" */
-          { const p1 = deacc(piece0).trim(), bare = p1.replace(/^(?:(?:too|so|very|overly|super|really|extra|muy|tan|demasiado)\s+)+/, "");
+          { const pl0 = deacc(piece0).toLowerCase().replace(/§/g, " ").replace(/\s+(?:please|porfa|por favor|pls|plz|xfa)$/, "").trim();
+            if (/^lo\s+\S+$/.test(pl0) || PEOPLEW.test(pl0)) continue; } /* "nada de lo viejo", "no boy groups", "no dancers please", "sin bailar mucho" */
+          { const p1 = deacc(piece0).trim(), bare = p1.replace(/^(?:(?:too|so|very|overly|super|really|extra|muy|tan|tanto|tanta|demasiado)\s+)+/, "");
             if (piece === piece.toLowerCase() && !/\s/.test(bare) && (bare !== p1 || /(?:^|\s)(?:nothing|nothin|nada|anything|algo)\s*$/i.test(deacc(rest.slice(Math.max(0, a - 14), a))))) continue; }
-          for (const n of splitNames(piece)) { const c = cleanName(n); if (c && !/\sby\s/i.test(c)) push("excludeArtists", c); } }
+          for (const n of splitNames(piece)) { const c = cleanName(n); if (c && !/\sby\s/i.test(c) && !QUANTW.test(deacc(c))) push("excludeArtists", c); } } /* "sin bailar mucho": not "mucho" */
         prevRun = { end: k, facet: pieces.every(q => !q.trim() || /§/.test(q)) }; a = -1; } } }
   /* "leave her out", "sácalo", "no la pongas": a pronoun after a "no" means the artist just named */
   { const pr = /(?:^|[^\p{L}])(?:leave|keep|take|cut) (?:her|him|them) out|(?:quit|sac|elimin|evit)\w*?(?:la|lo|las|los)(?![\p{L}])|no (?:la|lo|las|los) (?:pongas|pongan|incluyas|metas|agregues)/gu; let mm;
@@ -633,9 +642,15 @@ function readText(text) {
   while ((m = vre.exec(rest))) { if (/\b(high|low|medium|mid|good|great|big|positive|chill|calm|party|summer|same|more|less|full|max|maximum|alta|baja|buena|mucha)\s*$/i.test(m[1])) continue; const chunk = m[1].replace(/^.*\b(?:like|with|some|more|that|those|esa|ese|con|tipo)\s+/i, "").replace(/^[a-záéíóúñü'\s]+(?=[A-ZÁÉÍÓÚÑÜ$])/, ""); const r = ctxRole(m.index + m[0].length - 1); if (r === "soft") continue;
     for (const n of splitNames(chunk)) { if (/\sby\s/i.test(n) || n.split(/\s+/).length > 4) continue; push(r === "ex" ? "excludeArtists" : "referenceArtists", n); } }
   // Capitalized names anywhere (need a stronger catalog match: see minFans)
-  const cap = /(?:^|[\s,(])((?:\d{1,3}\s+)?(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!*-]*)(?:\s+(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!*-]*|[&+](?=\s+[A-ZÁÉÍÓÚÑÜa-z])|(?:at|in|on|for|to|of|from|with|de|del|la|the|da|el|los|las)(?:\s+(?:at|in|on|for|to|of|from|with|de|del|la|the|da|el|los|las))*(?=\s+[A-ZÁÉÍÓÚÑÜ]))){0,5}(?:\s+\d{1,3}(?=\s*(?:$|[,.;:!?)\n&]|\s(?:and|y|or|o)\s)))?)/gu; const caps = [];
-  while ((m = cap.exec(rest))) { let n = m[1].replace(/[.!-]+$/, "").trim().replace(/(?:\s+(?:de|del|la|the|of|da))+$/, ""); while (n && !(POLC && /^\p{Lu}/u.test(n) && !/(^|[.!?\n¿¡:]\s*)$/.test(rest.slice(0, m.index + m[0].indexOf(n)))) && /^(no|not|sin|must|like|tipo|como|include|with|something|some|also|and|y|or|songs?|music|upbeat|sunny)$/i.test(n.split(/\s+/)[0])) n = n.split(/\s+/).slice(1).join(" "); const words = n.split(/\s+/); if (!n || ((words.every(lexiconWord) || lexiconWord(n)) && !digitName(n) && !titleName(n))) continue; if (words.length === 1 && n.length < 3 && !/\d/.test(n)) continue;
+  const cap = /(?:^|[\s,(\u2063])((?:\d{1,3}\s+)?(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!*-]*)(?:\s+(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!*-]*|[&+](?=\s+[A-ZÁÉÍÓÚÑÜa-z])|(?:at|in|on|for|to|of|from|with|de|del|la|the|da|el|los|las)(?:\s+(?:at|in|on|for|to|of|from|with|de|del|la|the|da|el|los|las))*(?=\s+[A-ZÁÉÍÓÚÑÜ]))){0,5}(?:\s+\d{1,3}(?=\s*(?:$|[,.;:!?)\n&]|\s(?:and|y|or|o)\s)))?)/gu; const caps = [];
+  /* a name doesn't run across the end of a sentence ("Trap? No. Afrobeats? Yes.", "I love Rosalía! The rest…"): the space after a
+     real sentence end is marked so a name can't cross it; "Dr. Dre", "St. Vincent", "Fred again..", "Panic! at the Disco" still can */
+  const capRest = rest.replace(/([\p{L}\d)'’"]+)([.!?…]+)(\s)(?=(\S+))/gu, (all, w, pu, sp, nx) => {
+    const stays = (pu === "." && ((/^(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|Ft|Feat|Vs|Mt)$/i.test(w) && /^[\p{Lu}\d]/u.test(nx)) || (/^(?:No|Vol)$/i.test(w) && /^\d/.test(nx)))) || pu === ".." || (pu === "!" && /^(?:at|of|in|on|de|del|en|the)$/.test(nx));
+    return stays ? all : w + pu + "\u2063"; });
+  while ((m = cap.exec(capRest))) { let n = m[1].replace(/[.!-]+$/, "").trim().replace(/(?:\s+(?:de|del|la|the|of|da))+$/, ""); while (n && !(POLC && /^\p{Lu}/u.test(n) && !/(^|[.!?\n¿¡:]\s*)$/.test(rest.slice(0, m.index + m[0].indexOf(n)))) && /^(no|not|sin|must|like|tipo|como|include|with|something|some|also|and|y|or|songs?|music|upbeat|sunny)$/i.test(n.split(/\s+/)[0])) n = n.split(/\s+/).slice(1).join(" "); const words = n.split(/\s+/); if (!n || ((words.every(lexiconWord) || lexiconWord(n)) && !digitName(n) && !titleName(n))) continue; if (words.length === 1 && n.length < 3 && !/\d/.test(n)) continue;
     const st = m.index + m[0].indexOf(n); const sentStart = /(^|[.!?\n]\s*)$/.test(rest.slice(0, st)); if (sentStart && words.length === 1 && lexiconWord(words[0])) continue;
+    if (words.length === 1 && /^(?:sure|yes|yeah|yep|yup|nope|nah|ok|okay|fine|claro|dale|vale|si|sí|obvio|nel|simon)$/i.test(words[0])) continue; /* "Jazz? Sure" */
     if (isGenre(n) || !nameLike(n)) continue; const r = ctxRole(st); if (r === "soft") continue;
     const two = n.split(/\s+[&+]\s+/), parts = two.length === 2 && (two.every(y => y.split(/\s+/).length >= 2) || two.some(y => y.split(/\s+/).every(lexiconWord) || isGenre(y))) ? two : [n];
     for (const x0 of parts) { const x = x0.replace(/^(?:(?:top|best|lo mejor|lo nuevo|mejores?|grandes|greatest|exitos|hits)(?:\s+(?:de|del|of|the|mejor|mejores))*\s+)+/i, ""), xw = x.split(/\s+/); if (!x || (xw.every(lexiconWord) && !digitName(x) && !titleName(x)) || isGenre(x) || TITLE_TAIL.test(deacc(xw[xw.length - 1])) || TITLE_HEAD.test(deacc(xw[0]))) continue; caps.push({ name: x, role: r === "ex" ? "ex" : "ref" }); } }

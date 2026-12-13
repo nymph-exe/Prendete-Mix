@@ -25,6 +25,14 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
   ok("two overlapping rounds that both fail: the older one can't restore, the newer one puts back the queue from before both", a.length === 0 && b.length === 3 && valid(pl) === true, { a, b, rels: Object.keys(pl.rels) }); }
 { const pl = fresh(), snapA = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(4)], { batchId: "A" }, get); const snapB = C.clearUndecided(pl, { keep: true });
   ok("…but a round that had already found songs hands on only its own", snapB.rels.map(([id]) => id).join() === "s4" && !pl.cleared.rels.some(([id]) => id === "s1"), snapB.rels.map(([id]) => id)); }
+// review, 13 Dec (second): a round that ended normally, even with nothing found, hands nothing on; nor does a changed direction
+{ const pl = fresh(); C.clearUndecided(pl, { keep: true }); C.roundDone(pl, pl.round); const snap2 = C.clearUndecided(pl, { keep: true });
+  ok("a round that ended normally with nothing found doesn't hand on the queue from before it", C.restoreUndecided(pl, snap2).length === 0 && !Object.keys(pl.rels).length, Object.keys(pl.rels)); }
+{ const pl = fresh(); C.clearUndecided(pl, { keep: true }); C.editDirection(pl, { text: "something else", form: {} }); const snap2 = C.clearUndecided(pl, { keep: true });
+  ok("…nor across a change of direction", !snap2.rels.length && C.restoreUndecided(pl, snap2).length === 0, Object.keys(pl.rels)); }
+{ const pl = fresh(); pl.cleared = { round: pl.round, epoch: pl.epoch, rels: "damaged" }; let threw = null; try { C.clearUndecided(pl, { keep: true }); } catch (e) { threw = e.message; }
+  const pl2 = fresh(); pl2.cleared = { rels: 5 }; C.checkShape(pl2);
+  ok("a damaged carried queue (from a restored backup) doesn't break a new round, and the shape check drops it", threw === null && !("cleared" in pl2), { threw, cleared: pl2.cleared }); }
 // ROUND-NEW-02: an older waiting pick, the same song suggested again in a new round
 { const pl = fresh(), pick = { id: "s1", rv: C.relToken(pl, "s1") }; C.clearUndecided(pl); C.appendCandidates(pl, [tr(1)], { batchId: "new" }, get);
   ok("a waiting pick from an older round doesn't approve the same song suggested again in a new round", C.fillCommit(pl, [pick], get).length === 0 && pl.rels.s1.state === "PENDING", pl.rels.s1); }

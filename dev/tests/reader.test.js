@@ -121,4 +121,18 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
   eq("descriptions aren't names: not the big singles, the cheesy ones; a side of a dash that is all description isn't an artist",
     [ex("deep cuts, not the big singles"), ex("christmas music but not the cheesy ones"), R.read("Metallica, Iron Maiden, Black Sabbath - classic heavy metal only").references], [[], [], []]);
   eq("a style typed one letter off is that style (no balads, no reggeton, no bachatta); names stay names", [tr("no balads").notStyles, tr("no bachatta").notStyles, ex("no drake")], [["ballad"], ["bachata"], ["drake"]]); }
+// The second review's findings (13 Dec 2026)
+{ const tr = t => R.read(t).traits, ex = t => R.read(t).excludeArtists, names = t => { const r = R.read(t); return [...r.referenceArtists, ...r.excludeArtists, ...(r.maybeArtists || []).map(c => c.name)]; };
+  eq("a list after \"without lyrics\" is wanted, not ruled out: study music without lyrics, lofi or piano; música sin letra, lofi o jazz",
+    [[tr("study music without lyrics, lofi or piano").keywords.slice().sort(), tr("study music without lyrics, lofi or piano").notStyles], [tr("música sin letra, lofi o jazz").keywords.slice().sort(), tr("música sin letra, lofi o jazz").notStyles]],
+    [[["lofi", "piano"], undefined], [["jazz", "lofi"], undefined]]);
+  eq("\"más que nada\" and \"sobre todo\" mean mostly", [tr("más que nada salsa").keywords, tr("un poco de trap está bien, pero más que nada r&b").keywords, tr("más que nada salsa").notStyles], [["salsa"], ["r&b"], undefined]);
+  eq("\"Trap: no! Salsa: yes!\"", [tr("Trap: no! Salsa: yes!").notStyles, tr("Trap: no! Salsa: yes!").keywords, tr("Rock: yes! Pop: no!").notStyles], [["trap"], ["salsa"], ["pop"]]);
+  eq("a \"!\" before a new sentence ends the \"no\" (nothing sad! The vibe is a summer party)", tr("nothing sad! The vibe is a summer party").moods, ["Party", "Feel-good"]);
+  eq("a word after \"no\" isn't turned into a style it merely resembles (sin chicas, nada de bailar)", [tr("reggaeton sin chicas").notStyles, tr("salsa, nada de bailar").notStyles], [undefined, undefined]);
+  eq("descriptions aren't names: lo viejo, tanto bélico, boy groups, fiestas, dancers, bailar mucho",
+    ["nada de lo viejo", "sin tanto bélico", "no boy groups", "nada de fiestas", "no dancers please", "sin bailar mucho"].map(ex), [[], [], [], [], [], []]);
+  eq("a name doesn't run across a sentence end: Trap? No. Afrobeats? Yes. / Country? No... Jazz? Sure / I love Rosalía! The rest",
+    [names("Trap? No. Afrobeats? Yes."), names("Country? No... Jazz? Sure"), names("I love Rosalía! The rest is fine")], [[], [], ["Rosalía"]]);
+  eq("a lowercase number name in a list is a name (blink-182)", names("punk rock, Green Day, The Offspring, blink-182"), ["Green Day", "The Offspring", "blink-182"]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

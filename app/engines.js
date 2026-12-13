@@ -1649,7 +1649,7 @@ async function classicRun(ctx, opt) {
     const RT = recTagChecks(S, broadTaste);
     const tagCheck = (RT.exclude || RT.fit) && picks.length ? (async () => { try { const m = await Cat.LB.lookup(picks.map(p => ({ id: p.t0.id, t: p.t0.t, a: p.t0.a }))); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
       TR.add("song tags: asked", picks.length); TR.add("song tags: matched", m.size);
-      for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) { if (v) RTAG.set(picks[i].t0.id, null); continue; } const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) { RTAG.set(picks[i].t0.id, null); continue; } const V = vecOf(T); RTAG.set(picks[i].t0.id, V || null); if (!V) continue; TR.add("song tags: enough to read");
+      for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) { RTAG.set(picks[i].t0.id, null); continue; } /* checked, nothing usable (no ListenBrainz match either): the last check reads the same */ const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) { RTAG.set(picks[i].t0.id, null); continue; } const V = vecOf(T); RTAG.set(picks[i].t0.id, V || null); if (!V) continue; TR.add("song tags: enough to read");
         const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
         const off = RT.fit && (S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12);
