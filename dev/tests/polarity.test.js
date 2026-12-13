@@ -54,6 +54,10 @@ for (const q of ["Upbeat songs not about grief", "Música alegre, no sobre el du
   ok("“no es Bad Bunny, es Feid” bans Bad Bunny only; Feid isn't banned", JSON.stringify(ban) === '["Bad Bunny"]', { ex: r.excludeArtists, maybe: r.maybeArtists }); }
 { const m = R.read("me gusta Feid no?").maybeArtists; ok("“me gusta Feid no?” (a tag question) is no ban", m.every(c => c.role !== "ex"), m); }
 { const r = rd("reguetón no?"); ok("“reguetón no?” doesn't rule reggaetón out", !has(r.not, "reggaeton"), r); }
+{ const r = R.read("no Bad Bunny, pero tampoco Ozuna"), ban = [...r.excludeArtists, ...(r.maybeArtists || []).filter(c => c.role === "ex").map(c => c.name)];
+  ok("“no Bad Bunny, pero tampoco Ozuna” bans both", ban.includes("Bad Bunny") && ban.includes("Ozuna") && !(r.maybeArtists || []).some(c => c.role === "ref"), { ex: r.excludeArtists, maybe: r.maybeArtists }); }
+{ const r = R.read("sin Anuel, ni Ozuna"); ok("“sin Anuel, ni Ozuna” bans Anuel and Ozuna, not “ni Ozuna”", JSON.stringify(r.excludeArtists) === '["Anuel","Ozuna"]', r.excludeArtists); }
+{ const r = R.read("no Drake, but no Future either"); ok("“no Drake, but no Future either” bans Drake and Future", JSON.stringify(r.excludeArtists) === '["Drake","Future"]', r.excludeArtists); }
 { const r = rd("No Bad Bunny, solo Feid"); ok("“No Bad Bunny, solo Feid” bans only Bad Bunny", JSON.stringify(r.ex) === '["Bad Bunny"]', r); }
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
