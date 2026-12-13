@@ -28,7 +28,8 @@ const RL = { langs: ["es"], notLangs: [] };
 ok("language: English title + US artist is out of a Spanish playlist", E.langVerdict({ aid: [9001], lang: { src: "title", main: "en", langs: ["en"] } }, RL) === "no");
 ok("language: a US artist with a Spanish title stays (Becky G)", E.langVerdict({ aid: [9001], lang: { src: "title", main: "es", langs: ["es"] } }, RL) === "ok");
 ok("language: not looked up yet, US artist: a doubt, not out", E.langVerdict({ aid: [9001], lang: null }, RL) === "doubt");
-ok("language: looked up, no lyrics, US artist: out of a playlist asked to be in Spanish", E.langVerdict({ aid: [9001], lang: { src: "unknown", main: null, langs: [] } }, RL) === "no");
+/* changed 12 Dec 2026 (audit §9.4: a country is a prior, and lyrics not found is no evidence): the same doubt as before looking */
+ok("language: looked up, no lyrics, US artist: still a doubt in a playlist asked to be in Spanish, not out", E.langVerdict({ aid: [9001], lang: { src: "unknown", main: null, langs: [] } }, RL) === "doubt");
 ok("language: an instrumental isn't “in Spanish”", E.langVerdict({ aid: [9002], lang: { src: "instrumental", main: null, langs: [] } }, RL) === "no" && E.langVerdict({ aid: [9002], lang: { src: "instrumental" } }, { langs: [], notLangs: ["en"] }) === "ok");
 ok("language: no lyrics, Mexican artist: unknown", E.langVerdict({ aid: [9002] }, RL) === "unknown");
 

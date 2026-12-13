@@ -146,10 +146,9 @@ function titleLang(id, tracks) { if (!id || ATL.has(id)) return; const g = (trac
 function langVerdict(t, R) {
   if (!R.langs.length && !R.notLangs.length) return "ok";
   const L = t.lang, al = areaLang(t), other = l => !!l && ((R.langs.length > 0 && !R.langs.includes(l)) || R.notLangs.includes(l));
-  /* not looked up yet: the artist's country only raises a doubt. Looked up and no lyrics found: a song asked to be in one language
-     is left out when its artist's country speaks another, and an instrumental isn't "in Spanish" */
+  /* not looked up yet, or looked up and no lyrics found: the artist's country only raises a doubt. An instrumental isn't "in Spanish" */
   if (!L || !L.src) return other(al) ? "doubt" : "unknown";
-  if (L.src === "unknown") return other(al) ? (R.langs.length ? "no" : "doubt") : "unknown";
+  if (L.src === "unknown") return other(al) ? "doubt" : "unknown"; /* found nothing: the same as before looking (the country is only a prior) */
   if (L.src === "instrumental") return R.langs.length ? "no" : "ok";
   if (L.src === "title" && other(L.main) && other(al)) return "no";
   const sure = L.src === "lyrics" || L.src === "artist"; /* "artist": the lyrics of two or more of their songs already agreed */
@@ -176,7 +175,7 @@ function eligible(t, R, getTrack, opts = {}) {
   if (!R.holiday && (HOLIDAY.test(t.t) || HOLIDAY.test(t.al || ""))) return "seasonal";
   if (R.explicit === "clean" && xp(t) === "explicit") return "explicit";
   if (R.explicit === "explicit" && t.exp === "clean") return "clean";
-  if (R.era && t.y && (t.y < R.era[0] || t.y > R.era[1])) return "era";
+  { const y = t.firstY || t.y; if (R.era && y && (y < R.era[0] || y > R.era[1])) return "era"; } /* the first release decides, as in eraVerdict */
   if (R.avoidHits && ((t.rank || 0) > (R.gems ? 560000 : 750000) || (popOf(t) || 0) >= (R.gems ? 75 : 85))) return "hit";
   if (langVerdict(t, R) === "no") return "language";
   if (!bpmOk(t, R)) return "tempo";
@@ -441,7 +440,13 @@ function tonesOf(t, useTags = true, useLyrics = false) {
    varies among them is left open. A candidate is scored on the traits it can be measured on (an unknown trait casts no vote) and keeps
    a record of what it continues and where it differs: the explanation is written from that record */
 const TH_LABEL = { sex: "about sex", party: "about partying", flex: "about money and status", love: "about love", sad: "about heartbreak", street: "about the street", drugs: "about drugs", faith: "about faith", raw: "raw language" };
-const fold2 = b => { if (!b) return null; while (b < 80) b *= 2; while (b >= 160) b /= 2; return (b - 80) / 80; };
+/* tempo as a place on a circle one octave round (80, 160 and 320 BPM are the same point): half- and double-time count as the same pulse,
+   and 159 sits next to 160 instead of at the far end (audit 12 Dec 2026: 159 → 160 took the fit from 1 to 6e-20) */
+const octOf = b => (b > 0 ? (((Math.log2(b / 80)) % 1) + 1) % 1 : null);
+const circDist = (x, lo, span) => { const r = (((x - lo) % 1) + 1) % 1; return r <= span ? 0 : Math.min(r - span, 1 - r); };
+/* the shortest arc holding every point: [start, length] */
+function arcOf(xs) { const v = [...xs].sort((a, b) => a - b); if (v.length < 2) return [v[0], 0]; let gap = 1 - v[v.length - 1] + v[0], at = 0;
+  for (let i = 1; i < v.length; i++) if (v[i] - v[i - 1] > gap) { gap = v[i] - v[i - 1]; at = i; } return [v[at], 1 - gap]; }
 const FX = k => t => (t.f && !t.f.none && t.f[k] != null && !isNaN(t.f[k]) ? t.f[k] : null);
 const DIR_TRAITS = [
   { k: "e", w: .14, tol: .15, hi: "high energy", lo: "low energy", more: "more energy", less: "less energy", get: FX("e") },
@@ -449,7 +454,7 @@ const DIR_TRAITS = [
   { k: "v", w: .12, tol: .2, hi: "upbeat", lo: "moody", more: "more upbeat", less: "moodier", get: FX("v") },
   { k: "ac", w: .06, tol: .25, hi: "acoustic", lo: "produced", more: "more acoustic", less: "more produced", get: FX("ac") },
   { k: "sc", w: .06, tol: .15, hi: "rapped", lo: "sung", more: "more rapped", less: "more sung", get: t => { const x = FX("sc")(t); return x == null ? null : Math.min(x, .6) / .6; } },
-  { k: "bpm", w: .04, tol: .15, hi: "fast", lo: "slow", more: "faster", less: "slower", get: t => fold2(FX("bpm")(t)) },
+  { k: "bpm", w: .04, tol: .15, hi: "fast", lo: "slow", more: "faster", less: "slower", circ: true, get: t => octOf(FX("bpm")(t)) },
   { k: "m", w: .03, tol: .5, hi: "major key", lo: "minor key", more: "major key", less: "minor key", get: FX("m") },
   ...Object.keys(TH_LABEL).map(k => ({ k: "th:" + k, w: .05, tol: .25, hi: TH_LABEL[k], lo: null, more: "more " + TH_LABEL[k].replace(/^about /, "about "), less: "less " + TH_LABEL[k], theme: true, get: t => (t.th ? t.th[k] || 0 : null) })),
   { k: "graphic", w: .08, tol: .2, hi: "graphic", lo: "clean-worded", more: "more graphic", less: "less graphic", get: t => (t.trt ? t.trt.graphic / 3 : null) },
@@ -460,7 +465,8 @@ const DIR_TRAITS = [
 function directionOf(anchors) {
   const tw = anchors.reduce((u, a) => u + a.w, 0) || 1, D = [];
   for (const tr of DIR_TRAITS) { const vals = []; for (const a of anchors) { const x = tr.get(a.t); if (x != null && !isNaN(x)) vals.push([x, a.w]); } if (!vals.length) continue;
-    const kw = vals.reduce((u, v) => u + v[1], 0), mu = vals.reduce((u, [x, w]) => u + x * w, 0) / kw, lo = Math.min(...vals.map(v => v[0])), hi = Math.max(...vals.map(v => v[0]));
+    const kw = vals.reduce((u, v) => u + v[1], 0); let mu = vals.reduce((u, [x, w]) => u + x * w, 0) / kw, lo = Math.min(...vals.map(v => v[0])), hi = Math.max(...vals.map(v => v[0]));
+    if (tr.circ) { const [a, span] = arcOf(vals.map(v => v[0])); lo = a; hi = a + span; mu = (((vals.reduce((u, [x, w]) => u + (((x - a) % 1) + 1) % 1 * w, 0) / kw + a) % 1) + 1) % 1; }
     const agree = vals.length === 1 ? .5 : Math.max(0, 1 - (hi - lo) / (2 * tr.tol + .15));
     const d = { tr, mu, lo, hi, cov: kw / tw, agree, n: vals.length }; d.dist = salient(d, mu) || (tr.k === "bpm" ? false : tr.k === "m" ? false : mu >= .66 || mu <= .33);
     /* what sets the starting songs apart (a theme they're about, a tone, an energy level at either end) weighs most; a theme they're all
@@ -492,7 +498,7 @@ function directionWords(D) {
 function dirFit(t, D) {
   let s = 0, w = 0, all = 0; const cont = [], diff = [];
   for (const d of D) { all += d.imp; const x = d.tr.get(t); if (x == null || isNaN(x)) continue;
-    const tol = d.tr.tol * (d.n === 1 ? 1 : .7), dist = x < d.lo ? d.lo - x : x > d.hi ? x - d.hi : 0, f = Math.exp(-.5 * (dist / tol) ** 2);
+    const tol = d.tr.tol * (d.n === 1 ? 1 : .7), dist = d.tr.circ ? circDist(x, d.lo, d.hi - d.lo) : x < d.lo ? d.lo - x : x > d.hi ? x - d.hi : 0, f = Math.exp(-.5 * (dist / tol) ** 2);
     s += d.imp * f; w += d.imp;
     if (d.cov >= .5 && (d.agree >= .6 || d.n === 1)) { const lyr = lyrRank(d);
       if (f >= .8 && salient(d, d.mu) && salient(d, x)) cont.push([d.imp + lyr, traitName(d, x)]); else if (f < .45 && d.tr.k !== "bpm" && d.tr.k !== "m") diff.push([d.imp * (1 - f) + lyr, x > d.hi ? d.tr.more : d.tr.less]); } }
@@ -552,7 +558,9 @@ function fitOf(t, P) {
   if (P.tgt.bpm) parts.push(tempoFit(f.bpm, P.tgt.bpm, !!P.tgt.bpmWord, f.e));
   const soft = xs => .4 * avg(xs) + .6 * Math.min(...xs);
   /* each mood's own dimensions must agree; several moods average ("party, feel-good" shouldn't demand both at full strength) */
-  const mf = P.moodT.map(m => { const xs = Object.entries(m).map(([k, r]) => fitRange(k === "bpm" ? bpmOf(f.bpm) : f[k], r, k === "bpm" ? 10 : .12)).filter(x => x != null); return xs.length ? soft(xs) : null; }).filter(x => x != null);
+  /* a dimension the request sets on its own ("sad songs with high energy") is decided by that target, not by the mood's usual range */
+  const own = new Set([P.tgt.e ? "e" : null, P.tgt.bpm ? "bpm" : null, ...Object.keys(P.tgt.slowJam || {})]);
+  const mf = P.moodT.map(m => { const xs = Object.entries(m).filter(([k]) => !own.has(k)).map(([k, r]) => fitRange(k === "bpm" ? bpmOf(f.bpm) : f[k], r, k === "bpm" ? 10 : .12)).filter(x => x != null); return xs.length ? soft(xs) : null; }).filter(x => x != null);
   if (mf.length) parts.push(.5 * avg(mf) + .5 * Math.max(...mf));
   const pf = Object.entries(P.prof).map(([k, [m, sd]]) => f[k] == null ? null : Math.exp(-(((f[k] - m) / (sd * 1.25)) ** 2) / 2)).filter(x => x != null);
   const pp = parts.filter(x => x != null); const a = pp.length ? soft(pp) : null, b = pf.length ? soft(pf) : null;

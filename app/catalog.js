@@ -418,11 +418,15 @@ async function searchAll(q, limit = 15) {
    is asked only when neither has it: its search allows about 20 requests a minute, too few to ask for every song */
 async function resolve(title, artist) {
   let r = null, fails = 0; const sp = SP(), spOn = !!(sp && sp.ready());
-  const d = await Deezer.find(title, artist).catch(() => { fails++; return null; }); r = d;
+  /* another edition than the one asked for ("Moon (Live)" for "Moon") isn't the song yet: the other catalogs are asked first, and it's
+     kept only when none has the asked edition (audit 12 Dec 2026) */
+  const want = new Set(Core.versionTags(title)), other = x => !!(x && x.t && Core.versionTags(x.t).some(v => !want.has(v)));
+  const d = await Deezer.find(title, artist).catch(() => { fails++; return null; }); r = other(d) ? null : d;
   /* Deezer missed it: Spotify by title and artist, then Deezer by that song's ISRC (the same ISRC is the same recording) */
   let viaIsrc = null; if (!r && spOn) { const probe = { t: title, a: artist }; await sp.match(probe).catch(() => null);
-    if (probe.isrc) { r = await Deezer.byIsrc(probe.isrc).catch(() => null); if (r) viaIsrc = probe; } }
-  if (!r) { try { r = await ITunes.find(title, artist); } catch { fails++; } }
+    if (probe.isrc) { r = await Deezer.byIsrc(probe.isrc).catch(() => null); if (other(r)) r = null; if (r) viaIsrc = probe; } }
+  if (!r) { try { r = await ITunes.find(title, artist); if (other(r)) r = null; } catch { fails++; } }
+  if (!r && other(d)) r = d;
   if (!r) { if (fails === 2) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; } return null; }
   if (r.dz) { try { const full = r.full ? r : await Deezer.track(r.dz); if (full) r = full; } catch {} }
   /* the Spotify link belongs to this exact recording: found by its ISRC, or matched to it with its length and explicit flag known.
