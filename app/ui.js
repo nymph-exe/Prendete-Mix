@@ -283,12 +283,13 @@ function rejectNote(text, onWhy, onUndo) {
     b.addEventListener("focus", () => { note.focus = true; noteHold(); }); b.addEventListener("blur", () => { note.focus = false; noteHold(); }); return b; };
   /* the menu opens from a note that then goes away: focus waits on the page, so closing the menu doesn't drop it to nowhere */
   const toPage = () => { const v = $("#view"); v.setAttribute("tabindex", "-1"); v.focus({ preventScroll: true }); };
-  const tw = hold(h("button", { class: "tuw", type: "button", onclick: () => { toPage(); noteHide(); onWhy(); } }, "Tell Us Why."));
-  const kids = [h("span", { text: text + ", " }), tw];
+  /* onWhy null: no reason to give (a neutral removal), only undo */
+  const tw = onWhy ? hold(h("button", { class: "tuw", type: "button", onclick: () => { toPage(); noteHide(); onWhy(); } }, "Tell Us Why.")) : null;
+  const kids = tw ? [h("span", { text: text + ", " }), tw] : [h("span", { text: text + "." })];
   if (onUndo) { const u = hold(h("button", { class: "rjundo", type: "button", "aria-label": "Undo", title: "Undo", onclick: () => { toPage(); noteHide(); onUndo(); } })); u.innerHTML = I("undo"); kids.push(u); }
   n.classList.remove("fade"); n.replaceChildren(...kids); n.hidden = false; placeNotes(); noteRun(NOTE_MS);
   /* announced from a region that is always there (a region that appears with its text may not be read out) */
-  const say = $("#rjsay"); say.textContent = ""; setTimeout(() => { if (!n.hidden) say.textContent = `${text}. Tell Us Why and Undo are in the note.`; }, 50);
+  const say = $("#rjsay"); say.textContent = ""; setTimeout(() => { if (!n.hidden) say.textContent = `${text}. ${onWhy ? "Tell Us Why and Undo are" : "Undo is"} in the note.`; }, 50);
 }
 
 /* ---------- rows ---------- */

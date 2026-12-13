@@ -581,7 +581,8 @@ function tabRecs(box, pl) {
     card.append(h("div", { class: "rnav" }, ibtn("prev", "Previous recommendation", () => { S.ui.card[pl.id] = (list[i - 1] || t).id; render(); }, "", { disabled: i === 0 ? true : null }), h("span", { text: `${i + 1} of ${list.length}` }), ibtn("next", "Next recommendation", () => { S.ui.card[pl.id] = (list[i + 1] || t).id; render(); }, "", { disabled: i === list.length - 1 ? true : null })),
       big, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + (t.al ? ` · ${t.al}` : "") }), whyText(r.why) ? h("div", { class: "why", text: whyText(r.why) }) : "", tagsFor(t, r), /* the DOM's own append writes null as the word "null" */
       h("div", { class: "decide" }, btn("Reject", "ghost", () => { const n = nextId(); rejectFlow(pl.id, [t.id], () => { S.ui.card[pl.id] = n; }, f => leave("out-l", f)); }, { ic: "x" }),
-        btn("Skip", "ghost", () => { S.ui.card[pl.id] = (list[i + 1] || list[0]).id; render(); }),
+        /* Skip: out of this round, with no record of it anywhere (it can be suggested again later) */
+        btn("Skip", "ghost", () => { const n = nextId(); leave("out-l", () => act(() => mutate(pl.id, p => Core.skip(p, [t.id]))).then(r => { if (r !== undefined) S.ui.card[pl.id] = n; render(); })); }),
         btn("Approve", "ok", () => { const n = nextId(); leave("out-r", () => approveFlow(pl.id, [t.id], Core.ORIGIN.MANUAL, () => { S.ui.card[pl.id] = n; })); }, { ic: "check", disabled: full ? true : null })));
     box.append(card); return;
   }
@@ -595,7 +596,7 @@ const recBatch = (pl, sel, full) => [btn(`Reject ${sel.size}`, "danger sm", () =
 function tabRejected(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "rj");
   const list = Core.idsIn(pl, "REJECTED").sort((a, b) => (pl.rels[b].changedAt || 0) - (pl.rels[a].changedAt || 0)).map(getTrack).filter(Boolean);
-  box.append(h("p", { class: "lede", style: "margin-top:14px", text: "Rejected and removed songs stay out of this playlist's recommendations until you restore them. Other playlists aren't affected." }));
+  box.append(h("p", { class: "lede", style: "margin-top:14px", text: "Rejected songs stay out of this playlist's recommendations until you restore them. Other playlists aren't affected." }));
   if (!list.length) { box.append(h("p", { class: "empty", text: "Nothing rejected here." })); return; }
   box.append(h("div", { class: "tool" }, h("div", { class: "seg" }, h("button", { type: "button", "aria-pressed": String(u.rjSel), onclick: () => { u.rjSel = !u.rjSel; sel.clear(); render(); } }, "Select"))));
   const c = Core.counts(pl), full = c.available <= 0 || pl.legacyOver; const rows = h("div"); box.append(rows); const acts = () => rjBatch(pl, sel); const onSel = selHandler(box, sel, acts);
@@ -627,7 +628,17 @@ function rejectFlow(id, ids, after, anim, removed) {
   };
   if (anim) anim(run); else run();
 }
-const removeFlow = (id, ids, after) => rejectFlow(id, ids, after, null, true);
+/* Removing an approved song is neutral (owner's decision, 12 Dec 2026): it leaves the playlist, its approval stops counting, and it isn't
+   rejected, so it can be suggested again. The note offers undo only: a reason would make it a rejection */
+async function removeFlow(id, ids, after) {
+  const snap = await act(() => mutate(id, p => Core.remove(p, ids))); if (snap === undefined) { noteHide(); return; }
+  if (after) after(); render(); if (!snap.length) return; const n = snap.length;
+  rejectNote(`${n === 1 ? "Song" : n + " Songs"} Removed`, null, async () => {
+    const why = {}, got = await act(() => mutate(id, p => Core.unremove(p, snap, why))); if (got === undefined) return; render();
+    const full = (why.full || []).length, back = n - got.length - full, who = k => (k === n ? (n === 1 ? "it" : "they") : String(k)), one = k => k === 1;
+    const parts = [full ? `the playlist is full, so ${who(full)} ${one(full) ? "stays" : "stay"} out` : "", back ? `${who(back)} came back as ${one(back) ? "a suggestion" : "suggestions"} meanwhile` : ""].filter(Boolean).join("; ");
+    toast(got.length === n ? "Put back." : `${got.length ? `Put back ${got.length} of ${n}` : "Couldn't put back"}: ${parts}.`); });
+}
 /* the undo arrow: puts back exactly what that rejection changed, for the songs it still holds; says what actually happened */
 async function undoReject(id, done) {
   const why = {}; const got = await act(() => mutate(id, p => Core.undoReject(p, done, why))); if (got === undefined) return; render();

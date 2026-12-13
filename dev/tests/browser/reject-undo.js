@@ -15,7 +15,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     await mutate(pl.id, p => { Core.approve(p, tr.slice(0, 14).map(t => t.id), Core.ORIGIN.FILL); p.rels[tr[0].id].mandatory = true; }); return pl.id; });
   const k = i => "dz:" + (880000 + i - 1);
   const go = async h => { await page.evaluate(h => { location.hash = h; }, h); await wait(300); };
-  const rel = k => page.evaluate(async ([id, k]) => { const m = S.pls.get(id).rels[k], d = (await DB.get("kv", "pl:" + id)).value.rels[k];
+  const rel = k => page.evaluate(async ([id, k]) => { const m = S.pls.get(id).rels[k] || {}, d = (await DB.get("kv", "pl:" + id)).value.rels[k] || {};
     return { state: m.state, origin: m.origin || null, mandatory: !!m.mandatory, restoredAt: m.restoredAt || null, saved: d.state, savedMandatory: !!d.mandatory }; }, [id, k]);
   const order = () => page.evaluate(id => S.pls.get(id).order.slice(), id);
   const hist = () => page.evaluate(id => S.pls.get(id).history.map(e => e.type), id);
@@ -27,8 +27,8 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   const after = await order(), r1 = await rel(k(1)), r5 = await rel(k(5)), h1 = (await hist()).slice(h0), t1 = await page.textContent("#toast");
   say("undo after removing three songs puts each back in its place", JSON.stringify(after) === JSON.stringify(before), { before, after });
   say("undo keeps what the songs were: random fill stays random fill, must-include stays must-include", r1.state === "APPROVED" && r1.origin === "DELEGATED_RANDOM_FILL" && r1.mandatory && r1.savedMandatory && r5.origin === "DELEGATED_RANDOM_FILL" && !r5.mandatory, { r1, r5 });
-  say("the history gets the removal and one undo, not a restore per song", JSON.stringify(h1) === '["reject","undo"]', h1);
-  say("“Undone.” when everything was put back", /^Undone\.$/.test(t1.trim()), t1);
+  say("the history gets the removal and one undo, not a restore per song", JSON.stringify(h1) === '["remove","unremove"]', h1);
+  say("“Put back.” when everything was put back", /^Put back\.$/.test(t1.trim()), t1);
 
   /* undo of a waiting song: waiting again, not marked restored */
   await go("#/p/" + encodeURIComponent(id) + "/recs");
@@ -92,9 +92,9 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   await page.evaluate(([id, k]) => removeFlow(id, [k]), [id, k(2)]); await page.waitForSelector("#rjnote:not([hidden])"); await page.evaluate(() => window.scrollTo(0, 900)); await wait(150);
   const tabBtn = await page.evaluate(() => { const b = [...document.querySelectorAll(".tabsbar button, .tabsbar a")].find(x => /Rejected/.test(x.textContent)); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   if (tabBtn) { await page.mouse.click(tabBtn.x, tabBtn.y); await wait(400); }
-  const tapped = await page.evaluate(([id, k]) => ({ hash: location.hash, state: S.pls.get(id).rels[k].state }), [id, k(2)]);
-  say("a real tap on the Rejected tab opens it (it doesn't hit the note)", !!tabBtn && /rejected/i.test(tapped.hash) && tapped.state === "REJECTED", { tabBtn, tapped });
-  await page.evaluate(([id, k]) => mutate(id, p => Core.restore(p, k, "APPROVED")), [id, k(2)]); await page.evaluate(() => window.scrollTo(0, 0));
+  const tapped = await page.evaluate(([id, k]) => ({ hash: location.hash, state: (S.pls.get(id).rels[k] || {}).state || null }), [id, k(2)]);
+  say("a real tap on the Rejected tab opens it (it doesn't hit the note); the removed song isn't rejected", !!tabBtn && /rejected/i.test(tapped.hash) && tapped.state === null, { tabBtn, tapped });
+  await page.evaluate(([id, k]) => mutate(id, p => { Core.appendCandidates(p, [getTrack(k)], { batchId: "bx" }, getTrack); Core.approve(p, [k]); }), [id, k(2)]); await page.evaluate(() => window.scrollTo(0, 0));
 
   /* the undo arrow: focus stays on the page, the screen-reader text goes with the note, and no outline frames the whole page */
   await go("#/p/" + encodeURIComponent(id) + "/playlist");
@@ -113,7 +113,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   await page.evaluate(([id, k]) => mutate(id, p => Core.approve(p, [k])), [id, wait1]); const cap = await page.evaluate(id => Core.counts(S.pls.get(id)), id);
   await page.click("#rjnote .rjundo"); await wait(500);
   const t3 = await page.textContent("#toast"), rg = await rel(gone);
-  say("undo into a full playlist says it couldn't, because the playlist is full, and the song stays in Rejected", /^Couldn't undo: the playlist is full/.test(t3.trim()) && !/restored or changed/.test(t3) && rg.state === "REJECTED", { t3, rg, cap, wait1 });
+  say("undo into a full playlist says it couldn't, because the playlist is full, and the song stays out", /^Couldn't put back: the playlist is full/.test(t3.trim()) && !/came back/.test(t3) && !rg.state, { t3, rg, cap, wait1 });
 
   /* the page's layout moves under a showing note without any scrolling (a box above the tab bar closes): the note moves too */
   await page.setViewportSize({ width: 390, height: 760 }); await go("#/p/" + encodeURIComponent(id) + "/playlist"); await page.evaluate(() => window.scrollTo(0, 0)); await wait(150);

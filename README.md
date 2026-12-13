@@ -55,6 +55,7 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 
 - **Reorder or edit playlists:** on the home screen, hold a playlist until they all shake. Keep holding to drag it, or let go and tap one to change its cover, rename it or delete it.
 - **Rejected a song?** Tap *Tell Us Why* and the reason counts only for what it's about: too slow, overplayed, wrong version, and so on. The undo arrow brings it back.
+- **Skip, Recalibrate, Remove:** *Skip* just moves a suggestion out of the way, with nothing learned from it. *Recalibrate* swaps every waiting suggestion for a fresh round. Removing a song from the playlist isn't a rejection: it can be suggested again.
 - **Never suggest:** in Settings, list artists no playlist should ever suggest. You pick the exact artist, so others with the same name stay allowed.
 - **Spotify:** connect your own Spotify app in Settings to start from your top or saved songs and to save playlists there.
 

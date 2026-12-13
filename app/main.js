@@ -34,7 +34,7 @@ function tabSettings(box, pl) {
 }
 function histText(e) {
   const n = e.ids ? e.ids.length : 0;
-  return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, reason: `Reason given for ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, undo: `Undid the rejection of ${n}`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
+  return ({ approve: `Approved ${n}`, reject: `Rejected ${n}${e.reason ? ` (${e.reason})` : ""}`, reason: `Reason given for ${n}${e.reason ? ` (${e.reason})` : ""}`, restore: `Restored ${n}`, undo: `Undid the rejection of ${n}`, remove: `Removed ${n} from the playlist`, unremove: `Put back ${n}`, round: `Recalibrated: ${e.cleared} earlier suggestion${e.cleared === 1 ? "" : "s"} cleared`, fill: `Random fill added ${n}`, candidates: `${e.added} recommendations added`, mandatory: `Must-include ${n}`,
     capacity: `Capacity ${e.from} → ${e.to}`, status: e.status === "COMPLETED" ? "Marked as completed" : "Reopened curation", direction: "Direction edited", reset: "Curation reset", rename: "Renamed", engine: `Recommendations by ${e.mode === "ai" ? "AI" : "Classic"}`,
     confirm: "Kept an auto-filled song", migrated: "Set up", artwork: "Artwork changed", "undo-reset": "Reset undone" })[e.type] || e.type;
 }
@@ -319,10 +319,16 @@ async function startJob(id, kind) {
       report(id, (got.length ? `Random fill added ${plural(got.length, "song")}${left ? `. ${plural(left, "open spot")} left${got.length < slots ? ": not enough songs that fit turned up, so the rest stay open" : ""}` : ". The playlist is full"}.${(r.missing || []).length ? ` ${plural(r.missing.length, "AI suggestion")} couldn't be found in the catalog and ${r.missing.length === 1 ? "was" : "were"} left out.` : ""}`
         : "Random fill didn't find songs that fit well enough, so nothing was added.") + netNote(got.length < slots) + via);
     } else {
+      /* Recalibrate replaces every undecided suggestion (owner's decision, 12 Dec 2026): they're cleared first, from the screen and from
+         what the search counts as already taken, so the new round can bring any of them back */
+      const cleared = await mutate(id, p => Core.clearUndecided(p), { epoch: job.epoch, rev: job.rev });
+      if (!S.pls.has(id)) return;
       const batchId = "b" + Date.now().toString(36); const target = targetFor(S.pls.get(id));
+      const seen = new Set(); /* this round only, in memory: a song skipped during the run isn't offered again by the same run */
       const r = await eng.impl.generate(ctx, { target, onProgress: say, stopped: ctx.stopped,
-        onBatch: async list => {
+        onBatch: async list0 => {
           if (job.stop) return { added: 0, addedIds: [] }; /* after Stop, results still on their way aren't saved */
+          const list = list0.filter(x => !seen.has(x.t.id)); list.forEach(x => seen.add(x.t.id));
           const nt = new Map(list.map(x => [x.t.id, x])); const gt = x => getTrack(x) || (nt.get(x) && nt.get(x).t);
           const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.allowedNow(t, p, S.meta.never, gt)), { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
             { epoch: job.epoch, rev: job.rev, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
@@ -343,9 +349,11 @@ async function startJob(id, kind) {
       const andList = a => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]);
       const styleNote = scN ? ` Against “no ${sc.names.join(" or ")}”: ${andList([sc.sound ? `${sc.sound} checked by how the song itself sounds` : "", sc.artistSound ? `${sc.artistSound} by how the artist's other songs sound` : "", sc.artist ? `${sc.artist} cleared only by what's known about the artist` : "", sc.tags ? `${sc.tags} only because the song's own tags don't name it` : "",
         sc.none ? `${sc.none} not checked at all (marked “Not checked”)` : ""].filter(Boolean))}.` : "";
-      report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.` : "Stopped. Nothing was added.")
-        : job.found ? `${plural(job.found, "new recommendation")} added.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
-        : `No new songs that fit turned up this time. Nothing else changed.${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,
+      const prev = cleared.length === 1 ? "the earlier suggestion" : `the ${cleared.length} earlier suggestions`, prevIs = cleared.length === 1 ? "was" : "were";
+      const was = cleared.length ? ` They replace ${prev}.` : "";
+      report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.${was}` : `Stopped. Nothing was added.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared.` : ""}`)
+        : job.found ? `${plural(job.found, "new recommendation")} added.${was}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
+        : `No new songs that fit turned up this time.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared; tap Recalibrate to try again.` : " Nothing else changed."}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,
         reading ? { action: h("a", { class: "lnk", href: `#/p/${encodeURIComponent(id)}/settings`, text: "Change the direction" }) } : undefined);
     }
   } catch (e) {

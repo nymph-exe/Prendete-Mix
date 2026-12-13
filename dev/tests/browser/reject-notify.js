@@ -56,10 +56,14 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     say("the note is announced as a polite status message (from a region that's always there)", sr.role === "status" && sr.live === "polite", sr);
     say("taps go through the note except on its button; it covers neither header button", look.pe === "none" && look.bpe === "auto" && !look.covers.length, look);
     /* other controls keep working while it shows */
-    await page.click(".decide button:has-text('Skip')"); const after = await page.getAttribute(".rcard", "data-k");
+    const skipped = await page.getAttribute(".rcard", "data-k"); await page.click(".decide button:has-text('Skip')"); await wait(400); const after = await page.getAttribute(".rcard", "data-k");
+    const sk = await rel(page, A, skipped), skHist = await page.evaluate(([id, k]) => JSON.stringify(S.pls.get(id).history).includes(k), [A, skipped]);
     await page.click("button[aria-label=List]"); const rows = await page.locator(".row").count();
     const t1 = await noteText(page);
-    say("while it shows, Skip and the List view work and the note stays", after !== first && rows === 15 && t1 === "Song Rejected, Tell Us Why.", { after, rows, t1 });
+    say("while it shows, Skip and the List view work and the note stays", after !== skipped && rows === 14 && t1 === "Song Rejected, Tell Us Why.", { after, rows, t1 });
+    say("Skip takes the song out of this round with no record (no state, nothing saved, nothing in the history)", !sk.state && !sk.saved && !skHist, { sk, skHist });
+    /* a later round suggests it again (the rest of this test uses it) */
+    await page.evaluate(([id, k]) => mutate(id, p => Core.appendCandidates(p, [getTrack(k)], { batchId: "b2" }, getTrack)), [A, skipped]);
     /* scrolled so the tab bar is under the note: a tap on the note's words reaches the tab under them */
     const under = await page.evaluate(() => { scrollTo(0, document.querySelector(".tabsbar").offsetTop + 40); const r = document.querySelector("#rjnote span").getClientRects()[0];
       const x = r.left + r.width / 2, y = r.top + r.height / 2, e = document.elementFromPoint(x, y); window.__hit = null; document.addEventListener("click", ev => (window.__hit = ev.target.closest("#notes") ? "note" : ev.target.closest(".tab") ? "tab" : ev.target.tagName), { once: true, capture: true });
@@ -127,11 +131,10 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     await page.evaluate(([id, a, b]) => mutate(id, p => Core.approve(p, [a, b])), [A, k(11), k(12)]); await go(page, "#/p/" + encodeURIComponent(A) + "/playlist");
     await page.click(`.row[data-k="${k(11)}"] button[aria-label="Options for Song 11"]`); await page.click("#sheets .mi:has-text('Remove from the playlist')");
     await page.waitForSelector("#rjnote:not([hidden])"); await wait(200); const rmT = await noteText(page), s4 = await sheetOpen(page), r11 = await rel(page, A, k(11));
-    say("removing: “Song Removed, Tell Us Why.”, nothing asked, the song moves to Rejected at once", rmT === "Song Removed, Tell Us Why." && s4 === 0 && r11.state === "REJECTED" && r11.saved === "REJECTED", { rmT, s4, r11 });
-    await page.click(R); await page.waitForSelector("#sheets .sheet"); const rttl = await page.textContent("#sheets .sheet h2");
-    await page.click(`#sheets .chip:text-is("${pick}")`); await page.click("#sheets button:has-text('Save reason')"); await page.waitForSelector("#sheets .sheet", { state: "detached" });
-    const r11b = await rel(page, A, k(11)), r12 = await rel(page, A, k(12));
-    say("removing: the reason goes to that song; the other approved song is untouched", rttl === "Why remove “Song 11”?" && r11b.reason === pick && r12.state === "APPROVED" && !r12.reason, { rttl, r11b, r12 });
+    say("removing: “Song Removed.” with undo only, nothing asked, and the song simply leaves the playlist (not rejected)", rmT === "Song Removed." && s4 === 0 && !r11.state && !r11.saved && !(await page.$("#rjnote .tuw")) && !!(await page.$("#rjnote .rjundo")), { rmT, s4, r11 });
+    const r12 = await rel(page, A, k(12)); say("removing: the other approved song is untouched", r12.state === "APPROVED", r12);
+    await page.click("#rjnote .rjundo"); await wait(500); const r11b = await rel(page, A, k(11)), put = await page.textContent("#toast");
+    say("removing: undo puts it back on the playlist, saved", r11b.state === "APPROVED" && r11b.saved === "APPROVED" && /Put back/.test(put), { r11b, put });
 
     /* the undo arrow: puts back exactly what that note's rejection changed */
     const U = "#rjnote .rjundo"; await go(page, "#/p/" + encodeURIComponent(A) + "/recs");
@@ -167,7 +170,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
     say("a second tab sees the rejections and the reason, in its Rejected list", tab2.a === "REJECTED" && tab2.b === pick && tab2.row === pick + ": fixture note", tab2);
     await page.reload(); await page.waitForSelector(".tabs", { timeout: 30000 }); await go(page, "#/p/" + encodeURIComponent(A) + "/rejected");
     const back = await page.evaluate(([id, ks]) => { const pl = S.pls.get(id); return { rs: ks.map(x => [pl.rels[x].state, pl.rels[x].reason || null]), row: (document.querySelector(`.row[data-k="${ks[1]}"] .fb`) || {}).textContent || null }; }, [A, [k(5), k(6), k(7), k(11)]]);
-    say("after a reload (IndexedDB) the reasons are where they were given", JSON.stringify(back.rs) === JSON.stringify([["REJECTED", null], ["REJECTED", pick], ["REJECTED", bpick], ["REJECTED", pick]]) && back.row === pick + ": fixture note", back);
+    say("after a reload (IndexedDB) the reasons are where they were given (and the removed-then-put-back song is on the playlist)", JSON.stringify(back.rs) === JSON.stringify([["REJECTED", null], ["REJECTED", pick], ["REJECTED", bpick], ["APPROVED", null]]) && back.row === pick + ": fixture note", back);
     out.push(errs.length ? "  errors: " + errs.slice(0, 3).join(" | ") : "  no page errors"); await browser.close(); }
 
   /* ---------- desktop: the keyboard, and focus or the pointer holding the note ---------- */
