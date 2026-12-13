@@ -16,7 +16,7 @@ function judge(c) {
   for (const cl of c.e || []) {
     const [f, v, op] = cl; let got;
     if (f === "style") { const a = alts(v), p = a.some(x => pos.includes(x)), n = a.some(x => neg.includes(x));
-      got = op === "+" ? (p && !n ? "ok" : n ? "flip" : null) : (n && !p ? "ok" : p ? "flip" : null); }
+      got = op === "0" ? (!p && !n ? "ok" : "flip") : op === "+" ? (p && !n ? "ok" : n ? "flip" : null) : (n && !p ? "ok" : p ? "flip" : null); } /* "0": softened, neither wanted nor ruled out */
     else if (f === "mood") { const has = (t.moods || []).includes(v); got = op === "+" ? (has ? "ok" : null) : (has ? "flip" : "ok"); }
     else if (f === "energy" || f === "tempo") { const x = t[f] || ""; got = op === "+" ? (x === v ? "ok" : null) : (x === v ? "flip" : "ok"); }
     else if (f === "lang") { const p = (t.languages || []).includes(v), n = (t.notLanguages || []).includes(v); got = op === "+" ? (p ? "ok" : n ? "flip" : null) : (n ? "ok" : p ? "flip" : null); }

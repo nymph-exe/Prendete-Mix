@@ -44,8 +44,9 @@ for (const q of ["Upbeat songs not about grief", "Música alegre, no sobre el du
 { const r = rd("Soul, no jazz"); ok("“Soul, no jazz”", has(r.not, "jazz") && style(r, "soul"), r); }
 { const r = rd("Dub techno, no acid techno"); ok("“Dub techno, no acid techno”", has(r.not, "acid techno") && style(r, "dub techno"), r); }
 { const r = rd("sin Daddy Yankee, Feid ni Ozuna"); ok("“sin Daddy Yankee, Feid ni Ozuna” bans three artists, not “Feid ni Ozuna”", JSON.stringify(r.ex) === '["Daddy Yankee","Feid","Ozuna"]', r); }
-{ const m = R.read("Bad Bunny no, Feid sí").maybeArtists; ok("“Bad Bunny no, Feid sí”: Bad Bunny is a possible ban, Feid a possible reference", JSON.stringify(m) === '[{"name":"Bad Bunny","role":"ex"},{"name":"Feid","role":"ref"}]', m); }
-{ const m = R.read("reggaeton, Daddy Yankee no").maybeArtists; ok("“reggaeton, Daddy Yankee no”: Daddy Yankee is a possible ban, not a reference", JSON.stringify(m) === '[{"name":"Daddy Yankee","role":"ex"}]', m); }
+const bans = r => [...r.excludeArtists, ...(r.maybeArtists || []).filter(c => c.role === "ex").map(c => c.name)], refs = r => [...r.referenceArtists, ...(r.maybeArtists || []).filter(c => c.role === "ref").map(c => c.name)];
+{ const r = R.read("Bad Bunny no, Feid sí"); ok("“Bad Bunny no, Feid sí”: Bad Bunny is banned, Feid a reference", JSON.stringify(bans(r)) === '["Bad Bunny"]' && JSON.stringify(refs(r)) === '["Feid"]', r); }
+{ const r = R.read("reggaeton, Daddy Yankee no"); ok("“reggaeton, Daddy Yankee no”: Daddy Yankee is banned, not a reference", JSON.stringify(bans(r)) === '["Daddy Yankee"]' && !refs(r).length, r); }
 { const m = R.read("Daddy Yankee and Don Omar").maybeArtists; ok("…while names with no “no” after them stay references", m.every(c => c.role === "ref") && m.length === 2, m); }
 // review of 12 Dec: names that start with a copula word, "no es X, es Y" with a comma, and tag questions
 { const r = R.read("indie like Son Lux and Bon Iver"); ok("“Son Lux” keeps its name (only a lowercase “es/son/is” after “no” is dropped)", JSON.stringify(r.referenceArtists) === '["Son Lux","Bon Iver"]', r.referenceArtists); }
