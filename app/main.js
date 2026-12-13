@@ -333,7 +333,7 @@ async function startJob(id, kind) {
           if (job.stop) return { added: 0, addedIds: [] }; /* after Stop, results still on their way aren't saved */
           const list = list0.filter(x => !seen.has(x.t.id)); list.forEach(x => seen.add(x.t.id));
           const nt = new Map(list.map(x => [x.t.id, x])); const gt = x => getTrack(x) || (nt.get(x) && nt.get(x).t);
-          const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.allowedNow(t, p, S.meta.never, gt)), { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
+          const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.finalOk(t, p, S.meta.never, gt)) /* the same last check as every route */, { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
             { epoch: job.epoch, rev: job.rev, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
           if (!res) return { added: 0, addedIds: [] };
           job.found += res.added.length; return { added: res.added.length, addedIds: res.added };

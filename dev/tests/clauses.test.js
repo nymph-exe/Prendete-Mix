@@ -15,6 +15,10 @@ if (!has.length) {
   ok("the verdict looks only at the tested clauses (a salsa-sounding song isn't “present” for reggaetón)",
     E.earVerdict([{ genre: "Latin", style: "Salsa", p: .8 }], S(["reggaeton", "salsa"])) === "clear");
   ok("…and still catches reggaetón with salsa also ruled out", E.earVerdict([{ genre: "Latin", style: "Reggaeton", p: .88 }], S(["reggaeton", "salsa"])) === "present");
+  /* register O04 / GEN-NEW-03: a weak top style (a vague excerpt, near silence) is no evidence either way, so the song isn't cleared on it */
+  ok("a weak reading isn't a clearance: reggaetón on top at .08 says nothing", E.earVerdict([{ genre: "Latin", style: "Reggaeton", p: .078 }], S(["reggaeton"])) === null);
+  ok("…nor does another style on top at .09", E.earVerdict([{ genre: "Hip Hop", style: "Trap", p: .09 }], S(["reggaeton"])) === null);
+  ok("…while a clear reading of another style still clears", E.earVerdict([{ genre: "Hip Hop", style: "Trap", p: .5 }], S(["reggaeton"])) === "clear");
   /* the research's fixture: a jazz artist, no decisive tags, a preview whose top style is reggaetón at .88 */
   E.ART.set(994001, { v: [["jazz", 1]], at: Date.now() }); E.ART.set(994002, { v: [["salsa", 1]], at: Date.now() }); E.ART.set(994003, { v: [["reggaeton", 1]], at: Date.now() });
   const ev = (aid, notS, rec) => E.styleEvidence({ id: "dz:" + aid, aid: [aid] }, S(notS), new Map(rec ? [["dz:" + aid, rec]] : []));
