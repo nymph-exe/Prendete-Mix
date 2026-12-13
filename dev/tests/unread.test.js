@@ -22,7 +22,8 @@ for (const q of [
 { const r = R.read("songs about loss and mourning");
   ok("a theme with no rule is reported", (r.unread || []).includes("loss and mourning"), r.unread);
   ok("…and said back in the summary", /Not used: “loss and mourning”/.test(r.summary), r.summary); }
-ok("a purpose with no rule is reported (“reading”)", (un("music for reading without lyrics") || []).includes("reading"), un("music for reading without lyrics"));
+/* "reading" is read as the Focus feel since 13 Dec 2026; a purpose no rule knows is still said back */
+ok("a purpose with no rule is reported (“knitting”)", (un("music for knitting without lyrics") || []).includes("knitting"), un("music for knitting without lyrics"));
 
 /* 3. a ruled-out feel has no rule yet: said back with its own wording, never silently dropped, never reworded */
 ok("“nothing sad” next to a feel that is used: reported", (un("chill songs, nothing sad") || []).some(x => /sad/.test(x)), un("chill songs, nothing sad"));
