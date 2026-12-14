@@ -792,8 +792,18 @@ async function idByName(name, minFans = 0) {
   sidx();
   const k = (SC ? SC.norm(name) : Core.norm(name)) + "|" + minFans; if (NAMEC.has(k)) return NAMEC.get(k);
   const hit = SIDX.get(SC ? SC.norm(name) : Core.norm(name)); if (hit && hit[1] >= minFans) { const a = { id: hit[0], name: hit[2], fans: hit[1] }; NAMEC.set(k, a); return a; }
+  /* Deezer unreachable: Apple Music's artist of that exact name (its songs come from Apple too; not remembered, so Deezer's ID is used
+     again once Deezer answers) */
+  if (Cat.deezerDown && Cat.deezerDown()) { const it = Cat.ITunes ? await Cat.ITunes.artistId(name).catch(() => null) : null; return it ? { id: "it:" + it, name, fans: null } : null; }
   const a = await Deezer.artistByName(name, minFans); NAMEC.set(k, a || null); return a;
-} /* Deezer id → scene memberships ; Deezer id → artist name */
+}
+/* songs from Apple Music stand for themselves: their artist is Apple's artist ID ("it:…"), so style look-ups, caps and the scene map
+   (by name) work for them as for Deezer's */
+const itSong = t => { if (t && t.itA && !(t.aid || []).length) t.aid = ["it:" + t.itA]; if (t && t.aid && t.aid[0]) noteName(t.aid[0], Core.firstArtist(t.a)); return t; };
+/* an artist's best-known songs: Deezer's, or, while Deezer is unreachable, Apple Music's by the artist's name */
+const topOf = (c, n) => (Cat.deezerDown && Cat.deezerDown() || String(c.id).startsWith("it:") ? (Cat.ITunes ? Cat.ITunes.topSongs(c.name, n).then(l => l.map(itSong)) : Promise.resolve([])) : Deezer.top(c.id, n));
+/* a song by title and artist: on Deezer, or on Apple Music while Deezer is unreachable */
+const findSong = (t, a) => (Cat.deezerDown && Cat.deezerDown() ? (Cat.ITunes ? Cat.ITunes.find(t, a).then(itSong) : Promise.resolve(null)) : Deezer.find(t, a)); /* Deezer id → scene memberships ; Deezer id → artist name */
 if (SC) for (const [n, [id]] of Object.entries(SIDS)) { const m = SC.of(n); if (m.length) { KBID.set(id, m); NAMES.set(id, n); } }
 if (SC) for (const [key, list] of Object.entries(SWIDE || {})) { const sc = SC.SCENES[key]; if (!sc) continue; sc.wide = list;
   for (const [id, , n] of list) { const m = (KBID.get(id) || []).slice(); if (!m.some(x => x.key === key)) m.push({ key, tier: "wide" }); KBID.set(id, m); if (!NAMES.has(id)) NAMES.set(id, n); } }
@@ -1347,7 +1357,7 @@ async function blendParts(ctx, opt, parts) {
   if (short > 0 && full.length && !(opt.stopped && opt.stopped())) await Promise.all(full.map(([w, i], j) => run(w, i, Math.floor(short / full.length) + (j < short % full.length ? 1 : 0))));
   if (!found && errs.length === parts.length) throw errs[0];
   trace.done(found, target);
-  return { found, checked, styleCheck, parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
+  return { found, checked, styleCheck, offDeezer: !!(Cat.deezerDown && Cat.deezerDown()), parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
 }
 /* one song per title per credited artist: "Corcovado" by Jobim and the Getz/Gilberto recording that credits Jobim are the same song twice */
 const songKeys = t => { const b = Core.norm(Core.baseTitle(t.t) || t.t); return String(t.a || "").split(/;\s*/).map(a => Core.norm(a)).filter(Boolean).map(a => b + "|" + a); };
@@ -1364,6 +1374,9 @@ async function classicRun(ctx, opt) {
   const SE = { sound: 0, artistSound: 0, artist: 0, none: 0, tags: 0 }, recEv = new Map();
   /* shadow mode (off unless asked): songs added and songs left out by the artist reading, listened to after each batch is saved */
   const SH = shadowOn(opt) ? { out: [], q: Promise.resolve(), budget: { n: 12, stop } } : null;
+  /* Deezer first: when it doesn't answer, this run finds songs on Apple Music, in ListenBrainz and in the bundled tables instead */
+  const offDZ = Cat.deezerReachable ? !(await Cat.deezerReachable()) : false;
+  if (offDZ) { TR.add("Deezer unreachable: Apple Music and ListenBrainz instead"); say("Deezer isn't answering: looking on Apple Music and ListenBrainz…"); }
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
   const S = await styleProfile(P, ctx, say); MBQ.n = 6;
   /* a ruled-out style the song's own sound decides (earDecides): up to 100 songs heard per run part (30 of them songs by artists read as
@@ -1425,7 +1438,7 @@ async function classicRun(ctx, opt) {
   const resolveSimSongs = async () => { fusedOf(); const all = [...simAgg.values()].sort((a, b) => b.s - a.s), best = all.length ? all[0].s : 1;
     /* songs from other people's playlists come with their catalog entry: only the rest are looked up (28 at most, as before) */
     const top = all.filter(g => !g.track).slice(0, 28), keep = new Map();
-    const r = await lookupWithin(top, g => Deezer.find(g.t, g.a), Core.sleep(8000), stop); for (const { i, t } of r.got) keep.set(top[i], t);
+    const r = await lookupWithin(top, g => findSong(g.t, g.a), Core.sleep(offDZ ? 15000 : 8000), stop); for (const { i, t } of r.got) keep.set(top[i], t);
     for (const g of all.slice(0, 60)) { const t = g.track || keep.get(g); if (!t || simSongs.some(u => u.id === t.id)) continue;
       t._why = g.crowd ? crowdWhy(g) : simWhy(g); t._trust = true; t._lead = true; CO.set(t.id, g.s / best); simSongs.push(t); }
     TR.add("song lookups: found", r.got.length); if (r.late) TR.add("song lookups: still out at the cutoff", r.late); if (r.failed) TR.add("song lookups: failed", r.failed); };
@@ -1682,7 +1695,7 @@ async function classicRun(ctx, opt) {
   const deep = tr => (P.R.avoidHits ? tr.slice().sort((a, b) => Math.abs((a.rank || 0) - 300000) - Math.abs((b.rank || 0) - 300000)) : tr);
   /* a group's top songs and genre tags don't depend on the group before it: the next group is fetched while this one is checked */
   const prep = gi => { const group = order.slice(gi, gi + 6); if (!group.length || stop()) return null;
-    const ready = Promise.all(group.map(c => (c.pool ? Promise.resolve(c.tracks) : Deezer.top(c.id, P.R.avoidHits ? 25 : 10).then(deep).catch(() => { fails++; return []; }))))
+    const ready = Promise.all(group.map(c => (c.pool ? Promise.resolve(c.tracks) : topOf(c, P.R.avoidHits ? 25 : 10).then(deep).catch(() => { fails++; return []; }))))
       .then(async tops => { group.forEach((c, k) => { if (!c.pool) titleLang(c.id, tops[k]); }); await stylesFor(tops.flatMap((tr, k) => (group[k].pool ? tr : tr.slice(0, 6))));
         if (S.strict) await lfmFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).sort((a, b) => (trustedC(b) - trustedC(a)) || b.score - a.score).slice(0, 3).map(c => ({ id: c.id, name: c.name })), P.lfBudget).catch(() => {});
         if (S.strict) await spFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).slice(0, 3).map(c => ({ id: c.id, name: c.name })), P.spBudget).catch(() => {});
@@ -1764,7 +1777,7 @@ async function classicRun(ctx, opt) {
   /* left out in a last batch that added nothing: still heard by shadow mode */
   if (SH && !EAR && SH.out.length && (S.notS || []).length) { const out = SH.out.splice(0); SH.q = SH.q.then(() => shadowAudio({ kept: [], out }, S, TR, G.Sound, SH.budget)).catch(stepFailed("shadow audio")); }
   TR.done(found, target);
-  return { found, checked, styleCheck: S.notS.length ? Object.assign({ names: S.notS.slice() }, SE) : null, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
+  return { found, checked, offDeezer: offDZ || (Cat.deezerDown && Cat.deezerDown()), styleCheck: S.notS.length ? Object.assign({ names: S.notS.slice() }, SE) : null, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
 /* what one random fill takes, the waiting songs it picks and the new songs it finds alike: never the same recording twice, at most two
    songs by one artist, and no more by an artist than the playlist's limit with the songs already on it (2 after "too much of one

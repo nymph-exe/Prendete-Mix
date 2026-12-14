@@ -113,7 +113,23 @@ function relayFlush() {
     })().catch(() => b.forEach(x => x.rej(relayErr("relay")))).finally(() => { RELAY.out--; if (RELAY.q.length) relayFlush(); }); /* nothing waits forever */
   }
 }
-async function dz(path) { netAsk(); try { return await dz0(path); } catch (e) { netFail(); throw e; } }
+/* Deezer unreachable (compendium O01, owner 14 Dec 2026: no single catalog should stop MIXER): after two hard failures in a row (the
+   relay and the direct way both failed: network, time-out, busy) or a failed health check, Deezer requests fail at once for 3 minutes
+   instead of each waiting out its retries, and Classic finds songs on Apple Music and ListenBrainz meanwhile. Any answer clears it */
+const DZH = { down: 0, fails: 0, okAt: 0 }, DZ_REST = 3 * 60e3;
+const deezerDown = () => Date.now() < DZH.down;
+const hardFail = e => !!e && (/network|timeout|busy|failed to fetch|abort|relay/i.test(e.message || "") || e.status >= 500);
+async function dz(path) {
+  netAsk(); if (deezerDown()) { netFail(); throw Object.assign(new Error("Deezer unavailable"), { code: "DZDOWN" }); }
+  try { const d = await dz0(path); DZH.fails = 0; DZH.down = 0; DZH.okAt = Date.now(); return d; }
+  catch (e) { netFail(); if (hardFail(e) && ++DZH.fails >= 2) DZH.down = Date.now() + DZ_REST; throw e; }
+}
+/* a quick check before a run: answered in the last minute, or one small request answered within 6 seconds */
+async function deezerReachable() {
+  if (deezerDown()) return false; if (Date.now() - DZH.okAt < 60e3) return true;
+  const ok = await Promise.race([dz0("/genre/0").then(d => !!d, () => false), sleep(6000).then(() => false)]);
+  if (ok) { DZH.fails = 0; DZH.okAt = Date.now(); } else DZH.down = Date.now() + DZ_REST; return ok;
+}
 async function dz0(path) {
   let relay = true;
   for (let i = 0; i < 3; i++) {
@@ -186,7 +202,12 @@ const Deezer = {
 };
 
 /* ---------- Apple Music (iTunes Search) ---------- */
-const itLimit = limiter(3);
+/* Apple answers about 90 quick requests and then 429 for a while (measured 14 Dec 2026): 3 a second, and after a 429 every request
+   waits 20 seconds (or as long as Apple says) */
+const itLimit0 = limiter(3), IT = { rest: 0 };
+const itLimit = fn => itLimit0(async () => { const w = IT.rest - Date.now(); if (w > 0) await sleep(Math.min(w, 20000));
+  try { return await fn(); } catch (e) { if (e.status === 429) IT.rest = Date.now() + (e.retryAfter ? e.retryAfter * 1000 : 20000); throw e; } });
+const IT_ART = memo("mixer-itartists", 4000); /* artist name → Apple's artist ID (0: Apple has no artist by that exact name) */
 const ITunes = {
   id: "itunes", label: "Apple Music",
   parse(r) {
@@ -197,6 +218,19 @@ const ITunes = {
   async search(q, limit = 20) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); },
   async find(title, artist) { const r = await this.search(`${title} ${Core.firstArtist(artist)}`, 10); return r.find(x => match(title, artist, x)) || null; },
   async artists(q, limit = 10) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=musicArtist&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.artistId && x.artistName).map(x => ({ id: x.artistId, name: x.artistName, genre: x.primaryGenreName || "" })); },
+  /* Apple's artist with exactly this name (remembered between visits); null when there's none or Apple couldn't be asked */
+  async artistId(name) {
+    const k = mnorm(name); if (!k) return null; const c = IT_ART.get(k); if (c !== undefined) return c || null;
+    let r; try { r = await this.artists(name, 5); } catch { return null; }
+    const hit = r.find(x => mnorm(x.name) === k); IT_ART.set(k, hit ? hit.id : 0); return hit ? hit.id : null;
+  },
+  /* an artist's best-known songs on Apple Music, by its name: their own songs only (not guest spots), one version each */
+  async topSongs(name, limit = 10) {
+    const id = await this.artistId(name); if (!id) return [];
+    const k = mnorm(name), seen = new Set();
+    return (await this.songsOf(id, Math.min(50, limit * 3))).filter(t => { const lead = mnorm(String(t.a || "").split(/,|&| feat\.? | x /i)[0]); const b = mnorm(Core.baseTitle(t.t) || t.t);
+      if (lead !== k || seen.has(b)) return false; seen.add(b); return true; }).slice(0, limit);
+  },
   async songsOf(id, limit = 3) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&entity=song&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); }
 };
 
@@ -625,7 +659,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, setRelay, relay: relayStats, prevLeft, freshPrev, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { deezerDown, deezerReachable, net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, setRelay, relay: relayStats, prevLeft, freshPrev, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
