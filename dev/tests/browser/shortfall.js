@@ -4,7 +4,10 @@ const { launch, URL: B } = require("./lib.js");
   const out = []; const say = (n, c, x) => out.push((c ? "ok   " : "FAIL ") + n + (c ? "" : "  " + JSON.stringify(x)));
   const { browser, page, errs } = await launch(); await page.goto(B); await page.waitForSelector(".pl, .empty", { timeout: 30000 });
   const run = async blockDeezer => {
-    if (blockDeezer) await page.route("https://api.deezer.com/**", r => r.abort()); else await page.unroute("https://api.deezer.com/**").catch(() => {});
+    /* Deezer down: the page's own look-ups fail, and so do the relay's (when the page names one), which the page then makes itself */
+    const relay = await page.evaluate(() => { const m = document.querySelector('meta[name="mixer-relay"]'); return m && m.content ? m.content.replace(/\/+$/, "") + "/**" : null; });
+    if (blockDeezer) { await page.route("https://api.deezer.com/**", r => r.abort()); if (relay) await page.route(relay, r => r.abort()); }
+    else { await page.unroute("https://api.deezer.com/**").catch(() => {}); if (relay) await page.unroute(relay).catch(() => {}); }
     return page.evaluate(async () => {
       const pl = Core.createPlaylist({ name: "Short " + Math.random(), method: "ARTISTS_AND_SONGS", direction: emptyDir(), capacity: 50, engine: { mode: "classic" } });
       await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }]); S.pls.set(pl.id, pl); S.meta.order.push(pl.id); await saveMeta();
