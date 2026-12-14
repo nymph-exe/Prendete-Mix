@@ -347,6 +347,8 @@ async function startJob(id, kind, opt = {}) {
       const readOne = (rd, label) => !rd ? "" : (label ? `${label}: ` : "") + [rd.shared.length ? rd.shared.join(", ") : "", rd.varies.length ? `varying in ${rd.varies.join(", ")}` : ""].filter(Boolean).join("; ");
       const rdText = r && r.reading ? readOne(r.reading) : r && r.parts ? r.parts.filter(x => x.reading).map(x => readOne(x.reading, x.label)).join(". ") : "";
       const reading = rdText ? ` What your songs share, as Classic read them: ${rdText}.` : "";
+      /* a mood in the direction that the playlist's own songs don't have: the songs decided (engines: moodAside) */
+      const aside = r && r.moodAside && r.moodAside.length ? ` Your songs don't sound ${r.moodAside.map(m => `“${m.toLowerCase()}”`).join(" or ")}, so Classic followed the songs instead.` : "";
       /* a ruled-out style: how the added songs were checked against it (the song's own tags, its artist's only, or nothing to go on) */
       /* songs whose own listener tags showed the style were never added; a song's tags staying silent about it proves nothing, so the
          added ones were cleared, at best, by their artist's reading */
@@ -358,7 +360,7 @@ async function startJob(id, kind, opt = {}) {
       const was = cleared.length ? ` They replace ${prev}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.${was}` : `Stopped. Nothing was added.${backN ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} kept.` : ""}`)
         : job.found ? `${plural(job.found, "new recommendation")} added.${was}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}${r && r.offDeezer ? " Deezer wasn't answering, so they were found on Apple Music and ListenBrainz." : ""}`
-        : `No new songs that fit turned up this time.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared; tap Recalibrate to try again.` : " Nothing else changed."}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}${r && r.offDeezer ? " Deezer wasn't answering, so only Apple Music and ListenBrainz were searched; try again in a few minutes." : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,
+        : `No new songs that fit turned up this time.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared; tap Recalibrate to try again.` : " Nothing else changed."}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}${r && r.offDeezer ? " Deezer wasn't answering, so only Apple Music and ListenBrainz were searched; try again in a few minutes." : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading + aside,
         reading ? { action: h("a", { class: "lnk", href: `#/p/${encodeURIComponent(id)}/settings`, text: "Change the direction" }) } : undefined);
     }
   } catch (e) {
