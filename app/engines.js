@@ -809,11 +809,44 @@ const kbVec = id => { const m = kbOf(id); if (!m.length || !SC) return null; con
 const vecOf = tags => { const e = Object.entries(tags || {}).filter(([t]) => !JUNK_TAG.test(t)); if (!e.length) return null; const mx = Math.max(...e.map(x => x[1]));
   return e.map(([t, c]) => [t, Math.sqrt(c / mx)]).sort((a, b) => b[1] - a[1]).slice(0, 12); };
 const bestIn = (p, V) => { let b = 0; for (const [a, w] of V) { const s = tagSim(p, a) * w; if (s > b) b = s; } return b; };
+/* ---------- membership: is a tag the style asked for, or a kind of it? (compendium GEN-01/02/03/06/07, Dec 2026) ----------
+   tagSim puts every relation on one scale (the style itself, a kind of it, a neighbour in its scene, its parent, a place), which is
+   right for finding and ranking music. A style a request names, or rules out, is a different question: it is answered only by the
+   style itself (its name, a spelling, the same words in another order or language) or a kind of it. When the genre tree knows both,
+   the tree decides ("lovers rock" is reggae, not rock; "jazz rap" is hip hop, not jazz); otherwise the words do (a kind ends with the
+   style's name: "uk drill" is drill). A genre that began as a fusion of the style and another counts ("blues rock" for blues).
+   A place, a language or an instrument is never a style ("latin" isn't salsa, "korean" isn't k-pop, "piano" isn't ambient); a
+   parent never proves a kind of it ("r&b" isn't soul, "hip hop" isn't trap); a neighbour never proves its neighbour. */
+const LANGW = { latino: "latin", latina: "latin", latinos: "latin", latinas: "latin", espanol: "spanish", espanola: "spanish", brasileiro: "brazilian", brasileira: "brazilian",
+  frances: "french", francais: "french", francaise: "french", mexicano: "mexican", mexicana: "mexican", coreano: "korean", argentino: "argentine", argentina: "argentine", italiano: "italian",
+  aleman: "german", japones: "japanese", africano: "african", urbano: "urban", urbana: "urban", tropicales: "tropical", romantica: "romantic", romantico: "romantic" };
+const ltoks = s => stoks(s).map(w => LANGW[w] || w);
+const DESC_TAG = /^(latin|latino|latina|korean|japanese|chinese|african|south african|nigerian|ghanaian|brazilian|mexican|colombian|puerto rican|dominican|cuban|spanish|french|german|italian|english|american|british|uk|us|usa|piano|guitar|instrumental|vocal|vocals|female vocalists?|male vocalists?|acoustic|world|tropical|urbano|urban)$/;
+/* a word the tree has no node for, used for several kinds: its kinds stand for it */
+const UMBRELLA = { indie: ["indie rock", "indie pop", "indie folk"] };
+const knownG = (M, k) => M.up.has(k) || M.kids.has(k) || M.fus.has(k) || [...M.fus.values()].some(x => x.has(k));
+const MEMC = new Map();
+function memberOf(p, a) {
+  const pk0 = skey(p), ak0 = skey(a); if (!pk0 || !ak0) return 0; if (pk0 === ak0) return 1;
+  const ck = pk0 + ">" + ak0; if (MEMC.has(ck)) return MEMC.get(ck);
+  const M = gtMaps(), pk = M ? M.canon(pk0) : pk0, ak = M ? M.canon(ak0) : ak0; let s = 0;
+  if (pk === ak) s = 1;
+  else if (!DESC_TAG.test(tk(LEXS.get(ak0) || a))) {
+    const pt = ltoks(LEXS.get(pk0) || p), at = ltoks(LEXS.get(ak0) || a);
+    if (pt.length > 1 && pt.length === at.length && pt.every(x => at.includes(x))) s = .95; /* "trap latino" is latin trap */
+    else if (M && knownG(M, pk) && knownG(M, ak)) { const d = stepsUp(M, ak, pk); if (d) s = [.9, .8, .7][d - 1]; else if ((M.fus.get(ak) || new Set()).has(pk)) s = .7; }
+    else if (pt.length && pt.every(x => at.includes(x)) && at[at.length - 1] === pt[pt.length - 1]) s = .9;
+    if (!s && UMBRELLA[pk0] && !(M && knownG(M, pk))) s = Math.max(0, ...UMBRELLA[pk0].map(k => memberOf(k, a)));
+  }
+  MEMC.set(ck, s); return s;
+}
+/* how strongly an artist's tags show the style itself: the best tag that is the style or a kind of it, times its weight */
+const memberIn = (p, V) => { let b = 0; for (const [a, w] of V) { const s = memberOf(p, a) * w; if (s > b) b = s; } return b; };
 /* the styles named in the direction, as MusicBrainz genre names */
 function wantStyles(f) {
   const out = []; const kw = (f.keywords || []).filter(Boolean); const indie = kw.some(k => /rock|indie|pop/.test(tk(k)));
   for (const k of kw) { const kk = skey(k);
-    if (/^(lofi|lofibeats|lofihiphop|chillhop|jazzhop)$/.test(kk) && !indie) { out.push("lo-fi hip hop", "chillhop", "jazz hop"); continue; }
+    if (/^(lofi|lofibeats|lofihiphop|chillhop|jazzhop)$/.test(kk) && !indie) { out.push("lo-fi hip hop", "chillhop"); continue; } /* not "jazz hop": the tree has it as jazz rap */
     if (/^(rap|raps|rapmusic)$/.test(kk)) { out.push("hip hop"); continue; } /* plain "rap" is hip hop */
     if (/^(instrumental|instrumentals|instrumentales|instrumentalmusic)$/.test(kk)) { out.push("post-rock", "ambient", "modern classical", "lo-fi hip hop", "film score", "downtempo"); continue; } /* plain "instrumental": the styles that are mostly without vocals */
     const sing = tk(k).split(" ").map(w => (w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join("");
@@ -1011,15 +1044,16 @@ function styleVec(id) { const a = ART.get(id), kv = kbVec(id); if ((!a || !a.v) 
   return kv ? [...new Map([...(a && a.v ? a.v : []), ...kv].sort((x, y) => x[1] - y[1]))].sort((x, y) => y[1] - x[1]) : a.v; }
 function styleFit(id, S) {
   const V = styleVec(id); if (!V) return { fit: null, known: false }; if (!S.info && !(S.notS || []).length) return { fit: null, known: false };
-  if (S.notS.length && V.slice(0, 3).some(([t, w]) => w >= .6 && S.notS.some(n => tagSim(n, t) >= .9))) return { fit: 0, known: true, wf: 0, no: true };
+  /* a ruled-out style: one of the artist's three main tags is that style or a kind of it ("no hip hop" rules out an artist known for trap) */
+  if (S.notS.length && V.slice(0, 3).some(([t, w]) => w >= .6 && S.notS.some(n => memberOf(n, t) >= .8))) return { fit: 0, known: true, wf: 0, wm: 0, no: true };
   /* a ruled-out style is checked even when nothing else in the direction describes a style ("something to dance to, no reggaetón") */
   if (!S.info) return { fit: null, known: false, clear: true };
-  const wf = S.want.length ? Math.max(...S.want.map(p => bestIn(p, V))) : null;
+  const wf = S.want.length ? Math.max(...S.want.map(p => bestIn(p, V))) : null, wm = S.want.length ? Math.max(...S.want.map(p => memberIn(p, V))) : null;
   const bf = S.broad.length ? Math.max(...S.broad.map(p => bestIn(p, V))) : null;
   const tf = S.taste.length ? Math.min(1, S.taste.reduce((s, [t, w]) => s + w * bestIn(t, V), 0) / S.ref) : null;
   const tw = S.tasteN >= 3 ? .4 : .25;
   const fit = wf != null ? (tf != null ? (1 - tw) * wf + tw * tf : wf) : bf != null && tf != null ? .4 * bf + .6 * tf : bf != null ? bf : tf;
-  return { fit, known: true, wf, top: V[0][0], n: V.length };
+  return { fit, known: true, wf, wm, top: V[0][0], n: V.length };
 }
 /* the last word on style at the checks, whatever path the song came by: a lead artist of a ruled-out style is out in every mode (its tags
    may only have arrived after the song was picked: era checks, the next group's look-ups, another part of the run); with named styles,
@@ -1071,7 +1105,7 @@ function evidenceNow(t, S) {
   const sk = earClauses(S).map(skey).sort().join("+"), heard = t.id != null && EARV.get(sk + "|" + t.id), via = heard ? EARVIA.get(sk + "|" + t.id) : null, V = tagsOf(t);
   const clauses = [...S.notS].sort().map(n => clauseEvidence(t, S, n,
     heard && earCovers(n) ? { present: heard === "present", audio: true, via: via === "artist" ? "artist" : "song" }
-      : V ? (V.slice(0, 3).some(([g, w]) => w >= .6 && tagSim(n, g) >= .9) ? { present: true } : { present: false, silent: true }) : null));
+      : V ? (V.slice(0, 3).some(([g, w]) => w >= .6 && memberOf(n, g) >= .8) ? { present: true } : { present: false, silent: true }) : null));
   const out = clauses.some(clauseOut), lead = out ? clauses.find(clauseOut) : clauses.reduce((a, c) => (KNOWN(c) < KNOWN(a) ? c : a));
   return { state: lead.state, source: lead.source, prior: lead.prior, out, clauses };
 }
@@ -1088,21 +1122,16 @@ function styleCheck(t, R) {
 /* which checks the song's own listener tags can run: a ruled-out style can always be looked for (it was skipped when no style was named,
    audit R2); whether the song fits a named style or the playlist's taste needs something to compare with */
 const recTagChecks = (S, broadTaste) => ({ exclude: !!(S.notS || []).length, fit: !!(S.strict || (broadTaste && S.taste.length)) });
-/* Membership vs relation (audit R1), measured only: tagSim scores a related style (same family, a fusion, a broader or sibling
-   style) on the same scale as the style itself, so either can pass the strict gate (wf >= .45). A member is the style asked for,
-   an alias of it, or a narrower kind of it ("uk drill" for "drill"). styleRelation says which one let an artist through. */
-function isMember(p, a) {
-  const pk = skey(p), ak = skey(a); if (!pk || !ak) return false; if (pk === ak) return true;
-  const pt = stoks(p), at = stoks(a); if (pt.length && pt.every(x => at.includes(x)) && at[at.length - 1] === pt[pt.length - 1]) return true;
-  const M = gtMaps(); if (!M) return false; const pc = M.canon(pk), ac = M.canon(ak); return pc === ac || !!stepsUp(M, ac, pc);
-}
+/* Membership vs relation (audit R1; the gate since Dec 2026): which kind of evidence an artist has for a named style. "member": a tag
+   that is the style or a kind of it (memberOf), which is what the gate asks for; "relation": only a neighbour, a parent, a scene or a
+   place scores as high, which still helps find and rank music but no longer lets it through; "none"; "unknown": no tags. */
+const isMember = (p, a) => memberOf(p, a) > 0;
 function styleRelation(id, S) {
   if (!S.strict || !(S.want || []).length) return null;
   const V = styleVec(id); if (!V) return { kind: "unknown" };
-  const fit = Math.max(...S.want.map(p => bestIn(p, V)));
-  const member = Math.max(...S.want.map(p => V.reduce((b, [a, w]) => (isMember(p, a) ? Math.max(b, tagSim(p, a) * w) : b), 0)));
-  const passes = fit >= .45;
-  return { kind: member >= .45 ? "member" : passes ? "relation" : "none", fit, member, passes, top: V.slice(0, 3).map(([t]) => t) };
+  const fit = Math.max(...S.want.map(p => bestIn(p, V))), member = Math.max(...S.want.map(p => memberIn(p, V)));
+  const passes = member >= .45;
+  return { kind: passes ? "member" : fit >= .45 ? "relation" : "none", fit, member, passes, top: V.slice(0, 3).map(([t]) => t) };
 }
 /* The song's own sound decides a ruled-out style (Dec 2026). Only for styles whose sound check passed tests of its own, written down
    before each sample was drawn, with labels from other people's public playlists: reggaetón (against Latin trap, songs' own sound
@@ -1233,7 +1262,7 @@ async function lookupWithin(items, find, wait, stop) {
 function styleGate(sf, S, trusted) {
   if (!S.info) return !sf.no;
   /* no style to compare with (a crowd-pleaser request with only scenes): known tags can't rule anyone out */
-  if (sf.known) { if (sf.no) return false; if (S.strict) return sf.wf >= .45; return sf.fit == null || !(sf.fit < .1 && sf.n >= 3); }
+  if (sf.known) { if (sf.no) return false; if (S.strict) return (sf.wm != null ? sf.wm : sf.wf) >= .45; return sf.fit == null || !(sf.fit < .1 && sf.n >= 3); }
   return S.strict ? !!trusted : true;
 }
 const styleScore = (sf, S) => (!S.info ? .5 : sf.known && sf.fit != null ? sf.fit : S.strict ? .4 : .5);
@@ -1655,11 +1684,11 @@ async function classicRun(ctx, opt) {
     const tagCheck = (RT.exclude || RT.fit) && picks.length ? (async () => { try { const m = await Cat.LB.lookup(picks.map(p => ({ id: p.t0.id, t: p.t0.t, a: p.t0.a }))); const tg = await Cat.LB.tags([...m.values()].map(v => v.rec), { own: true });
       TR.add("song tags: asked", picks.length); TR.add("song tags: matched", m.size);
       for (let i = picks.length - 1; i >= 0; i--) { const v = m.get(picks[i].t0.id); const T = v && tg.get(v.rec); if (!T) { RTAG.set(picks[i].t0.id, null); continue; } /* checked, nothing usable (no ListenBrainz match either): the last check reads the same */ const tot = Object.values(T).reduce((a, b) => a + b, 0); if (tot < 3) { RTAG.set(picks[i].t0.id, null); continue; } const V = vecOf(T); RTAG.set(picks[i].t0.id, V || null); if (!V) continue; TR.add("song tags: enough to read");
-        const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
+        const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && memberOf(n, t) >= .8));
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
         const off = RT.fit && (S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12);
         /* which ruled-out styles the tags show, so each clause is credited with its own evidence (compendium GEN-09) */
-        if (no) recEv.set(picks[i].t0.id, { present: true, styles: S.notS.filter(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9)) }); else if (RT.exclude) recEv.set(picks[i].t0.id, { present: false, silent: true });
+        if (no) recEv.set(picks[i].t0.id, { present: true, styles: S.notS.filter(n => V.slice(0, 3).some(([t, w]) => w >= .6 && memberOf(n, t) >= .8)) }); else if (RT.exclude) recEv.set(picks[i].t0.id, { present: false, silent: true });
         if (no || off) offTag.set(i, no ? "song tagged as the ruled-out style" : "song's tags off-style"); } } catch {} })() : null;
     /* the song's own sound, when it decides: heard alongside the details and tags below */
     const earCheck = EAR && picks.length ? earListen(picks.map(p => ({ id: p.t0.id, prev: p.t0.prev, t: p.t0.t, a: p.t0.a, aid: (p.t0.aid || [])[0], rescue: !!p.ear })), S, TR, G.Sound, EAR,
@@ -2104,7 +2133,7 @@ async function applyReading0(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
+const API = { artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, memberOf, memberIn, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf };
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY, FUSION);

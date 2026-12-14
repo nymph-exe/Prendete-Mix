@@ -1,6 +1,6 @@
-// Membership vs relation for a named style (audit of 9 Dec 2026, R1), in shadow form: today a related style (same family, a fusion, a
-// broader or sibling style) can pass the strict gate like the style itself. This records which songs got in only by a relation;
-// it changes no decision. Offline: artist readings set by hand.
+// Membership vs relation for a named style (audit of 9 Dec 2026, R1; compendium GEN-01): a related style (same family, a neighbour, a
+// parent, a scene) used to pass the gate like the style itself. Since Dec 2026 the gate asks for membership: the style or a kind of it.
+// Offline: artist readings set by hand.
 const APP = __dirname + "/../../app";
 globalThis.Core = require(APP + "/core.js"); globalThis.Catalog = require(APP + "/catalog.js"); globalThis.Themes = require(APP + "/themes.js");
 const E = require(APP + "/engines.js");
@@ -14,14 +14,14 @@ if (typeof E.styleRelation === "function") {
   const rel = (id, w) => E.styleRelation(id, S(w));
   ok("the style itself: member", rel(992001, ["reggaeton"]).kind === "member", rel(992001, ["reggaeton"]));
   ok("a narrower kind of it (uk drill for drill): member", rel(992003, ["drill"]).kind === "member", rel(992003, ["drill"]));
-  ok("a related style that passes today's gate (latin trap for reggaeton): relation", (() => { const r = rel(992002, ["reggaeton"]); return r.kind === "relation" && r.passes; })(), rel(992002, ["reggaeton"]));
-  ok("the style itself, but only weakly next to a related one: passes by the relation, the member strength stays weak",
-    (() => { const r = rel(992004, ["reggaeton"]); return r.kind === "relation" && r.member < .45 && r.fit >= .45; })(), rel(992004, ["reggaeton"]));
+  ok("a related style (latin trap for reggaeton): relation, and it no longer passes", (() => { const r = rel(992002, ["reggaeton"]); return r.kind === "relation" && !r.passes; })(), rel(992002, ["reggaeton"]));
+  ok("the style itself, but only weakly next to a related one: relation, the member strength stays weak, it doesn't pass",
+    (() => { const r = rel(992004, ["reggaeton"]); return r.kind === "relation" && r.member < .45 && r.fit >= .45 && !r.passes; })(), rel(992004, ["reggaeton"]));
   ok("an unrelated style: neither, and it doesn't pass", (() => { const r = rel(992005, ["reggaeton"]); return r.kind === "none" && !r.passes; })(), rel(992005, ["reggaeton"]));
   ok("unknown artist: unknown", rel(992999, ["reggaeton"]).kind === "unknown", rel(992999, ["reggaeton"]));
   ok("no named style: nothing to say", E.styleRelation(992001, Object.assign(S([]), { strict: false })) === null);
-  /* the decision is untouched: the gate gives what it gave before */
+  /* the decision: the gate asks for membership; the related style still ranks (wf), it just doesn't get in */
   const sf = E.styleFit(992002, S(["reggaeton"]));
-  ok("today's gate still lets the related style through (shadow only)", sf.known && sf.wf >= .45, sf);
+  ok("the gate keeps the related style out, though it still scores as related", sf.known && sf.wf >= .45 && sf.wm < .45 && E.styleOkAt({ aid: [992002] }, S(["reggaeton"])) === false && E.styleOkAt({ aid: [992001] }, S(["reggaeton"])) === true, sf);
 }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exit(1);
