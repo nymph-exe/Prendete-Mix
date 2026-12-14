@@ -209,6 +209,7 @@ const itLimit0 = limiter(3), IT = { rest: 0 };
 const itLimit = fn => itLimit0(async () => { const w = IT.rest - Date.now(); if (w > 0) await sleep(Math.min(w, 20000));
   try { return await fn(); } catch (e) { if (e.status === 429) IT.rest = Date.now() + (e.retryAfter ? e.retryAfter * 1000 : 20000); throw e; } });
 const IT_ART = memo("mixer-itartists", 4000); /* artist name → Apple's artist ID (0: Apple has no artist by that exact name) */
+const IT_FIND = memo("mixer-itfind", 1500), IT_TOP = new Map(); /* songs found by title and artist (0: not on Apple); an artist's best-known songs, this visit */
 const ITunes = {
   id: "itunes", label: "Apple Music",
   parse(r) {
@@ -217,7 +218,8 @@ const ITunes = {
       rank: 0, cov: https((r.artworkUrl100 || "").replace("100x100bb", "300x300bb")), prev: https(r.previewUrl), link: https(r.trackViewUrl), full: true };
   },
   async search(q, limit = 20) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.kind === "song").map(x => this.parse(x)); },
-  async find(title, artist) { const r = await this.search(`${title} ${Core.firstArtist(artist)}`, 10); return r.find(x => match(title, artist, x)) || null; },
+  async find(title, artist) { const k = mnorm(title) + "|" + mnorm(Core.firstArtist(artist)), c = IT_FIND.get(k); if (c !== undefined) return c ? Object.assign({}, c) : null;
+    const r = await this.search(`${title} ${Core.firstArtist(artist)}`, 10), hit = r.find(x => match(title, artist, x)) || null; IT_FIND.set(k, hit || 0); return hit; },
   async artists(q, limit = 10) { const d = await itLimit(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=musicArtist&limit=${limit}&country=${store()}`)); return (d.results || []).filter(x => x.artistId && x.artistName).map(x => ({ id: x.artistId, name: x.artistName, genre: x.primaryGenreName || "" })); },
   /* Apple's artist with exactly this name (remembered between visits); null when there's none or Apple couldn't be asked */
   async artistId(name) {
@@ -227,6 +229,10 @@ const ITunes = {
   },
   /* an artist's best-known songs on Apple Music, by its name: their own songs only (not guest spots), one version each */
   async topSongs(name, limit = 10) {
+    const ck = mnorm(name) + "|" + limit; if (!IT_TOP.has(ck)) IT_TOP.set(ck, this.topSongs0(name, limit).catch(e => { IT_TOP.delete(ck); throw e; }));
+    return (await IT_TOP.get(ck)).map(t => Object.assign({}, t));
+  },
+  async topSongs0(name, limit) {
     const id = await this.artistId(name); if (!id) return [];
     const k = mnorm(name), seen = new Set();
     return (await this.songsOf(id, Math.min(50, limit * 3))).filter(t => { const lead = mnorm(String(t.a || "").split(/,|&| feat\.? | x /i)[0]); const b = mnorm(Core.baseTitle(t.t) || t.t);
