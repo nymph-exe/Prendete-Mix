@@ -1,0 +1,13 @@
+# MIXER relay (optional). Deploy from this folder with Wrangler; the account comes from CLOUDFLARE_ACCOUNT_ID, not from this file.
+name = "prendete-mix"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+# pages allowed to use the relay: the live site, and a checkout served on this computer
+ALLOW_ORIGINS = "https://nymph-exe.github.io,http://localhost:*,http://127.0.0.1:*"
+
+[observability]
+enabled = true

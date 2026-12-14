@@ -326,9 +326,9 @@ const scopeOf = r => (r.v === "pl" ? (r.tab === "settings" ? "pls:" : "pl:") + r
 function stopPlayer() { P.seq++; P.k = null; P.q = []; P.i = -1; P.loading = false; P.scope = null; try { A.pause(); A.removeAttribute("src"); A.load(); } catch {}
   $("#player").hidden = true; if (!$("#npw").hidden) closeNp(); markRows(); }
 async function sampleUrl(t) {
-  if (t.dz) { const fresh = t.prev && t.prevAt && Date.now() - t.prevAt < 3 * 3600e3; if (!fresh) { const n = await Catalog.Deezer.track(t.dz); if (n) { t.prev = n.prev; t.prevAt = Date.now(); if (!t.cov) t.cov = n.cov; } } return t.prev; }
+  if (t.dz) { const fresh = Catalog.prevLeft(t) > 60e3; if (!fresh) { const n = await Catalog.Deezer.track(t.dz); if (n) { t.prev = n.prev; t.prevAt = n.prevAt || Date.now(); if (!t.cov) t.cov = n.cov; } } return t.prev; }
   if (t.prev) return t.prev;
-  const r = await Catalog.resolve(t.t, t.a); if (r) { t.prev = r.prev; t.prevAt = Date.now(); if (r.dz && !t.dz) t.dz = r.dz; if (!t.cov) t.cov = r.cov; } return r && r.prev;
+  const r = await Catalog.resolve(t.t, t.a); if (r) { t.prev = r.prev; t.prevAt = r.prevAt || Date.now(); if (r.dz && !t.dz) t.dz = r.dz; if (!t.cov) t.cov = r.cov; } return r && r.prev;
 }
 function togglePlay(t, q, ctx) { if (P.k === t.id && !P.loading) { resume(); return; } P.cue = false; P.q = (Q[q] || [t.id]).slice(); P.i = Math.max(0, P.q.indexOf(t.id)); if (P.q[P.i] !== t.id) { P.q = [t.id]; P.i = 0; } P.ctx = ctx || null; P.qk = q || null; P.scope = scopeOf(S.route); start(); }
 /* playing, or about to: a recommendation card that changes while its sample plays hands the sample to the new card */

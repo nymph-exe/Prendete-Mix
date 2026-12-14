@@ -202,8 +202,8 @@ async function featuresFor(tracks, save) {
     const upd = []; for (const t of need) { const f = m.get(t.isrc), pop = f && f.pop != null ? { pop: f.pop } : {};
       if (f && f.e != null) t.f = f; else if (m.checked && !m.checked.has(t.isrc)) { t.f = Object.assign({ none: 1, tmp: 1 }, pop); continue; } else t.f = Object.assign({ none: 1, at: Date.now() }, pop); upd.push(t); }
     const L = G.Listen || (typeof require !== "undefined" ? (() => { try { return require("./listen.js"); } catch { return null; } })() : null);
-    const deaf = need.filter(t => t.f.none && t.prev && L); /* previews expire after a while: only fresh ones */
-    await Promise.all(deaf.filter(t => !t.prevAt || Date.now() - t.prevAt < 30 * 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp, pop: t.f.pop }, f); } }).catch(() => {})));
+    const deaf = need.filter(t => t.f.none && t.prev && L); /* previews end about 15 minutes after Deezer hands them out: only links still working */
+    await Promise.all(deaf.filter(t => Cat.prevLeft(t) > 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp, pop: t.f.pop }, f); } }).catch(() => {})));
     for (const t of need) if (t.f && t.f.tmp) { const p = t.f.pop; delete t.f; if (p != null) t.pop = p; } /* unknown after a failed request: not saved, asked again next time */
     if (save && upd.length) save(upd);
   }
@@ -898,7 +898,7 @@ async function soundFill(list, budget) {
   if (S2.ready) try { await S2.ready(); } catch { budget.n = 0; return; } /* the model didn't load: no more tries this run */
   for (const x of todo) { let top = null;
     /* preview links stop working after a while: a starting song saved earlier gets a fresh one */
-    if (x.dz && (!x.prevAt || Date.now() - x.prevAt > 30 * 60e3)) { const t = await Deezer.track(x.dz).catch(() => null); if (t && t.prev) x.prev = t.prev; }
+    await Cat.freshPrev(x);
     try { top = await S2.fromUrl(x.prev, 8); } catch { continue; }
     const tags = soundTags(top); const prev = ART.get(x.id) || {}; ART.set(x.id, Object.assign({}, prev, { v: tags ? vecOf(tags) : prev.v || null, snd: 1, at: Date.now() })); }
   artSave();
@@ -1137,7 +1137,7 @@ function artistEar(aid, k, S, snd, budget, more) {
   const ak = k + "|a" + aid; if (EARA.has(ak)) return EARA.get(ak);
   const p = (async () => { const tops = await Promise.resolve(more.tops(aid)).catch(() => []), vs = [];
     for (const s of (tops || []).filter(s => s && s.prev).slice(0, 3)) { if (budget.n <= 0 || (budget.stop && budget.stop())) break; budget.n--;
-      try { const v = earVerdict(await snd.fromUrl(s.prev, 8), S); if (v) vs.push(v); } catch {} }
+      try { const v = earVerdict(await snd.fromUrl(await Cat.freshPrev(s), 8), S); if (v) vs.push(v); } catch {} }
     return vs.length >= 2 ? (vs.filter(v => v === "present").length > vs.length / 2 ? "present" : "clear") : null; })();
   EARA.set(ak, p); return p;
 }
@@ -1153,7 +1153,7 @@ async function earListen(songs, S, TR, snd, budget, more) {
   for (const i of order) { const t = songs[i];
     if (budget.stop && budget.stop()) break;
     if (budget.n <= 0 || (t.rescue && !(budget.rescue > 0))) { add(t.rescue ? "rescue over budget" : "over budget"); continue; }
-    let url = t.prev, via = "song";
+    let url = t.prev ? await Cat.freshPrev(t) : null, via = "song";
     if (!url && more && more.apple && t.t) { try { url = await more.apple(t.t, t.a); } catch {} if (url) via = "apple"; }
     if (!url) { const v = more && more.tops && t.aid != null ? await artistEar(t.aid, sk, S, snd, budget, more) : null;
       if (v) { out[i] = v; out.via[i] = "artist"; add("heard the artist's other songs"); if (t.id != null) { EARV.set(key(t), v); EARVIA.set(key(t), "artist"); } } else add("no preview"); continue; }
@@ -1180,8 +1180,8 @@ async function hearSongs(tracks, S, budget, stop) {
   const todo = tracks.filter(t => t.id != null && !EARV.has(sk + "|" + t.id)).map(t => ({ t, rescue: !!styleFit((t.aid || [])[0], SE).no }));
   const pick = todo.filter(x => !x.rescue).slice(0, budget.n).concat(todo.filter(x => x.rescue).slice(0, budget.rescue || 0));
   if (!pick.length) return;
-  /* preview links expire: older ones are fetched again first */
-  await Promise.all(pick.filter(x => x.t.dz && (!x.t.prev || !x.t.prevAt || Date.now() - x.t.prevAt > 30 * 60e3)).map(async x => { const n = await Deezer.track(x.t.dz).catch(() => null); if (n && n.prev) { x.t.prev = n.prev; x.t.prevAt = Date.now(); } }));
+  /* a preview link ends about 15 minutes after Deezer hands it out: links ending soon are asked for again first (Cat.freshPrev) */
+  await Promise.all(pick.map(x => Cat.freshPrev(x.t)));
   /* earListen counts every listen against n and rescue listens also against rescue */
   await earListen(pick.map(({ t, rescue }) => ({ id: t.id, prev: t.prev, t: t.t, a: t.a, aid: (t.aid || [])[0], rescue })), S, { add() {} }, G.Sound, { n: pick.length, rescue: pick.filter(x => x.rescue).length, stop }, null);
 }
@@ -1612,7 +1612,7 @@ async function classicRun(ctx, opt) {
         if (S.strict) await spFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).slice(0, 3).map(c => ({ id: c.id, name: c.name })), P.spBudget).catch(() => {});
         if (S.strict) await discogsFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).sort((a, b) => (trustedC(b) - trustedC(a)) || b.score - a.score).slice(0, 1).map(c => ({ id: c.id, name: c.name })), P.dgBudget);
         if (S.strict && G.Sound) await soundFill(group.map((c, k) => ({ c, t: (tops[k] || [])[0] })).filter(({ c, t }) => !c.pool && t && t.prev && (ART.get(c.id) || {}).v === null && (ART.get(c.id) || {}).dg)
-          .sort((a, b) => (trustedC(b.c) - trustedC(a.c)) || b.c.score - a.c.score).slice(0, 1).map(({ c, t }) => ({ id: c.id, name: c.name, prev: t.prev })), P.sndBudget).catch(() => {});
+          .sort((a, b) => (trustedC(b.c) - trustedC(a.c)) || b.c.score - a.c.score).slice(0, 1).map(({ c, t }) => ({ id: c.id, name: c.name, prev: t.prev, dz: t.dz, prevAt: t.prevAt })), P.sndBudget).catch(() => {});
         return tops; });
     ready.catch(() => {}); return { group, ready }; };
   let nextG = prep(0);

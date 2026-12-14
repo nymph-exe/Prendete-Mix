@@ -77,17 +77,75 @@ function jsonp(url, timeout = 12000) {
 const NET = { asked: 0, failed: 0 }, RUNS = new Set();
 const netAsk = () => { NET.asked++; for (const r of RUNS) r.asked++; }, netFail = () => { NET.failed++; for (const r of RUNS) r.failed++; };
 function netRun() { const r = { asked: 0, failed: 0, shared: RUNS.size > 0 }; for (const o of RUNS) o.shared = true; RUNS.add(r); return { get: () => Object.assign({}, r), end: () => RUNS.delete(r) }; }
+/* ---------- relay (optional): Deezer look-ups in batches, through a small server of the site's own (worker/) ---------- */
+/* When the page names one (<meta name="mixer-relay">), Deezer look-ups made close together go out as one request that the relay
+   answers all at once, instead of one at a time at Deezer's pace for a single visitor. Whatever it can't answer goes the usual
+   way, and a relay that fails is left alone for a few minutes, so the site never depends on it. */
+const RELAY = { url: undefined, q: [], timer: 0, out: 0, down: 0, busy: 0, sent: 0, fell: 0, over: 0 }, RELAY_MAX = 16, RELAY_OUT = 3, RELAY_REST = 5 * 60e3, RELAY_BUSY = 2000;
+function relayBase() {
+  if (RELAY.url === undefined) { let u = null; try { const m = BROWSER && document.querySelector && document.querySelector('meta[name="mixer-relay"]'); u = m ? https(String(m.content || "").trim().replace(/\/+$/, "")) : null; } catch {} RELAY.url = u; }
+  return RELAY.url && Date.now() >= RELAY.down && Date.now() >= RELAY.busy ? RELAY.url : null;
+}
+function setRelay(u) { RELAY.url = u ? https(String(u).trim().replace(/\/+$/, "")) : null; RELAY.down = RELAY.busy = 0; }
+const relayStats = () => ({ url: RELAY.url || null, resting: RELAY.down > Date.now(), busy: RELAY.busy > Date.now(), sent: RELAY.sent, fell: RELAY.fell, over: RELAY.over });
+/* preview links in an answer the relay kept are as old as the answer: songs parsed from it keep that age (Deezer.parse) */
+function stampAt(d, at) {
+  const s = t => { if (t && typeof t === "object" && t.preview) Object.defineProperty(t, "_at", { value: at, enumerable: false, configurable: true }); };
+  if (d && at) { s(d); if (Array.isArray(d.data)) d.data.forEach(s); if (d.tracks && Array.isArray(d.tracks.data)) d.tracks.data.forEach(s); } return d;
+}
+const relayErr = m => Object.assign(new Error(m), { relay: true });
+function viaRelay(path) {
+  return new Promise((res, rej) => { RELAY.q.push({ path, res, rej }); if (RELAY.q.length >= RELAY_MAX) relayFlush(); else if (!RELAY.timer) RELAY.timer = setTimeout(relayFlush, 25); });
+}
+function relayFlush() {
+  clearTimeout(RELAY.timer); RELAY.timer = 0;
+  while (RELAY.q.length && RELAY.out < RELAY_OUT) {
+    const b = RELAY.q.splice(0, RELAY_MAX), base = relayBase(); RELAY.out++;
+    (async () => {
+      if (!base) return b.forEach(x => x.rej(relayErr("relay resting")));
+      let r; try { r = await getJSON(base + "/dz", { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ p: b.map(x => x.path) }) }, 15000);
+        if (!Array.isArray(r) || r.length !== b.length) throw new Error("relay answer"); }
+      catch { RELAY.down = Date.now() + RELAY_REST; return b.forEach(x => x.rej(relayErr("relay failed"))); }
+      let bad = 0;
+      b.forEach((x, i) => { const it = r[i]; if (it && it.s === 200 && it.b && typeof it.b === "object") { RELAY.sent++; x.res(stampAt(it.b, +it.at || 0)); } else { bad++; x.rej(relayErr("relay item " + (it && it.s))); } });
+      /* Deezer turning the relay away (most of a batch unanswered) rests it, as a failure of its own does */
+      if (bad * 2 > b.length) RELAY.down = Date.now() + RELAY_REST;
+    })().catch(() => {}).finally(() => { RELAY.out--; if (RELAY.q.length) relayFlush(); });
+  }
+}
 async function dz(path) { netAsk(); try { return await dz0(path); } catch (e) { netFail(); throw e; } }
 async function dz0(path) {
+  let relay = true;
   for (let i = 0; i < 3; i++) {
-    const url = "https://api.deezer.com" + path;
+    const url = "https://api.deezer.com" + path, direct = () => dzLimit(() => (BROWSER ? jsonp(url) : getJSON(url)));
     /* Deezer briefly refuses (403/429) or drops a request when it's busy: wait and try again, as for its own "quota" answer */
-    let d; try { d = await dzLimit(() => (BROWSER ? jsonp(url) : getJSON(url))); }
+    let d, via = "direct";
+    try { d = relay && relayBase() ? await viaRelay(path).then(x => { via = "relay"; return x; }, e => { if (!e.relay) throw e; RELAY.fell++; return direct(); }) : await direct(); }
     catch (e) { if (i < 2 && (e.status === 403 || e.status === 429 || /network|timeout/.test(e.message || ""))) { await sleep(1500 * (i + 1)); continue; } throw e; }
+    /* Deezer's "too many requests" for the relay's address: this look-up is made the direct way at once (the visitor's own address
+       has its own allowance), and so are the look-ups of the next two seconds */
+    if (d && d.error && d.error.code === 4 && via === "relay") { RELAY.over++; RELAY.busy = Date.now() + RELAY_BUSY; relay = false; i--; continue; }
     if (d && d.error) { if (d.error.code === 4) { await sleep(1500 * (i + 1)); continue; } if (d.error.code === 800) return null; throw new Error(d.error.message || "deezer"); }
     return d;
   }
   throw new Error("Deezer is busy");
+}
+/* ---------- preview links ---------- */
+/* Deezer's preview links stop working about 15 minutes after Deezer hands them out (13 Dec 2026: a link asked for again after 16
+   minutes answered 403); each link says when it ends (exp=, in seconds). Apple's don't end. */
+const PREV_LIFE = 15 * 60e3;
+function prevLeft(t) {
+  const u = t && t.prev; if (!u) return 0;
+  const m = /[?&~=]exp=(\d{9,11})(?!\d)/.exec(u); if (m) return +m[1] * 1000 - Date.now();
+  if (!/\.dzcdn\.net\//.test(u)) return Infinity;
+  return t.prevAt ? t.prevAt + PREV_LIFE - Date.now() : 0;
+}
+/* the song's preview link, asked of Deezer again first when it ends within `need` ms (Deezer songs only: t.dz, or an id "dz:<n>") */
+async function freshPrev(t, need = 90e3) {
+  if (!t) return null; if (prevLeft(t) > need) return t.prev;
+  const id = t.dz || (/^dz:(\d+)$/.exec(String(t.id || "")) || [])[1]; if (!id) return t.prev || null;
+  const n = await Deezer.track(id).catch(() => null); if (n && n.prev) { t.prev = n.prev; t.prevAt = n.prevAt; }
+  return t.prev || null;
 }
 const Deezer = {
   id: "deezer", label: "Deezer",
@@ -98,7 +156,7 @@ const Deezer = {
     const y = y1 && y2 ? Math.min(y1, y2) : y1 || y2 || null;
     return { id: "dz:" + t.id, dz: t.id, t: t.title, a: cs.map(c => c.name).filter(Boolean).join("; "), aid: cs.map(c => c.id).filter(Boolean),
       al: al.title || "", y, isrc: typeof t.isrc === "string" ? t.isrc : null, ex: t.explicit_content_lyrics, exp: expOf(t.explicit_content_lyrics),
-      dur: t.duration || 0, rank: t.rank || 0, cov: https(al.cover_medium) || null, prev: https(t.preview), prevAt: Date.now(), link: https(t.link), full: !!t.isrc };
+      dur: t.duration || 0, rank: t.rank || 0, cov: https(al.cover_medium) || null, prev: https(t.preview), prevAt: t._at || Date.now(), link: https(t.link), full: !!t.isrc };
   },
   async search(q, limit = 20) { const d = await dz("/search?q=" + encodeURIComponent(q) + "&limit=" + limit); return ((d && d.data) || []).filter(t => t && t.readable !== false).map(t => this.parse(t)); },
   async artists(q, limit = 6) { const d = await dz("/search/artist?q=" + encodeURIComponent(q) + "&limit=" + limit); return ((d && d.data) || []).map(a => ({ id: a.id, name: a.name, pic: https(a.picture_medium), fans: a.nb_fan || 0, albums: a.nb_album || 0 })); },
@@ -397,7 +455,7 @@ const songKey = t => Core.norm(Core.baseTitle ? Core.baseTitle(t.t) || t.t : t.t
 const clash = (a, b) => { const ea = Core.explicitClass(a) || (a.spx === 1 ? "explicit" : ""), eb = Core.explicitClass(b) || (b.spx === 1 ? "explicit" : "");
   if (ea && eb && ea !== eb) return true; if ((ea === "clean" && b.spx === 1) || (eb === "clean" && a.spx === 1)) return true;
   return !!(a.dur && b.dur && Math.abs(a.dur - b.dur) > 6) || !!(a.isrc && b.isrc && a.isrc !== b.isrc && a.dur && b.dur && Math.abs(a.dur - b.dur) > 2); };
-function mergeInto(base, x) { if (!base.isrc && x.isrc) base.isrc = x.isrc; if (!base.exp && x.exp) base.exp = x.exp; if (x.spx != null && base.spx == null) base.spx = x.spx; if (!base.prev && x.prev) { base.prev = x.prev; base.prevAt = Date.now(); }
+function mergeInto(base, x) { if (!base.isrc && x.isrc) base.isrc = x.isrc; if (!base.exp && x.exp) base.exp = x.exp; if (x.spx != null && base.spx == null) base.spx = x.spx; if (!base.prev && x.prev) { base.prev = x.prev; base.prevAt = x.prevAt || Date.now(); }
   if (!base.cov && x.cov) base.cov = x.cov; if (x.it && !base.it) { base.it = x.it; base.am = x.link; } if (x.sp && !base.spid) { base.spid = x.sp; base.spl = x.link; base.spv = 2; } return base; } /* spv 2: matched under the exact rules */
 async function searchAll(q, limit = 15) {
   const sp = SP(); const [dzr, itr, spr] = await Promise.all([Deezer.search(q, limit).catch(() => null), ITunes.search(q, limit).catch(() => null), sp && sp.ready() ? sp.searchTracks(q, 10).catch(() => null) : null]);
@@ -567,7 +625,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, setRelay, relay: relayStats, prevLeft, freshPrev, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
