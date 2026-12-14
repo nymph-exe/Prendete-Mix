@@ -357,8 +357,8 @@ async function startJob(id, kind, opt = {}) {
       const prev = cleared.length === 1 ? "the earlier suggestion" : `the ${cleared.length} earlier suggestions`, prevIs = cleared.length === 1 ? "was" : "were";
       const was = cleared.length ? ` They replace ${prev}.` : "";
       report(id, (stopped ? (job.found ? `Stopped. ${plural(job.found, "recommendation")} added.${was}` : `Stopped. Nothing was added.${backN ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} kept.` : ""}`)
-        : job.found ? `${plural(job.found, "new recommendation")} added.${was}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}`
-        : `No new songs that fit turned up this time.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared; tap Recalibrate to try again.` : " Nothing else changed."}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,
+        : job.found ? `${plural(job.found, "new recommendation")} added.${was}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog and ${miss === 1 ? "was" : "were"} left out.` : ""}${r && r.offDeezer ? " Deezer wasn't answering, so they were found on Apple Music and ListenBrainz." : ""}`
+        : `No new songs that fit turned up this time.${cleared.length ? ` ${prev[0].toUpperCase() + prev.slice(1)} ${prevIs} cleared; tap Recalibrate to try again.` : " Nothing else changed."}${miss ? ` ${plural(miss, "AI suggestion")} couldn't be found in the catalog.` : ""}${r && r.offDeezer ? " Deezer wasn't answering, so only Apple Music and ListenBrainz were searched; try again in a few minutes." : ""}`) + (stopped ? "" : netNote(job.found < target)) + styleNote + via + reading,
         reading ? { action: h("a", { class: "lnk", href: `#/p/${encodeURIComponent(id)}/settings`, text: "Change the direction" }) } : undefined);
     }
   } catch (e) {

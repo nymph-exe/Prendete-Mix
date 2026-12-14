@@ -12,8 +12,15 @@ const { launch, URL: B } = require("./lib.js");
     const u1 = await sampleUrl(ended);
     const live = { id: "dz:880002", dz: 880002, t: "Song 2", a: "Artist 1", prev: link(10 * 60e3, 880002), prevAt: Date.now() - 5 * 60e3 };
     const n1 = asked.length, u2 = await sampleUrl(live);
-    return { asked, n1, endedNew: u1 !== link(-5 * 60e3, 880001) && /exp=/.test(u1) && Catalog.prevLeft({ prev: u1 }) > 14 * 60e3, liveSame: u2 === live.prev, n2: asked.length };
+    /* Deezer not answering: Apple Music's sample of the same song */
+    Catalog.Deezer.track = async () => { throw new Error("network"); }; const apple = []; Catalog.ITunes.find = async (t, a) => { apple.push(t); return { id: "it:1", t, a, prev: "https://audio-ssl.itunes.apple.com/itunes-assets/x/y.m4a" }; };
+    const ended2 = { id: "dz:880003", dz: 880003, t: "Song 3", a: "Artist 1", prev: link(-5 * 60e3, 880003), prevAt: Date.now() - 20 * 60e3 };
+    const u3 = await sampleUrl(ended2);
+    Catalog.ITunes.find = async () => null; let e4 = null; const u4 = await sampleUrl(Object.assign({}, ended2, { id: "dz:880004", dz: 880004 })).catch(e => (e4 = e, null));
+    return { asked, n1, endedNew: u1 !== link(-5 * 60e3, 880001) && /exp=/.test(u1) && Catalog.prevLeft({ prev: u1 }) > 14 * 60e3, liveSame: u2 === live.prev, n2: asked.length, u3, apple, e4: !!e4 };
   });
+  say("Deezer not answering: Apple Music's sample of the same song is played", /itunes\.apple\.com/.test(r.u3 || "") && r.apple.join() === "Song 3", { u3: r.u3, apple: r.apple });
+  say("…and with no sample anywhere, it says it couldn't reach one (the ended link isn't played)", r.e4 === true, r.e4);
   say("a link that ended 5 minutes ago (song got it 20 minutes ago) is asked for again before playing", r.n1 === 1 && r.endedNew, r);
   say("a link with time left is played as it is", r.liveSame && r.n2 === 1, r);
   say("no page errors", !errs.length, errs);
