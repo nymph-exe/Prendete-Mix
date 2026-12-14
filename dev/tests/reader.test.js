@@ -148,4 +148,10 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
     [tr("No neoclassical dark wave").notStyles, names("No neoclassical dark wave"), names("no neoclassical dark wave")], [["neoclassical dark wave"], [], []]);
   eq("prog inside a genre's name stays that genre (avant-prog, symphonic prog); prog alone is progressive rock",
     [tr("avant-prog").keywords, tr("symphonic prog").keywords, tr("prog").keywords, tr("Sin avant-prog").notStyles], [["avant-prog"], ["symphonic prog"], ["progressive rock"], ["avant-prog"]]); }
+// A genre named for a country's pop (k-pop, j-pop, c-pop, Bollywood) names a style, not a required lyrics language: the style check
+// already asks for it, and lyrics often mix languages (14 Dec 2026: "kpop workout" ran 6 minutes, 313 candidates dropped by the
+// language check). A language said in words still counts ("solo en coreano", "Japanese city pop", "日本の").
+{ const L = t => R.read(t).traits.languages;
+  eq("k-pop, j-pop and Bollywood name styles, not languages; a language said in words still counts",
+    [L("kpop workout"), L("j-pop like Perfume"), L("bollywood hits"), L("solo en coreano, k-pop de grupos de chicas"), L("Japanese city pop"), L("日本のシティポップ")], [[], [], [], ["ko"], ["ja"], ["ja"]]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

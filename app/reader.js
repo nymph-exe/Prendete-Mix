@@ -149,8 +149,10 @@ const ENERGY = [[/\b(high[- ]energy|energetic|energetic[oa]|enérgic[oa]|energic
   [/\b(low[- ]energy|mellow|soft|gentle|quiet|suaves?|tranquil[oa]s?|baja energia|calmad[oa]s?)\b/, "low"], [/\b(mid[- ]energy|medium energy|moderate energy|energia media)\b/, "medium"]];
 const TEMPO = [[/\b(fast|rapid[oa]s?|uptempo|up-tempo|quick|acelerad[oa]s?)\b(?! paced)/, "fast"], [/\b(slow|lent[oa]s?|downtempo|down-tempo)\b(?!ed)/, "slow"], [/\b(mid-?tempo|medium tempo|tempo medio)\b/, "mid"]];
 const LANGS = [[/\b(spanish|espanol|castellano|en espanol|latin lyrics|espagnol|espanhol)\b/, "es"], [/\b(english|ingles|en ingles|anglais|en anglais)\b/, "en"], [/\b(portuguese|portugues|em portugues|portugais)\b/, "pt"],
-  [/\b(french|frances|francais|francaises?|francesa)\b/, "fr"], [/\b(italian|italiano)\b/, "it"], [/\b(german|aleman|deutsch)\b/, "de"], [/\b(korean|coreano|k-?pop)\b/, "ko"], [/\b(japanese|japones|j-?pop)\b/, "ja"],
-  [/\b(chinese|chino|mandarin|c-?pop)\b/, "zh"], [/\b(russian|ruso)\b/, "ru"], [/\b(arabic|arabe)\b/, "ar"], [/\b(hindi|bollywood)\b/, "hi"]];
+  [/\b(french|frances|francais|francaises?|francesa)\b/, "fr"], [/\b(italian|italiano)\b/, "it"], [/\b(german|aleman|deutsch)\b/, "de"], [/\b(korean|coreano)\b/, "ko"], [/\b(japanese|japones)\b/, "ja"],
+  [/\b(chinese|chino|mandarin)\b/, "zh"], [/\b(russian|ruso)\b/, "ru"], [/\b(arabic|arabe)\b/, "ar"], [/\b(hindi)\b/, "hi"]];
+/* (k-pop, j-pop, c-pop and Bollywood name styles, not required lyrics languages: the style check already asks for them, and their
+   lyrics often mix languages; a language said in words still counts, 14 Dec 2026) */
 const FRAMEW = new Set("do does doing have has having get play put hear add is are be was were it's its es son sea sean era fue and or nor plus & y o e u ni more any other some all too so very much the a an this that those these de del mas más otro otra otros otras ningun algun algo nada mucho mucha muchos muchas tanto tanta demasiado demasiada tipo kind sort style estilo like como even ever really nunca".split(" "));
 const FUNCW = new Set("pa pa' pal la el lo los las de del al a en y o u e un una mi tu su se te me que is it as at on to in of an be or so".split(" "));
 /* instrumental: "instrumental" wanted means no vocals, ruled out ("no instrumentals") means vocals; vocals, lyrics or singing ruled out
