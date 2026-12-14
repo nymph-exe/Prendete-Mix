@@ -390,7 +390,12 @@ async function buildProfile(ctx, say) {
   const SOFT = /jazz|bossa|classical|folk|acoustic|piano|bolero|blues|soul|singer|cantautor|trova/i;
   const softStyle = !hardStyle && (f.keywords || []).some(k => SOFT.test(k));
   const calm = m => { const t = MOODS[m]; return t && t.e && t.e[0] === 0 ? Object.assign({}, t, { e: [0, +(t.e[1] * .75).toFixed(2)] }) : t; };
-  const moodT = moods.map(m => (hardStyle && (m === "Hype" || m === "Workout") ? { e: [.55, 1] } : softStyle && /^(Chill|Sad|Romantic|Focus)$/.test(m) ? calm(m) : MOODS[m])).filter(Boolean); if (R.instrumental) moodT.push({ ins: [.5, 1] }); /* no vocals: ReccoBeats' instrumentalness */
+  const moodOf = m => (hardStyle && (m === "Hype" || m === "Workout") ? { e: [.55, 1] } : softStyle && /^(Chill|Sad|Romantic|Focus)$/.test(m) ? calm(m) : MOODS[m]);
+  /* a mood the title asks for that the playlist's own songs don't have (an ironic or idiomatic title: "soul crushing gym session" over
+     40 quiet, sad songs): with 10+ measured songs and under a quarter of them in that mood's range, the songs decide and the mood is set
+     aside (asking for both let 5 of 445 candidates through). With fewer songs, the title's mood counts as before */
+  const moodAside = moodsAside(moods, fl, moodOf);
+  const moodT = moods.filter(m => !moodAside.includes(m)).map(moodOf).filter(Boolean); if (R.instrumental) moodT.push({ ins: [.5, 1] }); /* no vocals: ReccoBeats' instrumentalness */
   /* "slow jams": uptempo R&B measures the same energy, but it's far more danceable and upbeat ("Family Affair": 0.93 danceability, 0.97 valence) */
   if (asks(R.dir.text, SLOWJAM)) tgt.slowJam = { d: [0, .8], v: [0, .75] }; /* a requirement like energy, not a mood that others can make up for */
   if (hardStyle && tgt.e && tgt.e[0] >= .65) tgt.e = [.55, 1]; else if (softStyle && tgt.e && tgt.e[0] === 0) tgt.e = [0, +(tgt.e[1] * .75).toFixed(2)];
@@ -404,7 +409,7 @@ async function buildProfile(ctx, say) {
   const seedRanks = ev.manual.length <= 12 ? ev.manual.concat(refs).map(t => t.rank || 0).filter(r => r > 0).sort((a, b) => a - b) : [];
   const medR = seedRanks.length ? seedRanks[Math.floor(seedRanks.length / 2)] : 0;
   const niche = medR && medR < 300000 && !R.crowd && !R.preferHits && !R.avoidHits ? Math.max(400000, 2 * medR) : 0;
-  return { fails, pl, R, ev, refs, W, doubt, hints, niche, pool: shuffle(pool).slice(0, 400), prof, anchors, ap, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, yr, home, epoch: pl.epoch };
+  return { fails, pl, R, ev, refs, W, doubt, hints, niche, pool: shuffle(pool).slice(0, 400), prof, anchors, ap, dir, dirWords: dir ? directionWords(dir) : null, pat, tgt, moodT, moodAside, yr, home, epoch: pl.epoch };
 }
 /* ---------- song closeness: a candidate against the starting songs ---------- */
 /* playlist searches for a lyric theme, by the lyrics' language (no search for swearing alone) */
@@ -588,6 +593,12 @@ function requestFit(t, P, SSW) {
   return { ss, cover, ssB, far, yearP: .12 * Math.min(4, yd), crowdB, hot, okReq };
 }
 /* below this sound fit a song whose sound is known doesn't get in (a little lower for a reference artist, and when the sound was estimated) */
+/* the moods (of those asked) that the playlist's own songs don't have: with 10+ measured songs, fewer than a quarter in the mood's range */
+function moodsAside(moods, fl, moodOf) {
+  if ((fl || []).length < 10) return [];
+  const inMood = (x, m) => Object.entries(m).every(([k, r]) => { const v = k === "bpm" ? bpmOf(x.bpm) : x[k]; return v == null || fitRange(v, r, k === "bpm" ? 10 : .12) >= .5; });
+  return (moods || []).filter(m => { const t = moodOf(m); return !!t && fl.filter(x => inMood(x, t)).length < .25 * fl.length; });
+}
 const fitFloor = (P, asked, est, ref) => (ref && !P.moodT.length ? .3 : asked ? (P.home && P.moodT.length ? .55 : .42) : .35) - (est ? .05 : 0);
 function fitOf(t, P) {
   const f = t.f; if (!f || f.none) return { fit: .5, known: false };
@@ -1348,16 +1359,16 @@ async function blendParts(ctx, opt, parts) {
   const run = (w, i, k) => classicRun(Object.assign({}, ctx, { latest: () => viewOf(ctx.latest(), w, parts) }),
     Object.assign({}, opt, { target: k, part: w.label, trace, ear, onProgress: m => { if (!found) say(m.startsWith("Finding songs") ? m.replace(/\d+\/\d+/, `0/${target}`) : m); },
       onBatch: async l => { const r = await opt.onBatch(l); found += r.added; got[i] += r.added; say(`Finding songs… ${found}/${target} found`); return r; } }))
-    .then(r => { checked += (r && r.checked) || 0; if (r && r.reading) readings[i] = r.reading;
+    .then(r => { checked += (r && r.checked) || 0; if (r && r.reading) readings[i] = r.reading; for (const m of (r && r.moodAside) || []) if (!aside.includes(m)) aside.push(m);
       if (r && r.styleCheck) { const c = styleCheck = styleCheck || { names: r.styleCheck.names, sound: 0, artistSound: 0, artist: 0, none: 0, tags: 0 }; for (const k of ["sound", "artistSound", "artist", "none", "tags"]) c[k] += r.styleCheck[k] || 0; } }, e => { errs.push(e); });
-  const readings = parts.map(() => null);
+  const readings = parts.map(() => null), aside = [];
   await Promise.all(parts.map((w, i) => run(w, i, share[i])));
   /* a part that couldn't fill its share leaves the room to the parts that could */
   const short = target - found, full = parts.map((w, i) => [w, i]).filter(([, i]) => got[i] >= share[i]);
   if (short > 0 && full.length && !(opt.stopped && opt.stopped())) await Promise.all(full.map(([w, i], j) => run(w, i, Math.floor(short / full.length) + (j < short % full.length ? 1 : 0))));
   if (!found && errs.length === parts.length) throw errs[0];
   trace.done(found, target);
-  return { found, checked, styleCheck, offDeezer: !!(Cat.deezerDown && Cat.deezerDown()), parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
+  return { found, checked, styleCheck, moodAside: aside.length ? aside : null, offDeezer: !!(Cat.deezerDown && Cat.deezerDown()), parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
 }
 /* one song per title per credited artist: "Corcovado" by Jobim and the Getz/Gilberto recording that credits Jobim are the same song twice */
 const songKeys = t => { const b = Core.norm(Core.baseTitle(t.t) || t.t); return String(t.a || "").split(/;\s*/).map(a => Core.norm(a)).filter(Boolean).map(a => b + "|" + a); };
@@ -1378,6 +1389,7 @@ async function classicRun(ctx, opt) {
   const offDZ = Cat.deezerReachable ? !(await Cat.deezerReachable()) : false;
   if (offDZ) { TR.add("Deezer unreachable: Apple Music and ListenBrainz instead"); say("Deezer isn't answering: looking on Apple Music and ListenBrainz…"); }
   const P = await buildProfile(Object.assign({ stopped: opt.stopped }, ctx), say); MBQ.n = 0;
+  if ((P.moodAside || []).length) TR.add("mood set aside, the songs don't have it: " + P.moodAside.join(", "));
   const S = await styleProfile(P, ctx, say); MBQ.n = 6;
   /* a ruled-out style the song's own sound decides (earDecides): up to 100 songs heard per run part (30 of them songs by artists read as
      the style), about 1.3 s each. An artist read
@@ -1777,7 +1789,7 @@ async function classicRun(ctx, opt) {
   /* left out in a last batch that added nothing: still heard by shadow mode */
   if (SH && !EAR && SH.out.length && (S.notS || []).length) { const out = SH.out.splice(0); SH.q = SH.q.then(() => shadowAudio({ kept: [], out }, S, TR, G.Sound, SH.budget)).catch(stepFailed("shadow audio")); }
   TR.done(found, target);
-  return { found, checked, offDeezer: offDZ || (Cat.deezerDown && Cat.deezerDown()), styleCheck: S.notS.length ? Object.assign({ names: S.notS.slice() }, SE) : null, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
+  return { found, checked, moodAside: (P.moodAside || []).length ? P.moodAside.slice() : null, offDeezer: offDZ || (Cat.deezerDown && Cat.deezerDown()), styleCheck: S.notS.length ? Object.assign({ names: S.notS.slice() }, SE) : null, reading: P.dirWords && (P.dirWords.shared.length || P.dirWords.varies.length) ? P.dirWords : null };
 }
 /* what one random fill takes, the waiting songs it picks and the new songs it finds alike: never the same recording twice, at most two
    songs by one artist, and no more by an artist than the playlist's limit with the songs already on it (2 after "too much of one
@@ -2199,7 +2211,7 @@ async function applyReading0(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, memberOf, memberIn, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf , crowdQueries};
+const API = { moodsAside, MOODS, artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, memberOf, memberIn, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf , crowdQueries};
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY, FUSION);
