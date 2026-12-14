@@ -120,7 +120,8 @@ const DZH = { down: 0, fails: 0, okAt: 0 }, DZ_REST = 3 * 60e3;
 const deezerDown = () => Date.now() < DZH.down;
 const hardFail = e => !!e && (/network|timeout|busy|failed to fetch|abort|relay/i.test(e.message || "") || e.status >= 500);
 async function dz(path) {
-  netAsk(); if (deezerDown()) { netFail(); throw Object.assign(new Error("Deezer unavailable"), { code: "DZDOWN" }); }
+  /* (a request skipped while Deezer is down isn't counted as made or failed: the run says Deezer wasn't answering instead) */
+  if (deezerDown()) throw Object.assign(new Error("Deezer unavailable"), { code: "DZDOWN" }); netAsk();
   try { const d = await dz0(path); DZH.fails = 0; DZH.down = 0; DZH.okAt = Date.now(); return d; }
   catch (e) { netFail(); if (hardFail(e) && ++DZH.fails >= 2) DZH.down = Date.now() + DZ_REST; throw e; }
 }

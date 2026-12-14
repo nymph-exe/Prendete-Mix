@@ -17,6 +17,8 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   ok("two hard failures in a row: Deezer is down", C.deezerDown() === true);
   const n0 = calls.dz, t0 = Date.now(); let code = null; try { await C.Deezer.search("c", 1); } catch (e) { code = e.code; }
   ok("while down, a request fails at once without asking Deezer", code === "DZDOWN" && calls.dz === n0 && Date.now() - t0 < 50, { code, asked: calls.dz - n0 });
+  const nn = C.net(); await C.Deezer.search("d", 1).catch(() => null); const nn2 = C.net();
+  ok("…and isn't counted as a request made or failed (the run says Deezer wasn't answering instead)", JSON.stringify(nn) === JSON.stringify(nn2), [nn, nn2]);
   ok("the health check says unreachable at once", (await C.deezerReachable()) === false);
   const top = await C.ITunes.topSongs("Karol G", 10);
   ok("Apple: the artist's own songs, one version each, no guest spots", JSON.stringify(top.map(t => t.t)) === JSON.stringify(["TQG", "PROVENZA", "Bichota"]), top.map(t => t.t + " / " + t.a));
