@@ -326,7 +326,12 @@ const scopeOf = r => (r.v === "pl" ? (r.tab === "settings" ? "pls:" : "pl:") + r
 function stopPlayer() { P.seq++; P.k = null; P.q = []; P.i = -1; P.loading = false; P.scope = null; try { A.pause(); A.removeAttribute("src"); A.load(); } catch {}
   $("#player").hidden = true; if (!$("#npw").hidden) closeNp(); markRows(); }
 async function sampleUrl(t) {
-  if (t.dz) { const fresh = Catalog.prevLeft(t) > 60e3; if (!fresh) { const n = await Catalog.Deezer.track(t.dz); if (n) { t.prev = n.prev; t.prevAt = n.prevAt || Date.now(); if (!t.cov) t.cov = n.cov; } } return t.prev; }
+  if (t.dz) { const fresh = Catalog.prevLeft(t) > 60e3; if (fresh) return t.prev;
+    let n = null, failed = false; try { n = await Catalog.Deezer.track(t.dz); } catch { failed = true; }
+    if (n) { t.prev = n.prev; t.prevAt = n.prevAt || Date.now(); if (!t.cov) t.cov = n.cov; return t.prev; }
+    /* Deezer not answering (or its link is gone): Apple Music's sample of the same song (its links don't expire) */
+    const a = Catalog.ITunes ? await Catalog.ITunes.find(t.t, t.a).catch(() => null) : null; if (a && a.prev) return a.prev;
+    if (Catalog.prevLeft(t) > 0) return t.prev; if (failed) throw new Error("no sample"); return null; }
   if (t.prev) return t.prev;
   const r = await Catalog.resolve(t.t, t.a); if (r) { t.prev = r.prev; t.prevAt = r.prevAt || Date.now(); if (r.dz && !t.dz) t.dz = r.dz; if (!t.cov) t.cov = r.cov; } return r && r.prev;
 }
