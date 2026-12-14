@@ -229,7 +229,10 @@ function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep 
    meanwhile isn't duplicated */
 function restoreUndecided(pl, snap) {
   if (!snap || !snap.rels || snap.epoch !== pl.epoch || (snap.round != null && (pl.round || 0) !== snap.round)) return [];
-  if (Object.values(pl.rels).some(r => r.state === S.P && (r.round || 0) === snap.round)) return []; const back = [];
+  if (Object.values(pl.rels).some(r => r.state === S.P && (r.round || 0) === snap.round)) return [];
+  /* a round that added songs owns the queue even when every one of them has since been skipped, approved or rejected: the old queue
+     doesn't come back over those decisions (compendium STATE-01) */
+  if (snap.round != null && pl.addedRound === snap.round) return []; const back = [];
   for (const [id, rel] of snap.rels) if (!pl.rels[id]) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
   if (back.length) log(pl, "round-back", { restored: back.length }); if (pl.cleared && pl.cleared.round === snap.round) delete pl.cleared; return back; }
 /* a round that ended (whether or not it found anything) no longer hands its cleared queue on (review, 13 Dec) */
@@ -259,6 +262,7 @@ function appendCandidates(pl, tracks, { batchId, source }, getTrack) {
     added.push(t.id);
   }
   if (added.length && pl.cleared && pl.cleared.round === (pl.round || 0)) delete pl.cleared; /* this round has its own queue now */
+  if (added.length) pl.addedRound = pl.round || 0; /* …even once its songs are skipped or decided: see restoreUndecided */
   if (batchId) { const b = pl.batches.find(x => x.id === batchId); if (b) b.count += added.length; else pl.batches.push({ id: batchId, at: now(), source: source || "recalibrate", count: added.length }); }
   log(pl, "candidates", { batchId, added: added.length, dupes, rejectedSkip });
   return { added, dupes, rejectedSkip };
@@ -345,6 +349,7 @@ function checkShape(pl) {
   if (!isObj(pl.rels)) bad(`${nm} is missing its songs`);
   for (const k in pl.rels) if (!isObj(pl.rels[k])) bad(`${nm} has a damaged song entry`);
   if (!Array.isArray(pl.order) || pl.order.some(x => typeof x !== "string")) bad(`${nm} has a damaged song order`);
+  if ("addedRound" in pl && !Number.isFinite(pl.addedRound)) delete pl.addedRound;
   if ("cleared" in pl && !(isObj(pl.cleared) && Array.isArray(pl.cleared.rels) && pl.cleared.rels.every(x => Array.isArray(x) && typeof x[0] === "string" && isObj(x[1])))) delete pl.cleared; /* optional; a damaged one is dropped */
   if (!Number.isFinite(pl.capacity) || pl.capacity < 1) bad(`${nm} has no capacity`);
   if (!Array.isArray(pl.history)) pl.history = []; else pl.history = pl.history.filter(isObj);

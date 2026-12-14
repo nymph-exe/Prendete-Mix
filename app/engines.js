@@ -715,6 +715,9 @@ const SPELL = { regueton: "reggaeton", reguetton: "reggaeton", reggaton: "reggae
 const skey = s => { const k = tk(s).replace(/ /g, ""); if (k) return SPELL[k] || k; return String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""); };
 const stoks = s => tk(s).replace(/hip hop/g, "hiphop").split(" ").filter(Boolean);
 const GMAP = new Map(GL.map(g => [skey(g), g]));
+/* the spelling a style's words are compared in: one per style, so "hyper techno" and "hypertechno" (one style, one cache entry) get
+   the same answer whichever is asked first (compendium GEN-05); where the list spells a style two ways, the one with more words */
+const LEXS = new Map(); for (const g of GL) { const k = skey(g), o = LEXS.get(k); if (!o || stoks(g).length > stoks(o).length) LEXS.set(k, g); }
 const FAMILIES = [
   ["lo-fi hip hop", "lofi", "lo-fi beats", "chillhop", "jazz hop", "jazzhop", "chill beats", "study beats", "instrumental hip hop", "lofi hip hop", "beats", "chillwave"],
   ["reggaeton", "trap latino", "latin trap", "urbano latino", "latin urban", "perreo", "dembow", "neoperreo", "latin hip hop", "reguetón", "reggaetón", "música urbana"],
@@ -766,7 +769,7 @@ const SIMC = new Map();
 function tagSim(p, a) {
   const pk = skey(p), ak = skey(a); if (!pk || !ak) return 0; if (pk === ak) return 1;
   const ck = pk + "|" + ak; if (SIMC.has(ck)) return SIMC.get(ck);
-  const pt = stoks(p), at = stoks(a); let s = 0;
+  const pt = stoks(LEXS.get(pk) || p), at = stoks(LEXS.get(ak) || a); let s = 0;
   if (pt.length && pt.every(x => at.includes(x))) s = at[at.length - 1] === pt[pt.length - 1] ? .9 : .4; /* a narrower kind of what was asked ("drill" → "uk drill"), but "jazz rap" is rap, not jazz */
   else if (at.length && at.every(x => pt.includes(x))) s = at.length === 1 && GENERIC.has(at[0]) ? .3 : .5; /* broader */
   if (FAMILIES.some(f => f.has(pk) && f.has(ak))) s = Math.max(s, .65);
@@ -1039,10 +1042,12 @@ function styleOkAt(t, S) { const sf = styleFit((t.aid || [])[0], S); if (sf.no) 
 function clauseEvidence(t, S, n, r) {
   const sf = styleFit((t.aid || [])[0], Object.assign({}, S, { notS: [n] })), prior = sf.no ? "present" : sf.known || sf.clear ? "absent" : null;
   if (r && r.audio && earCovers(n)) return { style: n, state: r.present ? (prior === "absent" ? "conflict" : "present") : "absent", source: r.via === "artist" ? "artist-audio" : "recording-audio", prior };
-  if (r && r.present && !r.audio) return { style: n, state: prior === "absent" ? "conflict" : "present", source: "recording-tags", prior };
+  /* tags that showed another ruled-out style say nothing about this one: read, but silent on it */
+  const tagsSilent = r && r.present && !r.audio && Array.isArray(r.styles) && !r.styles.includes(n);
+  if (r && r.present && !r.audio && !tagsSilent) return { style: n, state: prior === "absent" ? "conflict" : "present", source: "recording-tags", prior };
   if (prior) return { style: n, state: "indeterminate", source: "artist-prior", prior };
   /* the song's own tags were read and don't name the style: looked at, but silence isn't absence */
-  if (r && r.silent) return { style: n, state: "indeterminate", source: "recording-tags", prior: null };
+  if (r && (r.silent || tagsSilent)) return { style: n, state: "indeterminate", source: "recording-tags", prior: null };
   return { style: n, state: "not-checked", source: "none", prior: null };
 }
 const clauseOut = c => c.state === "present" || c.state === "conflict" || (c.prior === "present" && c.state !== "absent");
@@ -1653,7 +1658,8 @@ async function classicRun(ctx, opt) {
         const no = RT.exclude && S.notS.some(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9));
         /* named styles: the song must carry one; a long-running playlist: the song must resemble its taste (an artist's country album doesn't) */
         const off = RT.fit && (S.strict ? Math.max(...S.want.map(p => bestIn(p, V))) < .2 : S.taste.reduce((u, [t, w]) => u + w * bestIn(t, V), 0) / S.ref < .12);
-        if (no) recEv.set(picks[i].t0.id, { present: true }); else if (RT.exclude) recEv.set(picks[i].t0.id, { present: false, silent: true });
+        /* which ruled-out styles the tags show, so each clause is credited with its own evidence (compendium GEN-09) */
+        if (no) recEv.set(picks[i].t0.id, { present: true, styles: S.notS.filter(n => V.slice(0, 3).some(([t, w]) => w >= .6 && tagSim(n, t) >= .9)) }); else if (RT.exclude) recEv.set(picks[i].t0.id, { present: false, silent: true });
         if (no || off) offTag.set(i, no ? "song tagged as the ruled-out style" : "song's tags off-style"); } } catch {} })() : null;
     /* the song's own sound, when it decides: heard alongside the details and tags below */
     const earCheck = EAR && picks.length ? earListen(picks.map(p => ({ id: p.t0.id, prev: p.t0.prev, t: p.t0.t, a: p.t0.a, aid: (p.t0.aid || [])[0], rescue: !!p.ear })), S, TR, G.Sound, EAR,

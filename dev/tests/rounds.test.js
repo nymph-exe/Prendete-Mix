@@ -42,4 +42,13 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
   ok("…and a pick of a suggestion skipped and found again in the same round isn't approved either", C.fillCommit(pl, [pick], get).length === 0, pl.rels.s2); }
 { const pl = fresh(); delete pl.round; Object.values(pl.rels).forEach(r => delete r.round);
   ok("an older playlist with no round numbers still works", C.relToken(pl, "s1") && C.fillCommit(pl, [{ id: "s1", rv: C.relToken(pl, "s1") }], get).length === 1 && valid(pl) === true, pl); }
+// compendium STATE-01: the round that cleared the queue found a song, and the user skipped it; then the round fails
+{ const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(1)], { batchId: "new" }, get); C.skip(pl, ["s1"]);
+  const back = C.restoreUndecided(pl, snap);
+  ok("a round that added a song (since skipped) doesn't get the old queue back over that Skip", back.length === 0 && !pl.rels.s1, { back, rels: Object.keys(pl.rels) }); }
+{ const pl = fresh(), snap = C.clearUndecided(pl, { keep: true }); C.appendCandidates(pl, [tr(4)], { batchId: "new" }, get); C.approve(pl, ["s4"]);
+  ok("…nor over an approval of what it found", C.restoreUndecided(pl, snap).length === 0 && !pl.rels.s1 && pl.rels.s4.state === "APPROVED", Object.keys(pl.rels)); }
+{ const pl = fresh(), snap = C.clearUndecided(pl, { keep: true });
+  ok("a round that added nothing still gets the old queue back", C.restoreUndecided(pl, snap).join() === "s1,s2,s3", Object.keys(pl.rels)); }
+{ const pl = fresh(); pl.addedRound = "x"; C.checkShape(pl); ok("a damaged record of the round that added songs is dropped", !("addedRound" in pl), pl.addedRound); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

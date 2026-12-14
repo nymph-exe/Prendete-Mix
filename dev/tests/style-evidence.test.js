@@ -37,5 +37,12 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
       silent && silent.state === "indeterminate" && silent.source === "recording-tags" && !E.exclusionOut(silent), silent);
     ok("no ruled-out style: no evidence to report", E.styleEvidence({ id: "dz:1", aid: [991001] }, none, new Map()) === null);
   }
+  /* compendium GEN-09: "no salsa, no bachata" and a song whose own tags show bachata: the bachata clause has that evidence; the salsa
+     clause doesn't (the tags were read and don't name salsa), so the song is out for bachata, and said to be */
+  { const two = { want: [], broad: [], notS: ["salsa", "bachata"], taste: [], ref: .3, strict: false, info: false }, t = { id: "dz:9", aid: [991099] }; /* an artist nothing is known about */
+    const ev = E.styleEvidence(t, two, new Map([["dz:9", { present: true, styles: ["bachata"] }]])), c = k => ev.clauses.find(x => x.style === k);
+    ok("tags showing one ruled-out style credit that clause only", c("bachata").state === "present" && c("salsa").state !== "present" && ev.out && ev.clauses.find(x => x.state === "present").style === "bachata", ev);
+    const old = E.styleEvidence(t, two, new Map([["dz:9", { present: true }]]));
+    ok("a verdict that doesn't say which style still counts for each (as before)", old.clauses.every(x => x.state === "present") && old.out, old); }
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });
