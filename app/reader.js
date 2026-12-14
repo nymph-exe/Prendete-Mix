@@ -209,6 +209,10 @@ let SPANS = null, NEGHITS = null; const ALSO = []; const alsoRead = (...res) => 
 const used = (a, b) => { if (SPANS && b > a) SPANS.push([a, b]); };
 const markAll = (low, re) => { const g = new RegExp(re.source, "g" + (re.flags.includes("u") ? "u" : "")); let m; while ((m = g.exec(low))) { used(m.index, m.index + m[0].length); if (!m[0].length) g.lastIndex++; } };
 const took = x => { used(x.i, x.i + x.m[0].length); if (x.negAt >= 0) used(x.negAt, x.i); };
+/* idioms with a style word in them that don't name the style ("soul-crushing", "soul searching", "in a funk", "rock bottom", "rock solid"):
+   blanked (same length, so positions still match the typed text) before anything looks for styles */
+const IDIOMS = /\b(?:soul[- ]?crushing|soul[- ]?searching|in a funk|rock[- ]bottom|rock[- ]solid)\b/g;
+const blankIdioms = s => s.replace(IDIOMS, m => " ".repeat(m.length));
 function foldMap(raw, low) {
   if (raw.length === low.length) return null;
   const L2R = []; let i = 0; for (const ch of raw) { const d = deacc(ch); for (let k = 0; k < d.length; k++) L2R.push(i); i += ch.length; }
@@ -509,7 +513,7 @@ function readText(text) {
   const DASHED = D0.map((d, i) => { const ch = String.fromCharCode(0xE000 + i), s1 = raw.indexOf(ch); return s1 < 0 ? null : Object.assign({}, d, { s: s1, e: d.tentative ? s1 + 1 : raw.lastIndexOf(ch) + 1 }); }).filter(Boolean);
   for (const d of DASHED) if (d.tentative) raw = raw.slice(0, d.s) + " " + raw.slice(d.e);
   const rawT = DASHED.reduce((s1, d) => s1.slice(0, d.s) + " ".repeat(d.e - d.s) + s1.slice(d.e), raw);
-  const low = deacc(rawT); const cls = clauses(low); SPANS = []; NEGHITS = []; const FM = foldMap(rawT, low), rs = rawSlicer(rawT, FM); POLC = polarity(low, rawT, FM);
+  const low = blankIdioms(deacc(rawT)); const cls = clauses(low); SPANS = []; NEGHITS = []; const FM = foldMap(rawT, low), rs = rawSlicer(rawT, FM); POLC = polarity(low, rawT, FM);
   const tr = { genres: [], moods: [], keywords: [], energy: "", tempo: "", bpm: null, era: null, languages: [], notLanguages: [], explicit: "any", versions: false, avoidHits: false, preferHits: false };
   const out = { name: "", summary: "", include: [], references: [], referenceArtists: [], excludeArtists: [], excludeSongs: [], traits: tr, verifyNames: true };
   const add = (arr, v) => { if (v && !arr.includes(v)) arr.push(v); };

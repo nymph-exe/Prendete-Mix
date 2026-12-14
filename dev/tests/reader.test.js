@@ -154,4 +154,10 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
 { const L = t => R.read(t).traits.languages;
   eq("k-pop, j-pop and Bollywood name styles, not languages; a language said in words still counts",
     [L("kpop workout"), L("j-pop like Perfume"), L("bollywood hits"), L("solo en coreano, k-pop de grupos de chicas"), L("Japanese city pop"), L("日本のシティポップ")], [[], [], [], ["ko"], ["ja"], ["ja"]]); }
+// Idioms with a style word in them don't name the style ("soul crushing gym session" read as the genre soul made the final style check
+// refuse every song for a playlist of Radiohead-like songs, 14 Dec 2026); the style itself still counts ("soul gym", "funk workout").
+{ const G = t => { const x = R.read(t).traits; return [...x.genres, ...(x.keywords || [])].join(","); };
+  eq("soul-crushing, soul searching, in a funk, rock bottom and rock solid aren't styles; soul, funk and rock still are",
+    [G("soul crushing gym session"), G("Soul-crushing"), G("soul searching"), G("in a funk"), G("rock bottom"), G("rock solid workout"), G("soul gym"), G("funk workout"), G("rock road trip"), G("northern soul")],
+    ["", "", "", "", "", "", "Soul & Funk,soul", "Soul & Funk,funk", "Rock,rock", "Soul & Funk,northern soul"]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
