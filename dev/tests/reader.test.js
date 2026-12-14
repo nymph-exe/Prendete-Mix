@@ -135,4 +135,17 @@ r = R.read("aggressive phonk, Michigan street rap and Monterrey cumbia"); eq("re
   eq("a name doesn't run across a sentence end: Trap? No. Afrobeats? Yes. / Country? No... Jazz? Sure / I love Rosalía! The rest",
     [names("Trap? No. Afrobeats? Yes."), names("Country? No... Jazz? Sure"), names("I love Rosalía! The rest is fine")], [[], [], ["Rosalía"]]);
   eq("a lowercase number name in a list is a name (blink-182)", names("punk rock, Green Day, The Offspring, blink-182"), ["Green Day", "The Offspring", "blink-182"]); }
+// Genre names read whole (13 Dec 2026, from the genre-vocabulary sweep: five templates over the bundled genre list)
+{ const tr = t => R.read(t).traits, names = t => { const r = R.read(t); return [...r.referenceArtists, ...r.excludeArtists, ...(r.maybeArtists || []).map(c => c.name)]; };
+  eq("a decimal point doesn't end a sentence: trance 2.0 is one genre", [tr("trance 2.0").keywords, tr("Only trance 2.0").keywords], [["trance 2.0"], ["trance 2.0"]]);
+  eq("a genre starting with a number after a capitalized No/Sin is ruled out, not read as a name like Zero 7",
+    [tr("No 2 tone").notStyles, tr("No 2-step").notStyles, tr("Sin 3-step").notStyles, R.read("Zero 7 and Air").maybeArtists.map(c => c.name)], [["2 tone"], ["2-step"], ["3-step"], ["Zero 7", "Air"]]);
+  eq("a cue word inside a genre's name isn't a cue (pon in pon-chak disco); pon before a style still asks for it",
+    [tr("No pon-chak disco").notStyles, tr("without pon-chak disco").notStyles, names("without pon-chak disco"), tr("pon salsa").keywords], [["pon-chak disco"], ["pon-chak disco"], [], ["salsa"]]);
+  eq("a cue running into a genre's name reads only the part before it (no tan…: no tân cổ giao duyên); no tan reggaeton stays softened",
+    [tr("no tân cổ giao duyên").notStyles, tr("No tân cổ giao duyên").notStyles, tr("no tan reggaeton").notStyles, tr("no tan reggaeton").keywords], [["tân cổ giao duyên"], ["tân cổ giao duyên"], undefined, []]);
+  eq("a sentence's first word isn't a typed capital: No neoclassical dark wave rules the genre out and names no one",
+    [tr("No neoclassical dark wave").notStyles, names("No neoclassical dark wave"), names("no neoclassical dark wave")], [["neoclassical dark wave"], [], []]);
+  eq("prog inside a genre's name stays that genre (avant-prog, symphonic prog); prog alone is progressive rock",
+    [tr("avant-prog").keywords, tr("symphonic prog").keywords, tr("prog").keywords, tr("Sin avant-prog").notStyles], [["avant-prog"], ["symphonic prog"], ["progressive rock"], ["avant-prog"]]); }
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

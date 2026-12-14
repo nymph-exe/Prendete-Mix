@@ -40,7 +40,7 @@ const CUE_TABLE = [
 ];
 /* where a sentence ends: not after "Dr" or "St" ("Dr. Dre"), not in ".." ("Fred again.."), not "!" inside a name ("Panic! at the
    Disco"); an ellipsis does end one */
-const SENT_END = String.raw`\.{3,}|…|(?<!(?:^|[^\p{L}])(?:dr|mr|mrs|ms|st|jr|sr|ft|feat|vs|mt|vol|no)|\.)\.(?!\.)|!(?!\s+(?:at|of|in|on|de|del|en)\s)|[;?\n¿¡]`;
+const SENT_END = String.raw`\.{3,}|…|(?<!(?:^|[^\p{L}])(?:dr|mr|mrs|ms|st|jr|sr|ft|feat|vs|mt|vol|no)|\.)\.(?!\.)(?!(?<=\d\.)\d)|!(?!\s+(?:at|of|in|on|de|del|en)\s)|[;?\n¿¡]`;
 const CUE_RE = new RegExp(CUE_TABLE.map(([, s]) => `(?<![\\p{L}\\p{N}'])(${s})(?![\\p{L}\\p{N}])`).join("|") + "|(" + SENT_END + ")|(,)|(:)", "giu");
 const CUE_TYPES = [...CUE_TABLE.map(([t]) => t), "sent", "comma", "colon"];
 const UNIVERSAL = /(?:^|[^\p{L}])(?:todo|toda|todos|todas|cualquier|cualquiera|lo que sea|everything|anything|all|whatever|anyone|everyone)(?:[^\p{L}]|$)/u;
@@ -54,9 +54,19 @@ function polarity(low, raw, fm) {
   const n = low.length, pol = new Int8Array(n + 1).fill(PO), cue = new Int32Array(n + 1).fill(-1), cueEnd = new Int32Array(n + 1).fill(-1), isCue = new Uint8Array(n + 1);
   const ev = []; let m; CUE_RE.lastIndex = 0;
   while ((m = CUE_RE.exec(low))) { const k = m.slice(1).findIndex(x => x !== undefined); ev.push({ s: m.index, e: m.index + m[0].length, t: CUE_TYPES[k], w: m[0] }); if (!m[0].length) CUE_RE.lastIndex++; }
+  /* a known genre name is read whole before any cue: a cue word inside one ("pon" in "pon-chak disco") isn't a cue, and a number
+     right after a cue that starts one ("no 2 tone", "sin 3-step") isn't a name like "Zero 7" */
+  const GS = genreSpans(low), inGenre = i => GS.some(([a, b]) => i > a && i < b) || GS.some(([a, b]) => i === a && b > i), startsGenre = i => GS.some(([a]) => a === i);
+  for (let j = ev.length - 1; j >= 0; j--) { const x = ev[j]; if (x.t === "sent" || x.t === "comma" || x.t === "colon") continue;
+    if (inGenre(x.s) && GS.some(([a, b]) => x.s >= a && x.e <= b && (x.s > a || b > x.e))) { ev.splice(j, 1); continue; }
+    /* a cue running into a genre's name ("no tan" in "no tân cổ giao duyên"): only the part before the name is read for a cue */
+    const g = GS.find(([a]) => x.s < a && a < x.e); if (!g) continue; ev.splice(j, 1);
+    const re = new RegExp(CUE_RE.source, "giu"), part = low.slice(0, g[0]) + "q".repeat(g[1] - g[0]) + low.slice(g[1]); re.lastIndex = x.s; let mm; const add = [];
+    while ((mm = re.exec(part)) && mm.index < g[0]) { if (!mm[0].length) { re.lastIndex++; continue; } if (mm.index + mm[0].length > g[0]) continue; const k = mm.slice(1).findIndex(v => v !== undefined); add.push({ s: mm.index, e: mm.index + mm[0].length, t: CUE_TYPES[k], w: mm[0] }); }
+    ev.splice(j, 0, ...add); }
   const R = i => (raw ? raw[fm ? fm[Math.min(i, fm.length - 1)] : i] || "" : "");
   const nameWord = x => { if (!raw || x.t !== "neg" && x.t !== "pos" && x.t !== "posv") return false; const c = R(x.s); if (c !== c.toUpperCase() || c === c.toLowerCase()) return false;
-    if (/^\s+\d/.test(low.slice(x.e, x.e + 4))) return true; /* "Zero 7" */
+    { const d = /^\s+(?=\d)/.exec(low.slice(x.e, x.e + 4)); if (d && !startsGenre(x.e + d[0].length)) return true; } /* "Zero 7" */
     const before = low.slice(0, x.s).replace(/\s+$/, ""); if (!before || /[.!?\n¿¡:"“(]$/.test(before)) return false;
     const nx = /\S/.exec(low.slice(x.e)), c2 = nx ? R(x.e + nx.index) : "", pw = /(\S+)\s*$/.exec(before), c0 = pw ? R(pw.index) : "";
     return (c2 && c2 !== c2.toLowerCase()) || (c0 && /\p{L}/u.test(c0) && c0 !== c0.toLowerCase() && !/[,;]$/.test(before)); };
@@ -306,6 +316,21 @@ function genreIndex() {
   if (SCN) for (const sc of Object.values(SCN.SCENES)) for (const t of sc.tags) { const k = gk(t); if (k.length >= 3 && !GKEY.has(k) && !/ en espa(n|ñ)ol$/.test(t)) { const sing = gk(String(t).split(/\s+/).map(w => (w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(" ")); if (!GKEY.has(sing)) GKEY.set(k, t); } }
   return GKEY;
 }
+/* where known genre names of more than one word (or with a digit or hyphen) sit in a lowercased text: [start, end) pairs, longest first */
+const GSPC = new Map();
+function genreSpans(low) {
+  if (GSPC.has(low)) return GSPC.get(low); const idx = genreIndex(), out = []; if (!idx.size) return out;
+  const toks = []; const re = /[a-z0-9&'-]+/g; let m; while ((m = re.exec(low))) toks.push({ w: m[0], i: m.index });
+  const used = new Set();
+  for (let n = 4; n >= 1; n--) for (let i = 0; i + n <= toks.length; i++) {
+    if ([...Array(n).keys()].some(k => used.has(i + k))) continue;
+    const words = toks.slice(i, i + n).map(t => t.w); if (n === 1 && !/[\d-]/.test(words[0])) continue;
+    if (n > 1 && [...Array(n - 1).keys()].some(k => { const gap = low.slice(toks[i + k].i + toks[i + k].w.length, toks[i + k + 1].i); return /[^\s-]/.test(gap) && !(gap === "." && /\d$/.test(toks[i + k].w) && /^\d/.test(toks[i + k + 1].w)); })) continue;
+    if (!idx.has(gk(words.join(" "))) || words.every(w => FUNCW.has(w) || NEGW.has(w))) continue;
+    for (let k = 0; k < n; k++) used.add(i + k); out.push([toks[i].i, toks[i + n - 1].i + toks[i + n - 1].w.length]);
+  }
+  if (GSPC.size > 200) GSPC.clear(); GSPC.set(low, out); return out;
+}
 const NOMUSIC_NEXT = /^(climbing|food|detectors?|detecting|hands|chores|cleaning|bottom)$/, NOMUSIC_AMBIG = /^(part(?:y|ies)|partying|warming|work|keeping|hunting|plants?|chairs?|rooms?|areas?|music party)$/;
 function findGenres(low, cls) {
   const idx = genreIndex(); if (!idx.size) return []; const P = polOf(low);
@@ -313,7 +338,7 @@ function findGenres(low, cls) {
   const out = [], used = new Set(), later = [];
   for (let n = 4; n >= 1; n--) for (let i = 0; i + n <= toks.length; i++) {
     if ([...Array(n).keys()].some(k => used.has(i + k))) continue;
-    if (n > 1 && [...Array(n - 1).keys()].some(k => /[,.;:!?/|()]/.test(low.slice(toks[i + k].i + toks[i + k].w.length, toks[i + k + 1].i)))) continue; /* not across punctuation */
+    if (n > 1 && [...Array(n - 1).keys()].some(k => { const gap = low.slice(toks[i + k].i + toks[i + k].w.length, toks[i + k + 1].i); return /[,.;:!?/|()]/.test(gap) && !(gap === "." && /\d$/.test(toks[i + k].w) && /^\d/.test(toks[i + k + 1].w)); })) continue; /* not across punctuation (a decimal point is not: "trance 2.0") */
     const words = toks.slice(i, i + n).map(t => t.w); let g = idx.get(gk(words.join(" ")));
     if (!g) g = idx.get(gk(words.map(w => (w.length > 4 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(" ")));
     /* an ambiguous word counts when it's clearly about music: "christmas songs", "house music", "lounge tracks" */
@@ -392,11 +417,15 @@ function inlineSongs(raw, base, tr) {
   }
   return songs;
 }
+/* a name typed capitalized, not just a sentence's first word: another word of it is capitalized too, or it starts mid-sentence
+   ("No neoclassical dark wave" is a sentence starting with "No"; "Daft Punk and Justice", "like Beach House" are names) */
+const typedCap = (text, n) => { if (n.split(/\s+/).slice(1).some(w => /^[\p{Lu}$\d]/u.test(w))) return true; const i = String(text || "").indexOf(n);
+  return i > 0 && !/(?:^|[.!?\n¿¡:]|[.!?]["”’')])\s*$/.test(String(text).slice(0, i)); };
 function read(text) {
   const once = t => { try { return readText(t); } finally { SPANS = null; NEGHITS = null; POLC = null; } };
   const r = once(text), P = listNames(text, r, once);
   for (const n of [...r.referenceArtists, ...r.excludeArtists]) /* names a cue placed ("like…", "no…"); a capitalized phrase alone may be a title ("Pura Salsa") */
-    if (/\s/.test(n) && /^[A-ZÁÉÍÓÚÑÜ$\d]/.test(n) && n !== n.toUpperCase() && !genreIndex().has(gk(n)) && n.split(/\s+/).some(w => isGenreWord(w)) && !P.includes(n) && P.length < 8 && n.split(/\s+/).some(w => !/^(?:of|the|in|on|and|y|de|del|la|el|los|las|a|an|&)$/i.test(w) && !Object.entries(once(w).traits).some(([k, v]) => v && v !== "any" && (!Array.isArray(v) || v.length)))) P.push(n);
+    if (/\s/.test(n) && /^[A-ZÁÉÍÓÚÑÜ$\d]/.test(n) && n !== n.toUpperCase() && typedCap(text, n) && !genreIndex().has(gk(n)) && n.split(/\s+/).some(w => isGenreWord(w)) && !P.includes(n) && P.length < 8 && n.split(/\s+/).some(w => !/^(?:of|the|in|on|and|y|de|del|la|el|los|las|a|an|&)$/i.test(w) && !Object.entries(once(w).traits).some(([k, v]) => v && v !== "any" && (!Array.isArray(v) || v.length)))) P.push(n);
   /* "Daft Punk" isn't punk: a name holding a style word and a word that reads as nothing on its own ("Techno in German" is all read) */
   if (!P.length) return r;
   /* names found by their place in a list are kept out of the second reading (so "Beach House" adds no "house", "Japanese Breakfast"
@@ -455,7 +484,9 @@ function listNames(text, r, once) {
 function readText(text) {
   /* "la disco" / "discoteca" in Spanish is the club, not the genre */
   /* Spanish genre names, in the English form the genre list and the scene map use */
-  const ES_G = [[/\bprog\b(?![- ]?(?:rock|metal|house|trance))/g, "progressive rock"], [/\brock alternativo\b/g, "alternative rock"], [/\bjazz experimental\b/g, "experimental jazz"], [/\b(los )?(sesenta|setenta|ochenta|noventa)s?\b/g, (m, a, d) => ({ sesenta: "60s", setenta: "70s", ochenta: "80s", noventa: "90s" })[d.toLowerCase()] || m], [/\brock (pesado|duro)\b/g, "hard rock"], [/\brock suave\b/g, "soft rock"], [/\bmetal pesado\b/g, "heavy metal"], [/\brock(?= en espa(n|ñ)ol\b)/g, "latin rock"], [/\b(rock latino|rock nacional)\b/g, "latin rock"], [/\brock cl(a|á)sico\b/g, "classic rock"], [/\bpop latino\b/g, "latin pop"],
+  /* "prog" alone is progressive rock, but not inside a genre's own name ("avant-prog", "symphonic prog") */
+  const ES_G = [[/\bprog\b(?![- ]?(?:rock|metal|house|trance))/g, (m, at, str) => { const pw = /([\p{L}\d]+)[- ]$/u.exec(str.slice(0, at)), nw = /^[- ]([\p{L}\d]+)/u.exec(str.slice(at + m.length));
+      return (pw && genreIndex().has(gk(pw[1] + " " + m))) || (nw && genreIndex().has(gk(m + " " + nw[1]))) ? m : "progressive rock"; }], [/\brock alternativo\b/g, "alternative rock"], [/\bjazz experimental\b/g, "experimental jazz"], [/\b(los )?(sesenta|setenta|ochenta|noventa)s?\b/g, (m, a, d) => ({ sesenta: "60s", setenta: "70s", ochenta: "80s", noventa: "90s" })[d.toLowerCase()] || m], [/\brock (pesado|duro)\b/g, "hard rock"], [/\brock suave\b/g, "soft rock"], [/\bmetal pesado\b/g, "heavy metal"], [/\brock(?= en espa(n|ñ)ol\b)/g, "latin rock"], [/\b(rock latino|rock nacional)\b/g, "latin rock"], [/\brock cl(a|á)sico\b/g, "classic rock"], [/\bpop latino\b/g, "latin pop"],
     [/\bpop alternativo\b/g, "alternative pop"], [/\bm(u|ú)sica electr(o|ó)nica\b/g, "electronic"], [/\bindie latino\b/g, "latin alternative"], [/\bindie(?= en espa(n|ñ)ol\b)/g, "latin alternative"], [/\bbaladas? rom(a|á)nticas?\b/g, "latin ballad"],
     [/\b(hip ?hop|rap) latino\b/g, "latin hip hop"], [/\b(hip ?hop|rap)(?= en espa(n|ñ)ol\b)/g, "latin hip hop"]];
   /* genre and language words in other scripts, in the English form the genre list uses ("日本のシティポップ" → "japanese city pop") */
@@ -639,7 +670,8 @@ function readText(text) {
     while ((mm = pr.exec(low))) { const before = rest.slice(0, FM ? FM[Math.min(mm.index, FM.length - 1)] : mm.index), names = [...before.matchAll(/[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!-]*(?:\s+[A-ZÁÉÍÓÚÑÜ$\d][\p{L}\d$'’&.!-]*)*/gu)].map(z => z[0]).filter(z => !lexiconWord(z) && nameLike(z) && !isGenre(z));
       const last = names[names.length - 1]; if (last) { for (const k of ["referenceArtists"]) out[k] = out[k].filter(x => deacc(x) !== deacc(last)); out.__pronounBan = (out.__pronounBan || []).concat(last); push("excludeArtists", last); } } }
   const vre = /([^.;!?\n]{2,90}?)\s+(?:vibes|type beat|type of|style|energy|wave)\b/gu;
-  while ((m = vre.exec(rest))) { if (/\b(high|low|medium|mid|good|great|big|positive|chill|calm|party|summer|same|more|less|full|max|maximum|alta|baja|buena|mucha)\s*$/i.test(m[1])) continue; const chunk = m[1].replace(/^.*\b(?:like|with|some|more|that|those|esa|ese|con|tipo)\s+/i, "").replace(/^[a-záéíóúñü'\s]+(?=[A-ZÁÉÍÓÚÑÜ$])/, ""); const r = ctxRole(m.index + m[0].length - 1); if (r === "soft") continue;
+  while ((m = vre.exec(rest))) { if (/\b(high|low|medium|mid|good|great|big|positive|chill|calm|party|summer|same|more|less|full|max|maximum|alta|baja|buena|mucha)\s*$/i.test(m[1])) continue;
+    { const lw = deacc(m[0]).toLowerCase(); if (genreSpans(lw).some(([a, e]) => e === lw.length && /\s|-/.test(lw.slice(a, e)))) continue; } /* "neoclassical dark wave", "new wave": a genre's name, not "X vibes" */ const chunk = m[1].replace(/^.*\b(?:like|with|some|more|that|those|esa|ese|con|tipo)\s+/i, "").replace(/^[a-záéíóúñü'\s]+(?=[A-ZÁÉÍÓÚÑÜ$])/, ""); const r = ctxRole(m.index + m[0].length - 1); if (r === "soft") continue;
     for (const n of splitNames(chunk)) { if (/\sby\s/i.test(n) || n.split(/\s+/).length > 4) continue; push(r === "ex" ? "excludeArtists" : "referenceArtists", n); } }
   // Capitalized names anywhere (need a stronger catalog match: see minFans)
   const cap = /(?:^|[\s,(\u2063])((?:\d{1,3}\s+)?(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!*-]*)(?:\s+(?:[A-ZÁÉÍÓÚÑÜ$][\p{L}\d$'’&.!*-]*|[&+](?=\s+[A-ZÁÉÍÓÚÑÜa-z])|(?:at|in|on|for|to|of|from|with|de|del|la|the|da|el|los|las)(?:\s+(?:at|in|on|for|to|of|from|with|de|del|la|the|da|el|los|las))*(?=\s+[A-ZÁÉÍÓÚÑÜ]))){0,5}(?:\s+\d{1,3}(?=\s*(?:$|[,.;:!?)\n&]|\s(?:and|y|or|o)\s)))?)/gu; const caps = [];
