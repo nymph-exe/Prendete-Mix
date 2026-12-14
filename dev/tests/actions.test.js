@@ -55,5 +55,11 @@ const valid = pl => { try { C.validate(pl); return true; } catch (e) { return e.
 // Fill: a waiting pick that was skipped or cleared meanwhile must not come back as a fresh approval
 { const pl = fresh(); C.skip(pl, ["s3"]); const got = C.fillCommit(pl, [{ id: "s3" }, { id: "s4" }, { id: "s7", isNew: true }], id => tr(+id.slice(1)));
   ok("Fill: a skipped waiting pick isn't approved; a waiting one and a new one are", JSON.stringify(got) === '["s4","s7"]' && !pl.rels.s3, got); }
+// Fill: as many as chosen (compendium O09, UX-NEW-01), never more than are open
+{ const pl = fresh(); const got = C.fillCommit(pl, [{ id: "s3" }, { id: "s4" }, { id: "s7", isNew: true }, { id: "s8", isNew: true }], id => tr(+id.slice(1)), 2);
+  ok("Fill with a chosen number approves at most that many, in the picks' order", JSON.stringify(got) === '["s3","s4"]' && C.counts(pl).approved === 3, got);
+  const pl2 = fresh(); C.approve(pl2, ["s3", "s4"]); C.appendCandidates(pl2, [5, 6, 7, 8, 9, 10, 11].map(tr), { batchId: "b2" }, get); C.approve(pl2, ["s5", "s6", "s7", "s8", "s9", "s10"]);
+  const got2 = C.fillCommit(pl2, [{ id: "s11" }, { id: "s12", isNew: true }], id => tr(+id.slice(1)), 25);
+  ok("…and never more than the playlist has room for", JSON.stringify(got2) === '["s11"]' && C.counts(pl2).approved === 10, { got2, c: C.counts(pl2) }); }
 
 console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;

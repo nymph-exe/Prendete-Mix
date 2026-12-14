@@ -289,7 +289,7 @@ function report(id, text, o = {}) {
   /* while you're typing on that screen the note waits for the next re-draw; a toast says it now */
   if (S.route.v === "pl" && S.route.id === id && !typing()) render(); else if (pl) toast(`${pl.name}: ${text}`, 6000);
 }
-async function startJob(id, kind) {
+async function startJob(id, kind, opt = {}) {
   const pl = S.pls.get(id); if (!pl) return; if (S.jobs.has(id)) return toast("Already working on this playlist.");
   const eng = engineFor(pl);
   if (eng.err) return report(id, eng.err, { err: true, action: h("span", {}, h("a", { class: "lnk", href: "#/settings", text: "Open Settings" }), " · ", h("button", { class: "lnk", type: "button", text: "Use Classic for this playlist", onclick: () => act(() => mutate(id, p => { p.engine = { mode: "classic" }; Core.log(p, "engine", { mode: "classic" }); }), "Switched to Classic.").then(() => { S.reports.delete(id); render(); }) })) });
@@ -306,14 +306,14 @@ async function startJob(id, kind) {
   const putBack = async () => { if (!round || !round.ids.length || job.found) return 0; const r = await mutate(id, p => Core.restoreUndecided(p, round)).catch(() => []); round = null; return (r || []).length; };
   try {
     if (kind === "fill") {
-      const slots = Core.counts(S.pls.get(id)).available;
+      const open = Core.counts(S.pls.get(id)).available, slots = opt.n > 0 ? Math.min(opt.n, open) : open; /* as many as chosen, never more than are open */
       const r = await eng.impl.fill(ctx, slots, { onProgress: say, stopped: ctx.stopped });
       if (!S.pls.has(id)) return;
       if (job.stop) { report(id, "Stopped. Nothing was added."); return; } /* Random fill approves songs: stopping it means none */
       const why = new Map(r.fresh.map(x => [x.t.id, x.why])); const fresh = new Map(r.fresh.map(x => [x.t.id, x.t]));
       const gt = x => getTrack(x) || fresh.get(x);
       const ok = (p, x) => Engines.finalOk(gt(x), p, S.meta.never, gt); /* the current direction, whichever route the pick came by */
-      const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.filter(x => ok(p, x.id)).concat(r.fresh.filter(x => ok(p, x.t.id)).map(x => ({ id: x.t.id, isNew: true }))), gt); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
+      const got = await mutate(id, p => { const a = Core.fillCommit(p, r.picks.filter(x => ok(p, x.id)).concat(r.fresh.filter(x => ok(p, x.t.id)).map(x => ({ id: x.t.id, isNew: true }))), gt, slots); a.forEach(x => { if (why.get(x)) p.rels[x].why = why.get(x); }); return a; },
         { epoch: job.epoch, rev: job.rev, tracks: a => a.map(x => fresh.get(x)).filter(Boolean), quiet: true, cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
       if (!got) { report(id, "Stopped. Nothing was added."); return; }
       const left = Core.counts(S.pls.get(id)).available;

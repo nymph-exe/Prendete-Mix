@@ -659,10 +659,20 @@ function reasonNote(id, done, removed) {
     toast(got.length === n ? "Reason saved." : !got.length ? `${n === 1 ? "That song was" : "Those songs were"} restored or changed since, so the reason wasn't saved.` : `Reason saved for ${got.length} of ${n}. The others were restored or changed since.`);
   }, () => undoReject(id, done));
 }
+/* Random fill fills every open spot or, when there are more than 5, as many as chosen (compendium O09, UX-NEW-01) */
 async function fillFlow(id) {
   const pl = S.pls.get(id); const open = Core.counts(pl).available; if (open <= 0) return;
-  const ok = await confirmSheet({ title: `Random fill: ${plural(open, "open spot")}?`, text: "Picks songs that fit this playlist and adds them straight to it, marked Auto-filled. It uses waiting recommendations first and finds new ones if needed. You can remove any of them.", ok: `Fill ${plural(open, "spot")}`, cls: "yel" });
-  if (ok) startJob(id, "fill");
+  const text = "Picks songs that fit this playlist and adds them straight to it, marked Auto-filled. It uses waiting recommendations first and finds new ones if needed. You can remove any of them.";
+  const opts = [5, 10, 25].filter(n => n < open);
+  if (!opts.length) { if (await confirmSheet({ title: `Random fill: ${plural(open, "open spot")}?`, text, ok: `Fill ${plural(open, "spot")}`, cls: "yel" })) startJob(id, "fill"); return; }
+  let n = open;
+  const n2 = await new Promise(res => sheet({ title: `Random fill: ${plural(open, "open spot")}`, onClose: v => res(v || 0), build: close => {
+    const go = btn(`Fill ${plural(n, "spot")}`, "yel", () => close(n), { autofocus: true });
+    const pick = m => { n = m; go.textContent = `Fill ${plural(m, "spot")}`; row.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(+c.dataset.n === m))); };
+    const row = h("div", { class: "chips wrapc", role: "group", "aria-label": "How many songs to add" }, opts.concat(open).map(m =>
+      h("button", { class: "chip", type: "button", "data-n": String(m), "aria-pressed": String(m === n), onclick: () => pick(m), text: m === open ? `All ${open}` : String(m) })));
+    return [h("p", { class: "lede", text }), h("p", { class: "lbl", text: "How many songs to add" }), row, h("div", { class: "foot" }, btn("Cancel", "ghost", () => close(0)), go)]; } }));
+  if (n2 > 0) startJob(id, "fill", n2 < open ? { n: n2 } : undefined);
 }
 /* the playlist on the user's Spotify: made once (private), then its songs replaced on each update */
 const spSaved = id => ((S.meta.keys.spotify || {}).pls || {})[id] || null;

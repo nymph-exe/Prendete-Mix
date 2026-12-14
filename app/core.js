@@ -268,8 +268,9 @@ function appendCandidates(pl, tracks, { batchId, source }, getTrack) {
   return { added, dupes, rejectedSkip };
 }
 /* Random fill commit: delegated approval, capped at open spots at commit time (FILL-011..023, OPS-009..011) */
-function fillCommit(pl, picks, getTrack) {
-  let room = counts(pl).available; const approved = [];
+/* max: how many the user chose to add (Random fill's "how many"); never more than the playlist has room for */
+function fillCommit(pl, picks, getTrack, max) {
+  let room = Math.min(counts(pl).available, max > 0 ? max : Infinity); const approved = [];
   for (const p of picks) {
     if (room <= 0) break;
     const st = stateOf(pl, p.id);
