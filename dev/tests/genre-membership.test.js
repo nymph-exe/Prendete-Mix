@@ -39,6 +39,13 @@ if (has) {
   ok("\"no hip hop\" rules out an artist known for trap (a kind of hip hop); \"no rock\" one known for hard rock, as before", outBy([["trap", 1]], ["hip hop"]) && outBy([["hard rock", 1]], ["rock"]));
   ok("\"no salsa\" doesn't rule out an artist tagged latin; \"no reggaeton\" doesn't rule out latin trap", !outBy([["latin", 1]], ["salsa"]) && !outBy([["latin trap", 1]], ["reggaeton"]));
   ok("\"no reggaeton\" still rules out reggaeton and its spellings", outBy([["reggaeton", 1]], ["reggaeton"]) && outBy([["reguetón", 1]], ["reggaeton"]));
+  /* the scene map adds a member's scene tags at full weight; an equal weight mustn't push the artist's own main tag out of its main
+     styles (Television: listeners' top tag post-punk; the scene map lists it under punk, whose four tags come at the same weight) */
+  const TV = 8213, tvTags = [["post-punk", 1], ["art punk", .95], ["art rock", .89], ["new wave", .77], ["proto-punk", .71], ["punk", .55], ["experimental rock", .45], ["rock", .45], ["punk rock", .32]];
+  E.ART.set(TV, { v: tvTags, at: Date.now() }); const tvOut = notS => E.styleOkAt({ aid: [TV] }, S([], notS)) === false;
+  ok("\"no post-punk\" rules out an artist whose own top tag is post-punk though the scene map adds punk tags at the same weight; \"no punk\" still does",
+    tvOut(["post-punk"]) && tvOut(["punk"]), [tvOut(["post-punk"]), tvOut(["punk"])]);
+  ok("equal weights don't change who gets in for a named style (post-punk, punk)", gets(tvTags, ["post-punk"]) && E.styleOkAt({ aid: [TV] }, S(["post-punk"])) && E.styleOkAt({ aid: [TV] }, S(["punk"])));
   /* scores: one answer per pair, whichever is asked first */
   ok("membership answers don't depend on the spelling asked first (hyper techno / hypertechno)", E.memberOf("techno", "hyper techno") === E.memberOf("techno", "hypertechno") && E.memberOf("hyper techno", "techno") === E.memberOf("hypertechno", "techno"),
     [E.memberOf("techno", "hyper techno"), E.memberOf("techno", "hypertechno")]);

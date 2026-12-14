@@ -1040,8 +1040,11 @@ async function styleProfile(P, ctx, say) {
 }
 /* → {fit 0..1 or null, known, wf: fit to the named styles, no: hits a style the user ruled out} */
 /* an artist's style reading: its tags merged with the scene map's, strongest first (null when nothing is known) */
-function styleVec(id) { const a = ART.get(id), kv = kbVec(id); if ((!a || !a.v) && !kv) return null;
-  return kv ? [...new Map([...(a && a.v ? a.v : []), ...kv].sort((x, y) => x[1] - y[1]))].sort((x, y) => y[1] - x[1]) : a.v; }
+/* (the scene map's tags come at full weight for a core member; at an equal weight the artist's own tags rank first, so the scene
+   can't push the artist's own main tag out of its main styles: Television is post-punk to its listeners, punk to the scene map) */
+function styleVec(id) { const a = ART.get(id), kv = kbVec(id); if ((!a || !a.v) && !kv) return null; if (!kv) return a.v;
+  const own = new Map(a && a.v ? a.v : []), m = new Map(own); for (const [t, w] of kv) m.set(t, Math.max(m.get(t) || 0, w));
+  return [...m].sort((x, y) => y[1] - x[1] || (own.get(y[0]) || 0) - (own.get(x[0]) || 0)); }
 function styleFit(id, S) {
   const V = styleVec(id); if (!V) return { fit: null, known: false }; if (!S.info && !(S.notS || []).length) return { fit: null, known: false };
   /* a ruled-out style: one of the artist's three main tags is that style or a kind of it ("no hip hop" rules out an artist known for trap) */
