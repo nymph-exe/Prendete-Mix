@@ -110,7 +110,7 @@ function relayFlush() {
       b.forEach((x, i) => { const it = r[i]; if (it && it.s === 200 && it.b && typeof it.b === "object") { RELAY.sent++; x.res(stampAt(it.b, +it.at || 0)); } else { bad++; x.rej(relayErr("relay item " + (it && it.s))); } });
       /* Deezer turning the relay away (most of a batch unanswered) rests it, as a failure of its own does */
       if (bad * 2 > b.length) RELAY.down = Date.now() + RELAY_REST;
-    })().catch(() => {}).finally(() => { RELAY.out--; if (RELAY.q.length) relayFlush(); });
+    })().catch(() => b.forEach(x => x.rej(relayErr("relay")))).finally(() => { RELAY.out--; if (RELAY.q.length) relayFlush(); }); /* nothing waits forever */
   }
 }
 async function dz(path) { netAsk(); try { return await dz0(path); } catch (e) { netFail(); throw e; } }

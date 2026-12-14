@@ -90,6 +90,13 @@ const relayed = () => calls.filter(c => c.relay), direct = () => calls.filter(c 
   const r11 = await C.Deezer.track(4001);
   ok("an answer of the wrong shape: made directly, and the relay rests", r11 && r11.dz === 4001 && direct().length === 1 && C.relay().resting, calls);
 
+  /* an answer that breaks while being read: every look-up in it still gets an answer (made directly), none waits forever */
+  C.setRelay(RELAY); relayMode = "up"; calls = []; const realF = globalThis.fetch;
+  globalThis.fetch = async (url, opt) => (String(url).startsWith(RELAY) ? { ok: true, status: 200, json: async () => JSON.parse(opt.body).p.map((x, i) => (i === 1 ? new Proxy({}, { get() { throw new Error("broken"); } }) : { s: 200, at: Date.now(), b: deezer(x) })) } : realF(url, opt));
+  const settled = await Promise.race([Promise.all([7001, 7002, 7003].map(id => C.Deezer.track(id))), new Promise(r => setTimeout(() => r("timeout"), 4000))]);
+  globalThis.fetch = realF;
+  ok("an answer that breaks while being read leaves no look-up waiting", settled !== "timeout" && settled.every(t => t && t.dz), settled === "timeout" ? "timeout" : settled.map(t => t && t.dz));
+
   /* a relay address that isn't https is ignored */
   C.setRelay("http://relay.test"); relayMode = "up"; calls = []; await C.Deezer.track(5001);
   ok("a relay address that isn't https is ignored", relayed().length === 0 && direct().length === 1, calls);
