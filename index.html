@@ -164,6 +164,16 @@ button.lnk{border:0;background:none;padding:0;font:inherit;font-weight:600;color
 @media (hover:hover){.ib:not(:disabled):hover{background:var(--glass2)}}
 .ib:disabled{opacity:.3}
 .tool{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 4px}
+.tool .addpick{margin-left:auto;min-height:44px}
+@media(max-width:379px){.tool .addpick{padding:0 10px;gap:4px}.tool .addpick svg{width:16px}}
+.sheet.addsongs{display:flex;flex-direction:column;max-height:92dvh}
+.addsongs p{margin:0;overflow-wrap:anywhere}
+.addsongs [role=status]{overflow-wrap:anywhere;flex:none}
+.addsongs [role=status]:not(:empty){margin-bottom:6px}
+.addsongs .inl{flex-wrap:nowrap}
+.addsongs .inl input{min-width:0}
+.addsongs .songresults{overflow-y:auto;overscroll-behavior:contain}
+.addsongs .res.pickrow>.btn{min-height:44px;min-width:66px}
 .dirb{min-height:42px;border:1px solid var(--line);border-radius:999px;padding:0 14px 0 10px;background:var(--glass);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);font:500 14.5px var(--sans);color:var(--ink);display:inline-flex;align-items:center;gap:4px;box-shadow:var(--sheen)}
 .dirb svg{width:18px;height:18px;fill:currentColor}
 .cap p{margin:0 0 8px;font-size:15px;color:var(--muted)}.cap b{color:var(--ink);font-size:20px;font-weight:700}
@@ -350,7 +360,7 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="vendor/franc.min.js?v=6.2.0"></script>
 <script src="data/genres.js?v=3.4.0"></script>
 <script src="data/genretree.js?v=1.0.0"></script>
-<script src="app/core.js?v=3.16.0"></script>
+<script src="app/core.js?v=3.17.0"></script>
 <script src="app/themes.js?v=1.1.0"></script>
 <script src="app/spotify.js?v=1.1.0"></script>
 <script src="app/catalog.js?v=3.26.0"></script>
@@ -364,7 +374,7 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="app/sound.js?v=1.0.3"></script>
 <script src="app/engines.js?v=3.39.0"></script>
 <script src="app/ui.js?v=3.15.2"></script>
-<script src="app/views.js?v=3.19.0"></script>
+<script src="app/views.js?v=3.20.0"></script>
 <script src="app/assess.js?v=1.1.0"></script>
 <script src="app/assessui.js?v=1.1.1"></script>
 <script src="app/main.js?v=3.18.3"></script>

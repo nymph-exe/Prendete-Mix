@@ -516,16 +516,92 @@ function plSorted(pl, u) {
   return list.slice().sort((a, b) => k === "year" ? (!a.y - !b.y) || sign * ((a.y || 0) - (b.y || 0)) /* songs without a year last either way */
     : sign * (k === "title" ? cmp(a.t, b.t) || cmp(artistsOf(a.a), artistsOf(b.a)) : cmp(artistsOf(a.a), artistsOf(b.a)) || cmp(a.t, b.t)));
 }
+/* Search within a playlist without editing its direction or starting a round. */
+function addSongsSheet(pl) {
+  const id = pl.id, q = "add:" + id;
+  let seq = 0, tracks = [], busy = null;
+  const discard = () => {
+    seq++;
+    if (P.k && P.qk === q) stopPlayer();
+    for (const t of tracks) if (S.tmp.get(t.id) === t) S.tmp.delete(t.id);
+    tracks = [];
+    delete Q[q];
+  };
+  sheet({ title: "Add songs", cls: "addsongs", onClose: () => {
+    discard();
+    if (S.route.id === id) $(".addpick")?.focus({ preventScroll: true });
+  }, build: close => {
+    const input = h("input", { type: "search", enterkeyhint: "search", autocomplete: "off", autofocus: true,
+      placeholder: "Song or artist", "aria-label": "Search by song or artist" });
+    const sub = h("p", { class: "small" }), msg = h("div", { class: "small", role: "status" });
+    const results = h("div", { class: "songresults" });
+    const draw = () => {
+      const p = S.pls.get(id); if (!p) return close();
+      const room = Core.counts(p).available, full = room <= 0 || p.legacyOver;
+      sub.textContent = p.name + " · " + (full ? "Full. Remove a song or raise the capacity in settings." : plural(room, "open spot"));
+      Q[q] = tracks.map(t => t.id);
+      results.replaceChildren(...tracks.map(t => {
+        const match = Core.findDuplicate(p, t, getTrack), state = match && Core.stateOf(p, match);
+        const added = state === Core.S.A, rejected = state === Core.S.R, excluded = !Engines.allowedNow(t, p, S.meta.never, getTrack);
+        const label = added ? "Added" : excluded ? "Excluded" : full ? "Full" : busy === t ? "Adding…" : rejected ? "Restore" : "Add";
+        const action = btn(label, added ? "ok sm" : "ghost sm", () => add(t, rejected), {
+          disabled: !!busy || added || excluded || full, "aria-label": label + " " + t.t + " by " + artistsOf(t.a) });
+        const details = [metaLine(t), rejected ? "Rejected" : state === Core.S.P ? "Recommended" : ""].filter(Boolean).join(" · ");
+        return h("div", { class: "res pickrow", "data-k": t.id }, coverBtn(t, q),
+          h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) }),
+            details ? h("div", { class: "m", text: details }) : null), action);
+      }));
+      markRows();
+    };
+    const add = async (t, restore) => {
+      if (busy) return;
+      const request = seq;
+      busy = t; draw();
+      try {
+        const track = S.tr.get(t.id) || await Catalog.complete({ ...t });
+        const key = await mutate(id, p => {
+          if (!Engines.allowedNow(track, p, S.meta.never, getTrack)) throw new Core.OpError("EXCLUDED", "This song or artist is excluded.");
+          return Core.addManual(p, track, getTrack, restore);
+        }, { epoch: pl.epoch, tracks: k => k === track.id && !S.tr.has(k) ? [track] : [] });
+        selOf(id, "rec").delete(key); selOf(id, "rj").delete(key);
+        if (request === seq) msg.textContent = "Added “" + t.t + "”.";
+        else toast("Added “" + t.t + "” to " + pl.name + ".");
+      } catch (e) { toast(e.message || "Couldn't add this song. Try again."); }
+      finally { busy = null; if (results.isConnected) draw(); }
+    };
+    const clear = () => {
+      discard(); msg.textContent = ""; draw();
+    };
+    input.addEventListener("input", clear);
+    const search = async e => {
+      e.preventDefault(); clear();
+      const term = input.value.trim(), request = seq; if (!term) return input.focus();
+      input.blur(); msg.textContent = "Searching…";
+      try {
+        const found = await Catalog.searchAll(term, 15); if (request !== seq) return;
+        tracks = Artists.songOrder(term, found.tracks);
+        tracks.forEach(t => { if (!getTrack(t.id)) S.tmp.set(t.id, t); });
+        msg.textContent = tracks.length ? "Tap a cover to preview." : "No songs found. Try a different title or artist.";
+        draw();
+      } catch { if (request === seq) msg.textContent = "Couldn't reach the music catalogs. Check your connection and try again."; }
+    };
+    draw();
+    return [sub, h("form", { class: "field", role: "search", onsubmit: search },
+      h("div", { class: "inl" }, input, btn("Search", "red", null, { type: "submit", ic: "search" }))),
+      msg, results, h("div", { class: "foot" }, btn("Done", "", () => close()))];
+  } });
+}
 function tabPlaylist(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "pl"), arrange = u.plMode === "arrange";
   const words = u.plSort === "order" ? null : u.plSort === "year" ? DIR_WORDS.time : DIR_WORDS.az;
   box.append(h("div", { class: "tool" }, ...sortTools([["order", "Custom"], ["title", "Song"], ["artist", "Artist"], ["year", "Year"]], u.plSort, u.plDir, words,
       k => { u.plSort = k; u.plDir = k === "year" ? "desc" : "asc"; render(); }, d => { u.plDir = d; render(); }),
-    h("div", { class: "seg", role: "group", "aria-label": "Mode" }, h("button", { type: "button", "aria-pressed": String(arrange), onclick: () => { u.plMode = arrange ? null : "arrange"; sel.clear(); render(); } }, "Arrange"))));
+    h("div", { class: "seg", role: "group", "aria-label": "Mode" }, h("button", { type: "button", "aria-pressed": String(arrange), onclick: () => { u.plMode = arrange ? null : "arrange"; sel.clear(); render(); } }, "Arrange")),
+    btn("Add songs", "sm red addpick", () => addSongsSheet(pl), { ic: "plus", "aria-haspopup": "dialog", disabled: pl.legacyOver || Core.counts(pl).available <= 0 })));
   if (arrange && u.plSort !== "order") box.append(h("p", { class: "small", text: "Moving a song saves this sorted order as your custom order." }));
   if (pl.legacyOver) box.append(h("div", { class: "note err", text: `This playlist has ${pl.order.length} songs but the app's limit is ${Core.CONFIG.maxConfirmed}. Nothing was deleted. Remove songs until it fits; new approvals wait until then.` }));
   const list = plSorted(pl, u);
-  if (!list.length) { box.append(h("p", { class: "empty", text: "No songs on the playlist yet. Approve recommendations or use Random fill." })); return; }
+  if (!list.length) { box.append(h("p", { class: "empty", text: "No songs yet. Add songs, approve recommendations or use Random fill." })); return; }
   /* moving a song in a sorted view keeps what's on screen as the new custom order, with that one move made */
   const move = (t, step) => { const ids = list.map(x => x.id), i = ids.indexOf(t.id), j = i + step; if (j < 0 || j >= ids.length) return;
     ids.splice(i, 1); ids.splice(j, 0, t.id); const custom = u.plSort === "order"; u.plSort = "order";

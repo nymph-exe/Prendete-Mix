@@ -150,6 +150,24 @@ function approve(pl, ids, origin = ORIGIN.MANUAL) {
   if (pend.length) log(pl, "approve", { ids: pend, origin });
   return pend;
 }
+/* A direct pick is an ordinary approval. Reuse an existing recording even when the
+   search result came from another catalog. Only a Restore button may undo a rejection. */
+function addManual(pl, track, getTrack, restoreRejected = false) {
+  const id = findDuplicate(pl, track, getTrack) || track.id, state = stateOf(pl, id);
+  if (state === S.A) throw new OpError("DUPLICATE", "Already on this playlist.");
+  if (pl.legacyOver || counts(pl).available < 1) throw new OpError("CAPACITY", "The playlist is full. Raise its capacity or remove a song first.");
+  if (state === S.R) {
+    if (!restoreRejected) throw new OpError("REJECTED", "This song was rejected. Choose Restore to add it.");
+    restore(pl, id, S.A);
+  } else if (state === S.P) approve(pl, [id]);
+  else {
+    const at = now();
+    pl.rels[id] = { state: S.A, origin: ORIGIN.MANUAL, source: "manual", recAt: at, changedAt: at };
+    pl.order.push(id);
+    log(pl, "approve", { ids: [id], origin: ORIGIN.MANUAL });
+  }
+  return id;
+}
 /* fb.cut: removed to lower the capacity (setCapacity), which is never a judgment of the song */
 function reject(pl, ids, fb = {}) {
   ids = uniq(ids).filter(id => stateOf(pl, id) === S.P || stateOf(pl, id) === S.A);
@@ -391,7 +409,7 @@ function evidence(pl, getTrack) {
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, addManual, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

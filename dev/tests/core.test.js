@@ -12,6 +12,32 @@ const P = (cap = 250, name = "Example_1") => C.createPlaylist({ name, method: "A
 const fillPending = (pl, from, n) => C.appendCandidates(pl, Array.from({ length: n }, (_, i) => mk(from + i)), { batchId: "b" + from }, get);
 const c = pl => C.counts(pl);
 
+T("Manual add", "direct picks count as ordinary approvals in this playlist only", () => {
+  const p = P(), other = P(), t = mk(71001);
+  C.addManual(p, t, get);
+  eq(p.order, [t.id]); eq(C.evidence(p, get).manual, [t]); eq(C.evidence(p, get).mandatory, []);
+  eq([p.round, p.batches.length, C.stateOf(other, t.id)], [0, 0, null]);
+  C.remove(p, [t.id]); eq(C.stateOf(p, t.id), null); C.validate(p);
+});
+T("Manual add", "a different catalog ID reuses a waiting song and cannot duplicate it", () => {
+  const p = P(), t = mk(71002), alt = { ...t, id: "it:77" };
+  C.appendCandidates(p, [t, mk(71003)], { batchId: "one" }, get);
+  eq(C.addManual(p, alt, get), t.id); eq(p.order, [t.id]); eq(c(p).pending, 1);
+  throwsCode(() => C.addManual(p, alt, get), "DUPLICATE"); C.validate(p);
+});
+T("Manual add", "a rejected recording requires explicit restoration", () => {
+  const p = P(), t = mk(71004);
+  C.appendCandidates(p, [t], {}, get); C.reject(p, [t.id], { text: "Too slow" });
+  throwsCode(() => C.addManual(p, t, get), "REJECTED"); eq(p.rels[t.id].text, "Too slow");
+  C.addManual(p, t, get, true); eq(p.order, [t.id]); eq(p.rels[t.id].origin, C.ORIGIN.RESTORE);
+  eq(C.evidence(p, get).rejected, []); C.validate(p);
+});
+T("Manual add", "the last spot is checked at save time", () => {
+  const p = P(10); fillPending(p, 71010, 10); C.approve(p, C.idsIn(p, C.S.P));
+  const before = JSON.stringify(p);
+  throwsCode(() => C.addManual(p, mk(71021), get), "CAPACITY"); eq(JSON.stringify(p), before);
+});
+
 T("AT-001/002", "same track has independent states in two playlists", () => {
   const p1 = P(250, "Préndete"), p2 = P(250, "Example_1"); const t = mk(1);
   C.appendCandidates(p1, [t], { batchId: "x" }, get); C.appendCandidates(p2, [t], { batchId: "y" }, get);

@@ -53,6 +53,7 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 <summary><b>Tips</b></summary>
 <br>
 
+- **Add songs:** on the Playlist tab, tap **Add songs** and search by title or artist. Tap a cover to preview, **Add** to keep a song, or **Restore** to bring back a rejected one. You can add several before tapping **Done**.
 - **Reorder or edit playlists:** on the home screen, hold a playlist until they all shake. Keep holding to drag it, or let go and tap one to change its cover, rename it or delete it.
 - **Rejected a song?** Tap *Tell Us Why* and the reason counts only for what it's about: too slow, overplayed, wrong version, and so on. The undo arrow brings it back.
 - **Skip, Recalibrate, Remove:** *Skip* just moves a suggestion out of the way, with nothing learned from it. *Recalibrate* swaps every waiting suggestion for a fresh round. Removing a song from the playlist isn't a rejection: it can be suggested again.
