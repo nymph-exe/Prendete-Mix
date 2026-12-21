@@ -1415,6 +1415,33 @@ async function blendParts(ctx, opt, parts) {
   trace.done(found, target);
   return { found, checked, styleCheck, moodAside: aside.length ? aside : null, offDeezer: !!(Cat.deezerDown && Cat.deezerDown()), parts: parts.map((w, i) => ({ label: w.label, found: got[i], reading: readings[i] })) };
 }
+// The public-playlist source often has dozens of equal votes. On a long mix,
+// rotate *within* each tie and give each lead one turn before reusing a lead.
+// Never promote a weaker vote. See dev/eval/continuation.md.
+function crowdOrder(rows, approvals, round = 1) {
+  rows.sort((a, b) => b.s - a.s);
+  if (approvals <= 40 || round <= 3) return rows.slice(0, 40);
+  const picks = [];
+  for (let i = 0; i < rows.length && picks.length < 40;) {
+    let end = i + 1;
+    while (end < rows.length && rows[end].s === rows[i].s) end++;
+    if (end === i + 1) picks.push(rows[i]);
+    else {
+      const counts = new Map(), tiers = [], size = end - i;
+      const offset = (round - 3) * 20 % size;
+      for (let j = 0; j < size; j++) {
+        const row = rows[i + (offset + j) % size];
+        const a = primary(row.t) || row.t.id, n = counts.get(a) || 0;
+        (tiers[n] ||= []).push(row); counts.set(a, n + 1);
+      }
+      for (const tier of tiers) {
+        for (const row of tier) { picks.push(row); if (picks.length === 40) return picks; }
+      }
+    }
+    i = end;
+  }
+  return picks;
+}
 /* one song per title per credited artist: "Corcovado" by Jobim and the Getz/Gilberto recording that credits Jobim are the same song twice */
 const songKeys = t => { const b = Core.norm(Core.baseTitle(t.t) || t.t); return String(t.a || "").split(/;\s*/).map(a => Core.norm(a)).filter(Boolean).map(a => b + "|" + a); };
 /* the songs this playlist already holds, as songKeys: none of their recordings is suggested again, except a song rejected as the wrong
@@ -1542,7 +1569,7 @@ async function classicRun(ctx, opt) {
     trs.forEach((tr, li) => { const ks = tr.map(t => songKeys(t)[0] || String(t.id)), shS = tr.filter((t, j) => sid.has(t.id) || sk.has(ks[j])).length, shA = new Set(tr.map(t => (t.aid || [])[0]).filter(a => sa.has(a))).size;
       const w = 1 + 7 * shS / Math.sqrt(Math.max(1, own.length)) + 3.5 * shA / Math.sqrt(Math.max(1, sa.size)), once = new Set();
       tr.forEach((t, j) => { const k = ks[j]; if (once.has(k) || sid.has(t.id) || sk.has(k) || unavailable(t) || blocked(t, P.R)) return; once.add(k); const g = agg.get(k) || { t, s: 0, n: 0, shared: 0 }; g.s += w; g.n++; if (shS) g.shared++; agg.set(k, g); }); });
-    const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 40), mx = top.length ? top[0].s : 1;
+    const top = crowdOrder([...agg.values()], P.ev.manual.length, P.pl.round), mx = top.length ? top[0].s : 1;
     top.forEach((c, i) => { const k = Cat.SongTable.key(c.t.t, c.t.a) || Core.norm(c.t.t) + "|" + Core.norm(firstName(c.t.a) || c.t.a);
       const g = simAgg.get(k) || { t: c.t.t, a: c.t.a, s: 0, from: { t: crowdQ[0] }, src: "crowd", by: new Map(), per: {} };
       g.per.crowd = (g.per.crowd || 0) + c.s / mx; g.track = g.track || c.t; g.crowd = { n: c.n, shared: c.shared }; simAgg.set(k, g); });
@@ -2294,7 +2321,7 @@ async function applyReading0(j, st, o = {}) {
   return { summary: j.summary || "", missing: [...new Set(missing)], unchecked: [...new Set(unchecked)] };
 }
 
-const API = { moodsAside, MOODS, artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, memberOf, memberIn, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf , crowdQueries};
+const API = { moodsAside, MOODS, artistLangs, artistLyricLang, finalCheck, finalOk, earClauses, lookupWithin, earDecides, earVerdict, earListen, EAR_STYLES, asks, SLOWJAM, styleRelation, memberOf, memberIn, shadowAudio, shadowOn, allowedNow, fillRank, fillTaker, requestFit, traceOf, runTrace, dropTrace, simWhy, styleOkAt, styleEvidence, exclusionOut, recTagChecks, eraVerdict, tempoFit, shuffle, seedSongs, neutralRej, compatRej, routesOf, takenKeys, penalty, rejPenalty, penalties, featuresFor, songTagsFor, songSim, featSim, camelot, tonesOf, directionOf, dirFit, directionWords, TONES, partsOf, pseudoArtist, soundTags, workingModel, applyReading, cleanReading, Classic, styleProfile, styleFit, stylesFor, MBQ, scenesFor, kbOf, wantStyles, tagSim, ART, AI, PROVIDERS, MOODS, ENERGY, TEMPO, rules, eligible, blocked, langVerdict, buildProfile, fitOf, directionBlock, stateBlock, parseJSON, featuresFor, langsFor, vibe, reasonsOf, crowdQueries, crowdOrder};
 G.Engines = API;
 /* the written request: words this file reads straight from the text count as understood when the reader says what it couldn't use */
 if (G.Reader && G.Reader.alsoRead) G.Reader.alsoRead(NOVELTY, OCCASION, CROWD, HOLIDAY, FUSION);
