@@ -73,5 +73,23 @@ const ctx = { latest: () => pl, getTrack: get, saveTracks: async () => {}, never
     C.skip(pl, ids, get);
   }
   ok("no negative feedback after skipping five rounds", !C.counts(pl).rejected && pl.order.length === 230);
+  // The first 30 hits are on the playlist. The next is a recently skipped alternate listing.
+  const skipped = get([...seen].at(-1));
+  const fresh = song(456789, 99011);
+  const queries = [], reasons = [];
+  Cat.SongTable.of = async () => ({
+    similar: [...ev.manual.slice(0, 30), skipped, fresh].map(({ t, a }) => ({ t, a, score: 1 }))
+  });
+  Cat.Deezer.find = async title => { queries.push(title); return title === fresh.t ? fresh : null; };
+  pl.name = "A made up search phrase";
+  Cat.Deezer.playlists = async () => [{ id: 1, n: 35 }];
+  Cat.Deezer.playlistTracks = async () => [...ev.manual.slice(0, 30), song(985613, 99022)];
+  C.clearUndecided(pl, { getTrack: get });
+  await E.Classic.generate(ctx, { target: 10, onBatch: async list => {
+    reasons.push(...list.map(x => x.why));
+    return { added: list.length, addedIds: list.map(x => x.t.id) };
+  } });
+  ok("the full playlist and paused songs are filtered before lookup limits", queries.length === 1 && queries[0] === fresh.t);
+  ok("the search phrase is never presented as another playlist's name", reasons.some(s => /1 public playlist/.test(s)) && reasons.every(s => !s?.includes(pl.name)));
   console.log(pass + " passed, 0 failed");
 })().catch(e => { console.error("FAIL", e); process.exitCode = 1; });

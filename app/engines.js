@@ -1491,12 +1491,18 @@ async function classicRun(ctx, opt) {
     await Promise.all(sim.map(async x => { if (stop()) return; try { const a = await idByName(x.name); if (a) addC(a.id, a.name, s.ws * .8 * (x.score / max), s.name, "lb", seedSF(s), null, a.fans); } catch {} }));
   })).catch(() => {});
   /* songs listeners play with the starting songs, kept as songs (not just their artists): the closest thing to "more like this song" */
+  // Filter before the per-source and lookup limits. A large playlist can otherwise
+  // spend all 28 catalog lookups on songs that cannot be added to the queue.
+  const taken = takenKeys(P.pl, ctx.getTrack);
+  const unavailable = t => Core.cooling(P.pl, t, true) || songKeys(t).some(k => taken.has(k));
   const simSongs = [], simAgg = new Map(), CO = new Map(); /* CO: this run's evidence for each song-level find (0..1), by song id */
   /* one list of songs from each source and starting song; scores are made relative to the list's best, since each source counts
      differently. A song several sources or several starting songs point to adds up */
   const noteSimSong = (x, i, from, src, max) => { const k = Cat.SongTable.key(x.t, x.a) || Core.norm(x.t) + "|" + Core.norm(firstName(x.a) || x.a); const g = simAgg.get(k) || { t: x.t, a: x.a, s: 0, from, src, by: new Map(), per: {} };
     const v = ((x.score || 0) / (max || 1) || .5) / (1 + i * .06); g.s += v; g.per[src] = (g.per[src] || 0) + v; const fk = from.id || from.t; const b = g.by.get(fk) || { from, srcs: new Set() }; b.srcs.add(src); g.by.set(fk, b); simAgg.set(k, g); };
-  const noteList = (sim, from, src, n = 20) => { const l = sim.slice(0, n), mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
+  const noteList = (sim, from, src, n = 20) => { const l = [];
+    for (const t of sim) { if (!unavailable(t)) l.push(t); if (l.length === n) break; }
+    const mx = Math.max(...l.map(x => x.score || 0), 1e-9); l.forEach((x, i) => noteSimSong(x, i, from, src, mx)); };
   /* each costs one Deezer search, so only the best 28; found songs keep the lookup order (not the order answers arrive in) */
   /* details are fetched later, only for the songs that get picked; whatever is found by the cutoff is kept (lookupWithin) */
   /* each source's sums over its best, then weighted (development half of the continuation benchmark, Dec 2026: other people's
@@ -1507,7 +1513,10 @@ async function classicRun(ctx, opt) {
     /* songs from other people's playlists come with their catalog entry: only the rest are looked up (28 at most, as before) */
     const top = all.filter(g => !g.track).slice(0, 28), keep = new Map();
     const r = await lookupWithin(top, g => findSong(g.t, g.a), Core.sleep(offDZ ? 15000 : 8000), stop); for (const { i, t } of r.got) keep.set(top[i], t);
-    for (const g of all.slice(0, 60)) { const t = g.track || keep.get(g); if (!t || simSongs.some(u => u.id === t.id)) continue;
+    for (const g of all) {
+      if (simSongs.length >= 60) break;
+      const t = g.track || keep.get(g);
+      if (!t || unavailable(t) || simSongs.some(u => u.id === t.id)) continue;
       t._why = g.crowd ? crowdWhy(g) : simWhy(g); t._trust = true; t._lead = true; CO.set(t.id, g.s / best); simSongs.push(t); }
     TR.add("song lookups: found", r.got.length); if (r.late) TR.add("song lookups: still out at the cutoff", r.late); if (r.failed) TR.add("song lookups: failed", r.failed); };
   /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
@@ -1532,11 +1541,11 @@ async function classicRun(ctx, opt) {
     const agg = new Map();
     trs.forEach((tr, li) => { const ks = tr.map(t => songKeys(t)[0] || String(t.id)), shS = tr.filter((t, j) => sid.has(t.id) || sk.has(ks[j])).length, shA = new Set(tr.map(t => (t.aid || [])[0]).filter(a => sa.has(a))).size;
       const w = 1 + 7 * shS / Math.sqrt(Math.max(1, own.length)) + 3.5 * shA / Math.sqrt(Math.max(1, sa.size)), once = new Set();
-      tr.forEach((t, j) => { const k = ks[j]; if (once.has(k) || sid.has(t.id) || sk.has(k) || blocked(t, P.R)) return; once.add(k); const g = agg.get(k) || { t, s: 0, n: 0, shared: 0 }; g.s += w; g.n++; if (shS) g.shared++; agg.set(k, g); }); });
+      tr.forEach((t, j) => { const k = ks[j]; if (once.has(k) || sid.has(t.id) || sk.has(k) || unavailable(t) || blocked(t, P.R)) return; once.add(k); const g = agg.get(k) || { t, s: 0, n: 0, shared: 0 }; g.s += w; g.n++; if (shS) g.shared++; agg.set(k, g); }); });
     const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 40), mx = top.length ? top[0].s : 1;
     top.forEach((c, i) => { const k = Cat.SongTable.key(c.t.t, c.t.a) || Core.norm(c.t.t) + "|" + Core.norm(firstName(c.t.a) || c.t.a);
       const g = simAgg.get(k) || { t: c.t.t, a: c.t.a, s: 0, from: { t: crowdQ[0] }, src: "crowd", by: new Map(), per: {} };
-      g.per.crowd = (g.per.crowd || 0) + c.s / mx; g.track = g.track || c.t; g.crowd = { n: c.n, shared: c.shared, q: crowdQ[0] }; simAgg.set(k, g); });
+      g.per.crowd = (g.per.crowd || 0) + c.s / mx; g.track = g.track || c.t; g.crowd = { n: c.n, shared: c.shared }; simAgg.set(k, g); });
     TR.add("other playlists: read", lists.length); TR.add("other playlists: songs kept", top.length);
   })().catch(stepFailed("other playlists"));
   const recJob = (async () => {
@@ -1879,8 +1888,14 @@ function crowdQueries(pl, P) {
   if (!out.length) { const k = ((P.R.form || {}).keywords || [])[0]; if (k) out.push(k); }
   return out.slice(0, 2);
 }
-const crowdWhy = g => { const c = g.crowd, also = [...g.by.values()].length ? ` (and listeners of “${[...g.by.values()][0].from.t}” play it)` : "";
-  return `In ${c.n} people's “${c.q}” playlists${c.shared ? `, ${c.shared === c.n ? "all" : c.shared} of them with your songs` : ""}${also}`; };
+// Public playlist search is fuzzy. Its query may match neither a title nor an owner.
+function crowdWhy(g) {
+  const { n, shared } = g.crowd;
+  const also = g.by.values().next().value;
+  const source = `Found on ${n} public playlist${n === 1 ? "" : "s"}.`;
+  const overlap = shared ? ` ${shared} also feature${shared === 1 ? "s" : ""} a song you picked.` : "";
+  return source + overlap + (also ? ` Listeners of “${also.from.t}” also play it.` : "");
+}
 function simWhy(g) {
   const by = [...g.by.values()], lead = by.reduce((a, b) => (b.srcs.size > a.srcs.size ? b : a), by[0]), n = lead.srcs.size, f = lead.from.t;
   if (n > 1) return `Listeners of “${f}” also play it (found by ${n} sources)`;
