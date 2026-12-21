@@ -20,8 +20,11 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
     await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }]); S.pls.set(pl.id, pl); S.meta.order.push(pl.id); await saveMeta();
     await Promise.race([startJob(pl.id, "recalibrate"), new Promise(res => setTimeout(res, 300000))]);
     const T = Engines.traceOf(pl.id) || { counts: {}, added: [] }, why = Object.values(S.pls.get(pl.id).rels || {}).map(r => r.why || "");
-    const details = document.querySelector(".jobreport details");
-    if (details) details.open = true;
+    // Successful runs have a report on demand in the playlist menu.
+    location.hash = "#/p/" + encodeURIComponent(pl.id) + "/recs";
+    await new Promise(resolve => window.addEventListener("hashchange", resolve, { once: true }));
+    document.querySelector('[aria-label="More for this playlist"]').click();
+    [...document.querySelectorAll('[role="menuitem"]')].find(x => x.textContent === "Last run")?.click();
     return { counts: T.counts, added: T.added.length, secs: Math.round((Date.now() - t0) / 1000), rescued: why.filter(w => /doesn't sound like it/.test(w)).length,
       status: (document.body.innerText.match(/Against “no reggaeton”[^\n]*/) || [""])[0] };
   });

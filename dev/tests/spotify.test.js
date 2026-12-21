@@ -124,6 +124,67 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   ok("unverified, cancelled or stale replacements never write", /No songs matched/.test(empty.message) && partial.code === "CANCELLED" &&
     /changed/.test(stale.message) && !calls.slice(beforeWrites).some(c => ["PUT", "POST"].includes(c.o.method)));
   globalThis.__hook = null;
+  // Direct transfers may need the same plain title / artist query a CSV importer gets.
+  const routeTrack = (id, fields = {}) => ({ id, ...desired, ...fields });
+  const backup = "d".repeat(22);
+  const plain = T(goodId, desired.t, desired.a, "USUG12400910", true, 274000);
+  const alt = T(backup, desired.t, desired.a, "USUG12400911", true, 274000);
+  const noWrite = start => !calls.slice(start).some(c => ["POST", "PUT"].includes(c.o.method));
+  let retries = 0;
+  globalThis.__hook = u => {
+    if (u.pathname !== "/v1/search") return;
+    const query = u.searchParams.get("q");
+    if (query === "Not Like Us Kendrick Lamar") {
+      if (!retries++) return reply(503, {});
+      return reply(200, only([wrong, { ...plain, id:badId, is_playable:false }, alt, plain]));
+    }
+    return reply(200, only([wrong]));
+  };
+  const start = calls.length;
+  const direct = routeTrack("fallback", { isrc:"USUG12400910" });
+  await SP.savePlaylist({ name:"Test", tracks:[direct] });
+  const savedItems = calls.slice(start).find(c => c.u.pathname.endsWith("/items"));
+  ok("plain search recovers the correct song after a busy response and bad structured results",
+    retries === 2 && JSON.parse(savedItems.o.body).uris.join() === "spotify:track:" + goodId);
+  ok("unplayable, restricted and local tracks are never attached", ["is_playable", "is_local", "restrictions"].every(k =>
+    !SP.attach(routeTrack(k), SP.parse({ ...plain, [k]:k === "is_local" ? true : k === "is_playable" ? false : {reason:"market"} }))));
+  const fallbackStart = calls.length;
+  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(200, only([wrong,alt])) : null;
+  const uncertain = routeTrack("uncertain",{isrc:plain.external_ids.isrc});
+  const result = await SP.savePlaylist({ id:"PL1", tracks:[direct, uncertain], review: async () => null }).catch(e=>e);
+  ok("a conflict requires review and cancelling leaves the remote playlist intact", result.code === "CANCELLED" && noWrite(fallbackStart));
+  const restore = calls.length;
+  await SP.savePlaylist({ id:"PL1", tracks:[direct, uncertain,t7], review: async rows => new Map([[rows[0], SP.parse(alt)]]) });
+  const order = JSON.parse(calls.slice(restore).find(c=>c.o.method === "PUT").o.body).uris;
+  ok("a manual choice keeps its position and cannot poison the automatic cache", order.join() === [goodId,backup,t7.spid].map(id=>"spotify:track:"+id).join() && !SP.verified(uncertain));
+  const blockedStart = calls.length;
+  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(429, {}, {"Retry-After":"600"}) : null;
+  const quota = await SP.savePlaylist({ id:"PL1", tracks:[direct,routeTrack("quota")], review: async () => new Map() }).catch(e=>e);
+  ok("a quota error stops the transfer before any replacement", quota.status === 429 && noWrite(blockedStart));
+  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(200,only([])) : /\/playlists\/PL1\/items/.test(u.pathname) ? reply(403,{}) : null;
+  const denied = await SP.savePlaylist({ id:"PL1", tracks:[direct] }).catch(e=>e);
+  ok("a forbidden update cannot silently create a second playlist", denied.status === 403 && !calls.slice(blockedStart).some(c=>c.o.method === "POST"));
+  globalThis.__hook = null;
+  // No implicit replacement when data changes between review and dispatch.
+  const staleStart = calls.length;
+  const changed = { ...direct };
+  const midway = await SP.savePlaylist({id:"PL1", tracks:[changed,uncertain], review:async()=>{
+    changed.t = "Another song";
+    return new Map();
+  }}).catch(e=>e);
+  ok("a changed automatic match cancels even after review", /changed/.test(midway.message) && noWrite(staleStart));
+  let reviewed = false;
+  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(503,{}) : null;
+  const offline = await SP.savePlaylist({id:"PL1", tracks:[direct,routeTrack("service-miss")], review:async(m,n,failed)=>{
+    reviewed = m.length === 1 && n === 1 && failed.has(m[0]);
+    return null;
+  }}).catch(e=>e);
+  ok("isolated service failures are identified in review without a write",reviewed && offline.code === "CANCELLED" && noWrite(staleStart));
+  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(200,only(u.searchParams.get("q") === "not like us Kendrick Lamar" ? [plain] : [])) : null;
+  const decorated = routeTrack("edition", { t:"Not Like Us (Explicit)" });
+  await SP.match(decorated, true);
+  ok("a credit-free query recovers compatible edition formatting", SP.verified(decorated) && decorated.spid === goodId);
+  globalThis.__hook = null;
   /* the merged search: one song from three catalogs becomes one record */
   globalThis.Core = require(APP + "/core.js"); globalThis.Spotify = SP; const C = require(APP + "/catalog.js");
   C.Deezer.search = async () => [{ id: "dz:10", dz: 10, t: "Mayores", a: "Becky G; Bad Bunny", aid: [1], isrc: null, exp: "", prev: "https://cdn/p.mp3", rank: 900000, dur: 202 }];

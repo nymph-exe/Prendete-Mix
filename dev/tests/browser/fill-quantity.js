@@ -18,7 +18,7 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   const approvedOf = id => page.evaluate(id => Core.counts(S.pls.get(id)).approved, id);
   const waitJob = id => page.waitForFunction(id => !S.jobs.has(id), id, { timeout: 15000 });
   /* 40 open spots: choices, all chosen first; pick 5 */
-  const id = await mk(40); await page.waitForSelector(".btns .yel", { timeout: 10000 }); await page.click(".btns .yel"); await page.waitForSelector(".sheet .chip", { timeout: 5000 });
+  const id = await mk(40); await page.waitForSelector(".songtools .yel", { timeout: 10000 }); await page.click(".songtools .yel"); await page.waitForSelector(".sheet .chip", { timeout: 5000 });
   const chips = await page.$$eval(".sheet .chip", b => b.map(x => [x.textContent, x.getAttribute("aria-pressed")]));
   say("with 40 open spots the sheet offers 5, 10, 25 and all 40, with all chosen first", JSON.stringify(chips) === JSON.stringify([["5", "false"], ["10", "false"], ["25", "false"], ["All 40", "true"]]), chips);
   await page.click('.sheet .chip[data-n="5"]');
@@ -28,14 +28,14 @@ const { launch } = require("./lib.js"); const B = process.env.URL || "http://loc
   const asked = await page.evaluate(() => window.__asked.slice()), got = await approvedOf(id);
   say("the engine is asked for 5 and no more than 5 are added (it offered 12)", JSON.stringify(asked) === "[5]" && got === 5, { asked, got });
   /* cancelling adds nothing */
-  await page.click(".btns .yel"); await page.waitForSelector(".sheet .chip", { timeout: 5000 }); await page.click(".sheet .foot .ghost");
+  await page.click(".songtools .yel"); await page.waitForSelector(".sheet .chip", { timeout: 5000 }); await page.click(".sheet .foot .ghost");
   await page.waitForTimeout(300); say("Cancel adds nothing and runs nothing", (await approvedOf(id)) === 5 && (await page.evaluate(() => window.__asked.length)) === 1, await approvedOf(id));
   /* the default is every open spot */
-  await page.click(".btns .yel"); await page.waitForSelector(".sheet .chip", { timeout: 5000 }); await page.click(".sheet .foot .yel"); await waitJob(id);
+  await page.click(".songtools .yel"); await page.waitForSelector(".sheet .chip", { timeout: 5000 }); await page.click(".sheet .foot .yel"); await waitJob(id);
   const asked2 = await page.evaluate(() => window.__asked.slice());
   say("left as it is, it fills every open spot (asks for 35, adds the 12 it got)", asked2[1] === 35 && (await approvedOf(id)) === 17, { asked2, got: await approvedOf(id) });
   /* 5 open spots: asked as before, no choices */
-  const id5 = await mk(10, 5); await page.waitForSelector(".btns .yel", { timeout: 10000 }); await page.click(".btns .yel"); await page.waitForSelector(".sheet", { timeout: 5000 });
+  const id5 = await mk(10, 5); await page.waitForSelector(".songtools .yel", { timeout: 10000 }); await page.click(".songtools .yel"); await page.waitForSelector(".sheet", { timeout: 5000 });
   const t5 = await sheetText(), n5 = await page.$$eval(".sheet .chip", b => b.length);
   say("with 5 open spots there's nothing to choose: it asks as before", n5 === 0 && /Random fill: 5 open spots\?/.test(t5), { n5, t5: t5.slice(0, 80) });
   await page.click(".sheet .foot .yel"); await waitJob(id5);

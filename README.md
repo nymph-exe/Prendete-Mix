@@ -57,10 +57,10 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 - **Reorder or edit playlists:** on the home screen, hold a playlist until they all shake. Keep holding to drag it, or let go and tap one to change its cover, rename it or delete it.
 - **Rejected a song?** Tap *Tell Us Why* and the reason counts only for what it's about: too slow, overplayed, wrong version, and so on. The undo arrow brings it back.
 - **Skip** pauses a recording in this playlist for the next four rounds. It creates no rating or rejection. You can still add the song manually.
-- **Recalibrate** replaces the waiting queue. Classic gives those unreviewed tracks two rounds off. **Random fill** adds directly to the playlist.
+- **Recalibrate** beside Sort on Recommendations replaces the waiting queue. Classic gives those tracks two rounds off. **Random fill** adds songs directly from the Playlist tab. Open **More → Last run** for details.
 - **Remove** takes a song off your playlist. Use the optional follow-up to reject it if you also want to keep it out of future suggestions.
 - **Never suggest:** in Settings, list artists no playlist should ever suggest. You pick the exact artist, so others with the same name stay allowed.
-- **Spotify:** connect your own Spotify app in Settings to start from your top or saved songs and to save playlists there. MIXER checks the title, lead artist, recording codes, versions and available duration and explicit flags. It rechecks older saved links. A failed lookup stops the save. Review any unmatched songs before confirming a partial save. An update replaces the current Spotify playlist contents, including edits you made directly on Spotify.
+- **Spotify** is in the playlist’s **More** menu, including while recommendations are running. Select **Save to Spotify** or **Update on Spotify**. Connect your Spotify app if prompted. Only songs on the playlist transfer. An update replaces its contents on Spotify, including changes made there. If MIXER cannot verify a recording, choose **Find** to search by song and artist or paste a Spotify track link. Review the count before saving. Your manual choices apply to that transfer only.
 
 </details>
 
@@ -91,6 +91,7 @@ The site is plain HTML and JavaScript, published by GitHub Pages from `main`. No
 | `data/` | Genre lists, the scene map, similar artists and the song table |
 | `vendor/` | Third-party libraries and the audio model, unchanged |
 | `dev/tests/` | Tests. `node dev/tests/run.js` runs them all offline with Node alone |
+| `dev/eval/` | [Classic continuation trial](dev/eval/continuation.md) and description reader evaluation |
 | `dev/tools/` | Scripts that rebuild the files in `data/` |
 
 **Classic regression checks.** The design draws on research on [short and long-term music interests](https://research.atspotify.com/2022/2/modeling-users-according-to-their-slow-and-fast-moving-interests) and [repeated exposure in recommendation](https://arxiv.org/abs/2405.11764). The weights and pause lengths are MIXER settings chosen for this release. The 230-song test exercises five rounds of skips against a fixed catalog. It checks repetition and eligibility. Listening tests are still needed to measure musical fit.

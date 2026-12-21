@@ -319,6 +319,123 @@ async function run(browser){
     report('REJECTED-FILTER',await p.locator('.row').count()!==1||!await p.locator('[data-k="it:231"]').isVisible());
   });
 
+  await examine(browser,'playlist actions',async p=>{
+    const id=await seed(p,10,2,10);
+    await go(p,'#/p/'+id+'/recs','.rcard');
+    const more=button(p,'More for this playlist'), menu=name=>p.getByRole('menuitem',{name});
+    await more.click();
+    const ready=await menu('Save to Spotify').isEnabled();
+    await menu('Save to Spotify').click();
+    await field(p,'Spotify Client ID').waitFor();
+    report('SPOTIFY-SETUP',!ready||!await button(p,'Connect').isEnabled());
+    await button(p,'Close').click();
+    await p.evaluate(id=>{
+      const pl=S.pls.get(id);
+      S.jobs.set(id,{kind:'recal',msg:'Service details'});
+      S.meta.keys.spotify={id:'fixture',pls:{}};
+      Spotify.configure({id:'fixture',tok:{at:'at',rt:'rt',exp:Date.now()+600000},save:()=>{}});
+      window.writes=[];
+      for(const k of pl.order){
+        const t=getTrack(k);
+        Spotify.attach(t,{...t,sp:String(k.split(':')[1]).padStart(22,'0')});
+      }
+      window.fetch=async(url,opt={})=>{
+        if(url.endsWith('/me/playlists'))return Response.json({id:'local'});
+        if(url.endsWith('/items')){writes.push([opt.method,JSON.parse(opt.body).uris.length]);return Response.json({});}
+        throw Error('unhandled request');
+      };
+      render();
+    },id);
+    await more.click();await menu('Save to Spotify').click();
+    await p.waitForFunction(()=>writes.length===1&&!spotifySaves.size);
+    await p.evaluate(id=>{Core.setStatus(S.pls.get(id),'COMPLETED');render();},id);
+    await more.click();await menu('Update on Spotify').click();
+    await p.waitForFunction(()=>writes.length===2&&!spotifySaves.size);
+    const obs=await p.evaluate(()=>({writes,progress:document.querySelector('#jobmsg')?.textContent}));
+    report('SAVE-UPDATE-DURING-JOB',JSON.stringify(obs.writes)!==JSON.stringify([['POST',10],['PUT',10]])||obs.progress!=='Finding songs…',obs);
+    await p.evaluate(id=>{S.jobs.delete(id);spotifyReports.delete(id);report(id,'Detailed background work');},id);
+    const quiet=await p.locator('main').innerText();
+    report('QUIET-REVIEW',/Service details|Detailed background work|Skip pauses|Random fill|Recalibrate replaces/.test(quiet),quiet);
+    await more.click();await menu('Last run').click();
+    report('RUN-DETAILS',!(await p.getByRole('dialog').innerText()).includes('Detailed background work'));
+  });
+
+  await examine(browser,'unverified Spotify transfer',async p=>{
+    const id=await seed(p,1,0,10);
+    await go(p,'#/p/'+id+'/playlist','.addpick');
+    await p.evaluate(id=>{
+      const t=getTrack(S.pls.get(id).order[0]);
+      Object.assign(t,{t:'Not Like Us',a:'Kendrick Lamar',dur:274,isrc:'USUG12400910'});
+      S.meta.keys.spotify={id:'fixture',pls:{[id]:'remote'}};
+      Spotify.configure({id:'fixture',tok:{at:'demo',rt:'demo',exp:Date.now()+600000},save:()=>{}});
+      window.writes=[];
+      window.fetch=async(url,opt={})=>{
+        if(url.endsWith('/items')){writes.push([opt.method,JSON.parse(opt.body).uris]);return Response.json({});}
+        const item={id:'z'.repeat(22),name:'Not Like Cheddar',artists:[{name:'Wrong artist'}],duration_ms:274000,explicit:true};
+        if(url.includes('/tracks/'))return Response.json({...item,id:'a'.repeat(22),name:t.t,artists:[{name:t.a}],external_ids:{isrc:t.isrc}});
+        return Response.json({tracks:{items:[item]}});
+      };
+      render();
+    },id);
+    const start=async()=>{await button(p,'More for this playlist').click();await p.getByRole('menuitem',{name:'Update on Spotify'}).click();};
+    await start();await button(p,'Find Not Like Us').click();
+    await button(p,'Use Not Like Cheddar by Wrong artist').click();
+    await p.getByRole('dialog',{name:'Use this recording?'}).waitFor();
+    await button(p.getByRole('dialog',{name:'Use this recording?'}),'Cancel').click();
+    report('SPOTIFY-NO-SUBSTITUTION',await p.evaluate(()=>writes.length>0));
+    const q=field(p,'Song, artist or Spotify link');
+    await q.fill('https://open.spotify.com/track/'+'a'.repeat(22)+'?si=example');await q.press('Enter');
+    await button(p,'Use Not Like Us by Kendrick Lamar').click();
+    await button(p,'Replace with 1 song').click();
+    await p.waitForFunction(()=>!spotifySaves.size);
+    const writes=await p.evaluate(()=>window.writes);
+    report('SPOTIFY-REVIEW-LINK',JSON.stringify(writes)!==JSON.stringify([['PUT',['spotify:track:'+'a'.repeat(22)]]]),writes);
+    await start();await button(p,'Cancel').click();await p.waitForFunction(()=>!spotifySaves.size);
+    report('SPOTIFY-REVIEW-CANCEL',await p.evaluate(()=>writes.length!==1));
+  });
+
+  await examine(browser,'review layout',async p=>{
+    const issues=[];
+    for(const [width,height] of [[320,568],[390,844],[844,390]]){
+      await p.setViewportSize({width,height});
+      const obs=await p.evaluate(()=>{
+        const tracks=Array.from({length:20},(_,i)=>({t:'Title '+i,a:'Artist '+i}));
+        reviewSpotify(tracks,210,new Set(),true);
+        const rect=s=>document.querySelector(s).getBoundingClientRect();
+        const list=rect('.reviewlist'),note=rect('.warning'),actions=rect('.spmatch .foot');
+        return {h:list.height,gap:note.top-list.bottom,foot:actions.top-note.bottom,over:actions.bottom-innerHeight};
+      });
+      if(obs.h<58||obs.gap<0||obs.foot<0||obs.over>0)issues.push({width,...obs});
+      await button(p,'Cancel').click();
+    }
+    report('SPOTIFY-REVIEW-LAYOUT',issues.length>0,issues);
+  });
+
+  await examine(browser,'toolbar placement',async p=>{
+    const id=await seed(p,3,5,10);
+    await go(p,'#/p/'+id+'/playlist','.addpick');
+    for(const [name,key] of [[/Playlist,/,'playlist'],[/Rejected/,'rejected'],[/Playlist settings/,'settings'],[/Recommendations/,'recs']]){
+      await tab(p,name).click();
+      await p.waitForFunction(k=>S.route.tab===k,key);
+      const visible=await button(p,'Random fill').isVisible();
+      report('FILL-PLACEMENT-'+key,visible!==(key==='playlist'));
+    }
+    const issues=[];
+    for(const mode of ['Cards','List']){
+      await button(p,mode).click();
+      for(const width of [320,360,390,412,480,650,690,844,1366]){
+        await p.setViewportSize({width,height:800});
+        await p.waitForFunction(()=>!!document.querySelector('.compact-sort')===(innerWidth<=660));
+        const obs=await p.evaluate(()=>{
+          const box=s=>document.querySelector(s).getBoundingClientRect(),a=box('.recal'),b=box('.tool select');
+          return {w:innerWidth,y:a.y-b.y,off:a.right-innerWidth,h:a.height,sort:b.width};
+        });
+        if(Math.abs(obs.y)>2||obs.off>0||obs.h<44||obs.sort<70)issues.push({mode,...obs});
+      }
+    }
+    report('RECALIBRATE-NEXT-TO-SORT',issues.length>0,issues);
+  });
+
   await examine(browser,'direct save and CSV',async p=>{
     const id=await seed(p,1,0,10);
     const obs=await p.evaluate(async id=>{

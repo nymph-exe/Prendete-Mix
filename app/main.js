@@ -132,7 +132,7 @@ async function deletePlaylist(id) {
   const was = S.meta.order.slice(); S.meta.order = was.filter(x => x !== id);
   try { await saveMeta([{ store: "kv", key: "pl:" + id, del: true }, { store: "kv", key: "snap:" + id, del: true }]); }
   catch (e) { if (!S.meta.order.includes(id)) S.meta.order.splice(Math.min(Math.max(was.indexOf(id), 0), S.meta.order.length), 0, id); return toast(e.message || "Couldn't delete. Nothing changed."); }
-  S.pls.delete(id); S.snaps.delete(id); S.reports.delete(id); if (Engines.dropTrace) Engines.dropTrace(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
+  S.pls.delete(id); S.snaps.delete(id); S.reports.delete(id); spotifyReports.delete(id); if (Engines.dropTrace) Engines.dropTrace(id); announce({ t: "del", id }); toast(`Deleted “${pl.name}”.`); go("#/");
 }
 
 /* ---------- global settings ---------- */
@@ -212,7 +212,7 @@ function vSettings(v) {
   m.append(h("p", { class: "small", style: "margin-top:20px" }, "Songs and samples from Deezer and Apple Music" + (Spotify.ready() ? ", song matching from Spotify" : "") + ". Music data from MusicBrainz, ListenBrainz, Discogs, Wikidata, ReccoBeats and LRCLIB", S.meta.keys.lastfm ? h("span", {}, ", and ", h("a", { class: "lnk", href: "https://www.last.fm", target: "_blank", rel: "noopener noreferrer", text: "Last.fm" })) : null, "."));
 }
 /* Spotify: optional, with the user's own developer app. Only the Client ID (public by design) and the sign-in are kept, in this browser */
-function spotifyCard() {
+function spotifyCard(back) {
   const sp = S.meta.keys.spotify || null, on = Spotify.ready(), uri = Spotify.redirectUri(), editing = !on && (!sp || S.ui.keyEdit === "spotify");
   const idIn = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: sp ? "Client ID saved · paste a new one to replace it" : "Paste your Client ID", "aria-label": "Spotify Client ID" });
   const stat = h("p", { class: "small", "aria-live": "polite", text: S.ui.spBusy ? "Finishing the Spotify sign-in…" : on ? `Connected${sp.name ? " as " + sp.name : ""}.` : "" });
@@ -222,14 +222,14 @@ function spotifyCard() {
     if (!sp || sp.id !== v) { try { await saveMeta([], m => { m.keys.spotify = { id: v }; }); }
       catch { stat.textContent = "Couldn’t save the client ID. Try again."; return; }
       Spotify.configure({ id: v, tok: null }); }
-    stat.textContent = "Opening Spotify…"; try { await Spotify.connect("#/settings"); } catch (e) { stat.textContent = e.message; } };
+    stat.textContent = "Opening Spotify…"; try { await Spotify.connect(back || "#/settings"); } catch (e) { stat.textContent = e.message; } };
   const remove = () => forgetConnection("spotify", sp.id);
   const copy = btn("Copy", "ghost sm", async () => { try { await navigator.clipboard.writeText(uri); toast("Copied."); } catch { toast("Couldn't copy. Select the address and copy it."); } });
   /* once set up, the rest sits in one "⋯" */
-  const menu = sp ? moreBtn("Spotify options", "Spotify", [on ? ["Disconnect", () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }, { ic: "x", hint: "Signs out; the Client ID stays" }] : null,
+  const menu = sp && !back ? moreBtn("Spotify options", "Spotify", [on ? ["Disconnect", () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }, { ic: "x", hint: "Signs out; the Client ID stays" }] : null,
     !on && !editing ? ["Use another Client ID", () => { S.ui.keyEdit = "spotify"; render(); }, { ic: "edit" }] : null, ["Remove Spotify", remove, { ic: "trash", danger: true, hint: "Forgets the Client ID and the sign-in" }]]) : null;
   const card = h("div", { class: "card" }, h("div", { class: "hrow" }, h("h2", { class: "sec", text: "Spotify" }), on ? h("span", { class: "tag", text: "Connected" }) : null, menu));
-  if (editing) card.append(h("p", { class: "lede", text: "Optional. With your own free Spotify app, MIXER finds each song on Spotify exactly, you can start a playlist from your Spotify songs, and save playlists to your Spotify. Spotify allows this for Premium accounts, up to 5 people you add in its dashboard." }),
+  if (editing) card.append(h("p", { class: "lede", text: "Connect with your Spotify app’s Client ID." }),
     h("ol", { class: "small steps" },
       h("li", {}, "Create an app in the ", h("a", { class: "lnk", href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", text: "Spotify developer dashboard ↗" }), " and tick Web API."),
       h("li", {}, "Add this Redirect URI exactly:", h("span", { class: "urirow" }, h("code", { class: "uri", text: uri }), copy)),
@@ -354,8 +354,8 @@ function engineFor(pl) {
 const targetFor = pl => Math.min(40, Math.max(20, Core.counts(pl).available + 10));
 function report(id, text, o = {}) {
   S.reports.set(id, Object.assign({ text }, o)); const pl = S.pls.get(id);
-  /* while you're typing on that screen the note waits for the next re-draw; a toast says it now */
-  if (S.route.v === "pl" && S.route.id === id && !typing()) render(); else if (pl) toast(`${pl.name}: ${text}`, 6000);
+  if (S.route.v === "pl" && S.route.id === id && !typing()) render();
+  else if (pl && o.err) toast(`${pl.name}: ${text}`, 6000);
 }
 async function startJob(id, kind, opt = {}) {
   const pl = S.pls.get(id); if (!pl) return; if (S.jobs.has(id)) return toast("Already working on this playlist.");
@@ -363,7 +363,7 @@ async function startJob(id, kind, opt = {}) {
   if (eng.err) return report(id, eng.err, { err: true, action: h("span", {}, h("a", { class: "lnk", href: "#/settings", text: "Open Settings" }), " · ", h("button", { class: "lnk", type: "button", text: "Use Classic for this playlist", onclick: () => act(() => mutate(id, p => { p.engine = { mode: "classic" }; Core.log(p, "engine", { mode: "classic" }); }), "Switched to Classic.").then(() => { S.reports.delete(id); render(); }) })) });
   if (Engines.dropTrace) Engines.dropTrace(id); /* the trace shows this job or nothing: an AI run leaves no older Classic trace behind */
   const job = { kind, msg: kind === "fill" ? "Getting ready to fill…" : "Getting ready…", stop: false, epoch: pl.epoch, rev: pl.dirRev || 0, found: 0 }; S.jobs.set(id, job); S.reports.delete(id);
-  const say = t => { job.msg = t; const e = $("#jobmsg"); if (e && S.route.id === id && !job.stop) e.textContent = t; };
+  const say = t => { job.msg = t; };
   /* requests that failed during this run: a shortfall then may be the network's doing, not a sign that nothing else fits */
   refresh(id); /* before the run is counted, so a throw here can't leave it open */
   const net = Catalog.netRun ? Catalog.netRun() : null;
@@ -435,7 +435,7 @@ async function startJob(id, kind, opt = {}) {
     if (!S.pls.has(id) || (e && e.code === "GONE")) return;
     const msg = e instanceof Core.OpError ? e.message : "Something unexpected went wrong. Try again.";
     const backN = await putBack(); const kept = backN ? ` Your ${backN === 1 ? "earlier suggestion is" : backN + " earlier suggestions are"} still there.` : "";
-    report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg + kept, { err: !job.found });
+    report(id, job.found && e.code !== "STALE" ? `${plural(job.found, "new recommendation")} added, then it stopped: ${msg}` : msg + kept, { err: true });
   } finally { if (net) net.end(); S.jobs.delete(id); if (S.pls.has(id)) refresh(id); }
 }
 
