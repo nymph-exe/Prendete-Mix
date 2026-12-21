@@ -17,8 +17,13 @@ if (!fs.existsSync(path.join(ROOT, 'app', 'core.js')) || !fs.existsSync(path.joi
   process.exit(2);
 }
 function report(id,problem,obs){results.push({id,status:problem?'REPRO':'OK',obs});console.log(problem ? 'FAIL' : 'ok  ',id,problem ? JSON.stringify(obs) : '');}
-async function init(browser,w=390,h=844,colorScheme='light'){
+async function init(browser,id,w=390,h=844,colorScheme='light'){
   const ctx=await browser.newContext({viewport:{width:w,height:h},colorScheme,isMobile:w<=480,hasTouch:w<=480,reducedMotion:'reduce',serviceWorkers:'block'});
+  // Observe every tab, including exceptions during navigation and in a second tab.
+  ctx.on('weberror',event=>{
+    console.error('pageerror:',id,event.error().message);
+    results.push({id,status:'ERROR'});
+  });
   await ctx.route('**/*',async r=>{
     const url=r.request().url();
     if(!url.startsWith(origin)) return r.abort();
@@ -45,7 +50,7 @@ async function seed(p,n=1,pend=3,cap=10,name='After Hours'){
 }
 async function examine(browser,id,fn){
   let c;
-  try{c=await init(browser);await fn(c.p,c.ctx);}
+  try{c=await init(browser,id);await fn(c.p,c.ctx);}
   catch(e){console.error('ERROR',id,e.message);results.push({id,status:'ERROR'});}
   finally{if(c)await c.ctx.close();}
 }
@@ -423,7 +428,8 @@ async function run(browser){
     const issues=[];
     for(const mode of ['Cards','List']){
       await button(p,mode).click();
-      for(const width of [320,360,390,412,480,650,690,844,1366]){
+      // Check both sides of each toolbar breakpoint, including the view switch at 355px.
+      for(const width of [320,355,356,360,365,366,390,412,420,421,480,650,660,661,690,844,1366]){
         await p.setViewportSize({width,height:800});
         await p.waitForFunction(()=>!!document.querySelector('.compact-sort')===(innerWidth<=660));
         const obs=await p.evaluate(()=>{
@@ -500,7 +506,7 @@ async function main() {
     const counts = {};
     for (const x of results) counts[x.status] = (counts[x.status] || 0) + 1;
     console.log(JSON.stringify({ counts }));
-    process.exitCode = counts.ERROR ? 2 : counts.REPRO ? 1 : 0;
+    process.exitCode = counts.ERROR ? 2 : counts.REPRO || !counts.OK ? 1 : 0;
   } finally {
     await b.close();
   }

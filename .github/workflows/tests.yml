@@ -1,4 +1,4 @@
-# The offline tests on every push and pull request: Node alone, no installs, no network.
+# Both suites run on pushes and pull requests. Only the browser job installs dependencies.
 name: tests
 on: [push, pull_request]
 permissions:
@@ -8,24 +8,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "24"
+          package-manager-cache: false
       - run: node dev/tests/run.js
 
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "24"
+          package-manager-cache: false
       - name: Install browser test dependencies
         run: |
           npm install --prefix "$RUNNER_TEMP/mixer-tests" --ignore-scripts --no-audit --no-fund playwright@1.62.1
