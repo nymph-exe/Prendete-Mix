@@ -60,7 +60,7 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 - **Recalibrate** beside Sort on Recommendations replaces the waiting queue. Classic gives those tracks two rounds off. **Random fill** adds songs directly from the Playlist tab. Open **More → Last run** for details.
 - **Remove** takes a song off your playlist. Use the optional follow-up to reject it if you also want to keep it out of future suggestions.
 - **Never suggest:** in Settings, list artists no playlist should ever suggest. You pick the exact artist, so others with the same name stay allowed.
-- **Spotify** is in the playlist’s **More** menu, including while recommendations are running. Select **Save to Spotify** or **Update on Spotify**. Connect your Spotify app if prompted. Only songs on the playlist transfer. An update replaces its contents on Spotify, including changes made there. If MIXER cannot verify a recording, choose **Find** to search by song and artist or paste a Spotify track link. Review the count before saving. Your manual choices apply to that transfer only.
+- **Spotify** is in the playlist’s **More** menu, including while recommendations are running. Select **Save to Spotify** or **Update on Spotify**. Choose **Log in with Spotify** if prompted. MIXER resumes an unchanged save once Spotify confirms access. Only songs on the playlist transfer. An update replaces its contents on Spotify, including changes made there. If MIXER cannot verify a recording, choose **Find** to search by song and artist or paste a Spotify track link. Review the count before saving. Your manual choices apply to that transfer only.
 
 </details>
 
@@ -94,7 +94,11 @@ The site is plain HTML and JavaScript, published by GitHub Pages from `main`. No
 | `dev/eval/` | [Classic continuation trial](dev/eval/continuation.md) and description reader evaluation |
 | `dev/tools/` | Scripts that rebuild the files in `data/` |
 
-**Classic regression checks.** The design draws on research on [short and long-term music interests](https://research.atspotify.com/2022/2/modeling-users-according-to-their-slow-and-fast-moving-interests) and [repeated exposure in recommendation](https://arxiv.org/abs/2405.11764). The weights and pause lengths are MIXER settings chosen for this release. The 230-song test exercises five rounds of skips against a fixed catalog. It checks repetition and eligibility. Listening tests are still needed to measure musical fit.
+**Classic regression checks.** The design draws on research on [short and long-term music interests](https://research.atspotify.com/2022/2/modeling-users-according-to-their-slow-and-fast-moving-interests) and [repeated exposure in recommendation](https://arxiv.org/abs/2405.11764). The weights and pause lengths are MIXER settings chosen for this release. The 230-song test exercises twenty rounds of skips against a fixed catalog. It checks repetition and eligibility. Listening tests are still needed to measure musical fit.
+
+**Classic trials.** [Results and reproduction steps](dev/eval/classic-context.md) cover short-seed song retrieval, repeated suggestions and missing evidence. Manually added songs count as picks. A skip remains neutral. After the pause, a recently shown track gradually regains priority over 20 rounds and stays eligible if alternatives run out.
+
+**Spotify deployment.** The public Client ID belongs in the `spotify-client-id` meta tag in `index.html`. For a fork, register the exact site directory URL, including its trailing slash, in the Spotify dashboard. MIXER uses [authorization code with PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow). Never publish a client secret or access token. Spotify controls which accounts can use the app. Check the dashboard’s User Management settings if authorization succeeds but the API denies access.
 
 **Browser checks.** With Playwright and Chromium installed, run `node dev/tests/browser/regressions.js`. It uses isolated browser profiles, mocks the network and covers two-tab races, recovery, Spotify requests, mobile controls and search. Run `node dev/tests/browser/exclusion.js` separately with a local server and live catalog access. An unavailable provider is reported separately from a failed assertion.
 
@@ -111,7 +115,7 @@ The site is plain HTML and JavaScript, published by GitHub Pages from `main`. No
 - **ONNX Runtime Web**, **Meyda** and **franc**: MIT. Their licenses are in `vendor/`.
 - **Deezer, Apple Music, MusicBrainz, ListenBrainz, Wikidata, Discogs, ReccoBeats and LRCLIB** are asked about songs as you use the app.
 - **Last.fm** (optional, your own free key): similar artists, similar songs and artist tags, under Last.fm's API terms (non-commercial, credited with a link).
-- **Spotify** (optional, your own app's Client ID): under Spotify's Developer Terms.
+- **Spotify** is optional and subject to Spotify’s Developer Terms.
 - Keys and sign-ins stay in your browser and are never included in backups.
 
 </details>

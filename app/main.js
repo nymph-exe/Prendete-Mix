@@ -211,52 +211,81 @@ function vSettings(v) {
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Start over" }), sm, btn("Erase everything in this browser", "danger", eraseAll, { ic: "trash" })));
   m.append(h("p", { class: "small", style: "margin-top:20px" }, "Songs and samples from Deezer and Apple Music" + (Spotify.ready() ? ", song matching from Spotify" : "") + ". Music data from MusicBrainz, ListenBrainz, Discogs, Wikidata, ReccoBeats and LRCLIB", S.meta.keys.lastfm ? h("span", {}, ", and ", h("a", { class: "lnk", href: "https://www.last.fm", target: "_blank", rel: "noopener noreferrer", text: "Last.fm" })) : null, "."));
 }
-/* Spotify: optional, with the user's own developer app. Only the Client ID (public by design) and the sign-in are kept, in this browser */
-function spotifyCard(back) {
-  const sp = S.meta.keys.spotify || null, on = Spotify.ready(), uri = Spotify.redirectUri(), editing = !on && (!sp || S.ui.keyEdit === "spotify");
-  const idIn = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: sp ? "Client ID saved · paste a new one to replace it" : "Paste your Client ID", "aria-label": "Spotify Client ID" });
-  const stat = h("p", { class: "small", "aria-live": "polite", text: S.ui.spBusy ? "Finishing the Spotify sign-in…" : on ? `Connected${sp.name ? " as " + sp.name : ""}.` : "" });
-  /* one button saves the Client ID (a new one, or the one already saved) and goes to Spotify's sign-in */
-  const connect = async () => { const v = idIn.value.trim().toLowerCase() || (sp && sp.id) || "";
-    if (!/^[0-9a-f]{32}$/.test(v)) return (stat.textContent = "A Client ID is 32 letters and numbers, from your app's page in the Spotify dashboard. Use the Client ID, not the Client secret.");
-    if (!sp || sp.id !== v) { try { await saveMeta([], m => { m.keys.spotify = { id: v }; }); }
-      catch { stat.textContent = "Couldn’t save the client ID. Try again."; return; }
-      Spotify.configure({ id: v, tok: null }); }
-    stat.textContent = "Opening Spotify…"; try { await Spotify.connect(back || "#/settings"); } catch (e) { stat.textContent = e.message; } };
-  const remove = () => forgetConnection("spotify", sp.id);
-  const copy = btn("Copy", "ghost sm", async () => { try { await navigator.clipboard.writeText(uri); toast("Copied."); } catch { toast("Couldn't copy. Select the address and copy it."); } });
-  /* once set up, the rest sits in one "⋯" */
-  const menu = sp && !back ? moreBtn("Spotify options", "Spotify", [on ? ["Disconnect", () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }, { ic: "x", hint: "Signs out; the Client ID stays" }] : null,
-    !on && !editing ? ["Use another Client ID", () => { S.ui.keyEdit = "spotify"; render(); }, { ic: "edit" }] : null, ["Remove Spotify", remove, { ic: "trash", danger: true, hint: "Forgets the Client ID and the sign-in" }]]) : null;
-  const card = h("div", { class: "card" }, h("div", { class: "hrow" }, h("h2", { class: "sec", text: "Spotify" }), on ? h("span", { class: "tag", text: "Connected" }) : null, menu));
-  if (editing) card.append(h("p", { class: "lede", text: "Connect with your Spotify app’s Client ID." }),
-    h("ol", { class: "small steps" },
-      h("li", {}, "Create an app in the ", h("a", { class: "lnk", href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", text: "Spotify developer dashboard ↗" }), " and tick Web API."),
-      h("li", {}, "Add this Redirect URI exactly:", h("span", { class: "urirow" }, h("code", { class: "uri", text: uri }), copy)),
-      h("li", { text: "Paste the app's Client ID here (not the Client secret) and connect." })),
-    h("div", { class: "inl" }, idIn, btn("Connect", "sm", connect)));
-  else if (!on && !S.ui.spBusy) card.append(h("div", { class: "btns" }, btn("Connect Spotify", "", connect)));
+/* The site supplies the public app ID. Keep existing sessions bound to their
+   issuing app. Never ask a listener to configure a developer application. */
+function spotifySiteId() {
+  const id = document.querySelector('meta[name="spotify-client-id"]')?.content.trim().toLowerCase();
+  return /^[a-f0-9]{32}$/.test(id || "") ? id : null;
+}
+function spotifyCard(back, pl) {
+  const sp = S.meta.keys.spotify, on = Spotify.ready();
+  const stat = h("p", { class: "small", role: "status", text: S.ui.spBusy ? "Signing in…" : on ? (sp?.name || "Connected") : "" });
+  const card = h("div", { class: "card" }, h("h2", { class: "sec", text: "Spotify" }));
+  const login = async () => {
+    if (S.ui.spBusy) return;
+    const id = spotifySiteId() || sp?.id;
+    if (!id) { stat.textContent = "Spotify sign-in isn’t available on this site yet."; return; }
+    S.ui.spBusy = true; stat.textContent = "Opening Spotify…";
+    try {
+      if (sp?.id !== id) {
+        await saveMeta([], m => { m.keys.spotify = { id }; });
+        spotifySetup();
+      }
+      // Only resume a save selected by the visitor, never a Settings login.
+      await Spotify.connect(back || "#/settings", pl ? spotifyIntent(pl) : null);
+      // The browser Back button can restore this exact document from memory.
+      window.addEventListener("pageshow", () => { S.ui.spBusy = false; stat.textContent = ""; }, { once: true });
+    } catch (e) { S.ui.spBusy = false; stat.textContent = e.message || "Couldn’t open Spotify."; }
+  };
+  const logout = () => { Spotify.disconnect(); spotifySetup(); render(); };
+  if (!S.ui.spBusy) card.append(h("div", { class: "btns" }, on ? btn("Disconnect", "ghost sm", logout) : btn("Log in with Spotify", "", login)));
   card.append(stat);
   return card;
 }
 function spotifySetup() {
-  const sp = S.meta.keys.spotify || null;
-  Spotify.configure({ id: sp && sp.id, tok: sp && sp.tok || null, save: tok => { const cur = S.meta.keys.spotify; if (!cur) return; const nx = Object.assign({}, cur, { tok }); if (!tok) delete nx.tok, delete nx.name;
-    S.meta.keys = Object.assign({}, S.meta.keys, { spotify: nx }); saveMeta().catch(() => toast("Spotify sign-in changes could not be saved. Please retry.")); },
-    fresh: async () => { const r = await DB.get("kv", "meta"); return (r.found && r.value && r.value.keys && r.value.keys.spotify && r.value.keys.spotify.tok) || null; } });
+  const sp = S.meta.keys.spotify;
+  const id = (sp?.tok && sp.id) || spotifySiteId() || sp?.id || null;
+  Spotify.configure({ id, tok: sp?.id === id ? sp.tok || null : null, save: tok => {
+    const cur = S.meta.keys.spotify;
+    if (!cur || cur.id !== id) return;
+    const nx = { ...cur, tok };
+    if (!tok) { delete nx.tok; delete nx.name; if (!nx.account) delete nx.pls; }
+    S.meta.keys = { ...S.meta.keys, spotify: nx };
+    saveMeta().catch(() => toast("Spotify sign-in changes could not be saved. Please retry."));
+  }, fresh: async () => {
+    const r = (await DB.get("kv", "meta")).value?.keys?.spotify;
+    return r?.id === id && r.account === S.meta.keys.spotify?.account ? r.tok : null;
+  } });
 }
-/* back from Spotify's sign-in page. The address is cleaned right away (before the first wait), so the app opens at once; the
-   sign-in finishes in the background and Settings updates when it's done. Nothing here may hold up the app starting */
 async function spotifyReturn() {
   if (!/[?&](code|error)=/.test(location.search)) return;
-  S.ui.spBusy = true; let r = null; try { r = await Spotify.finish(); } catch (e) { r = { error: e.message || "The Spotify sign-in didn't finish. Try again." }; } finally { S.ui.spBusy = false; }
-  const redraw = () => { if (S.route && S.route.v === "settings" && !typing()) render(); };
-  if (!r) return redraw();
-  if (r.error) { redraw(); return toast(r.error === "invalid_client" ? "Spotify didn't recognise the Client ID." : /redirect/i.test(r.error) ? "Spotify needs the Redirect URI from Settings added to your app exactly." : r.error, 7000); }
-  toast("Spotify connected."); redraw();
-  /* the account name, only for showing who's connected */
-  try { const me = await Spotify.me(); if (S.meta.keys.spotify) { S.meta.keys.spotify.name = me.display_name || me.id; await saveMeta(); redraw(); } }
-  catch (e) { if (e.status === 403) toast("Spotify connected, but it refused your account: in development mode, add your Spotify email under User Management in the app's dashboard.", 9000); }
+  S.ui.spBusy = true;
+  let intent = null;
+  try {
+    const r = await Spotify.finish({ checkAccount: true });
+    if (!r) return;
+    if (r.error) return toast(r.error, 7000);
+    const account = r.profile.account_id || r.profile.id;
+    await saveMeta([], m => {
+      const sp = m.keys.spotify;
+      if (!sp || sp.id !== r.id || sp.tok) throw new Error("Account changed.");
+      if (sp.account !== account) delete sp.pls;
+      sp.tok = r.tok;
+      sp.account = account;
+      sp.name = r.profile.display_name || r.profile.id || "Connected";
+    });
+    spotifySetup();
+    intent = r.intent;
+  } catch { spotifySetup(); toast("Couldn’t finish Spotify sign-in. Try again.", 7000); }
+  finally {
+    S.ui.spBusy = false;
+    if (S.route?.v === "settings" && !typing()) render();
+  }
+  if (intent) {
+    const pl = S.pls.get(intent.id);
+    if (pl && S.route?.id === intent.id && JSON.stringify(intent) === JSON.stringify(spotifyIntent(pl))) await saveToSpotify(pl);
+    else toast("Check the playlist and save again.");
+  }
 }
 async function saveBackup() {
   const meta = clone(S.meta); delete meta.ai; delete meta.keys; /* keys never go in a backup */

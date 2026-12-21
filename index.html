@@ -6,6 +6,8 @@
 <meta name="theme-color" content="#140A22" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#F4EEFC" media="(prefers-color-scheme: light)">
 <title>MIXER</title>
+<!-- Deployment setting for PKCE. Use the public Spotify Client ID only. -->
+<meta name="spotify-client-id" content="4d40fa527ef2490fa802c63b3840a785">
 <!-- optional relay for catalog look-ups (worker/): its https address here turns it on; empty = off. The page never depends on it -->
 <meta name="mixer-relay" content="https://prendete-mix.nymph-mixer.workers.dev">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
@@ -319,9 +321,6 @@ details.more summary{min-height:52px;display:flex;align-items:center;font-weight
 .namecard{display:grid;grid-template-columns:96px minmax(0,1fr);gap:16px;align-items:center}
 .namecard .pecov{width:96px;aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;border-radius:18px;overflow:hidden}
 .namecard .pecov:focus-visible{outline:2px solid var(--orchid);outline-offset:3px}
-ol.steps{margin:8px 0 12px;padding-left:20px;display:grid;gap:6px}
-.urirow{display:flex;align-items:center;gap:8px;margin-top:6px}
-code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;background:var(--line);overflow-wrap:anywhere;user-select:all}
 .spmine{align-items:center;gap:6px;margin:-4px 0 10px}
 @media (min-width:700px){.row{grid-template-columns:58px minmax(0,1fr) auto}.row.sel{grid-template-columns:20px 58px minmax(0,1fr) auto}.cov{width:58px;height:58px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -479,9 +478,9 @@ body:has(#player[hidden]) .rcard .decide{bottom:calc(4px + var(--pb))}
 <script src="vendor/franc.min.js?v=6.2.0"></script>
 <script src="data/genres.js?v=3.4.0"></script>
 <script src="data/genretree.js?v=1.0.0"></script>
-<script src="app/core.js?v=3.40.0"></script>
+<script src="app/core.js?v=3.42.0"></script>
 <script src="app/themes.js?v=1.1.0"></script>
-<script src="app/spotify.js?v=3.41.0"></script>
+<script src="app/spotify.js?v=3.42.0"></script>
 <script src="app/catalog.js?v=3.40.0"></script>
 <script src="app/artists.js?v=3.8.2"></script>
 <script src="app/reader.js?v=3.19.2"></script>
@@ -491,11 +490,12 @@ body:has(#player[hidden]) .rcard .decide{bottom:calc(4px + var(--pb))}
 <script src="data/scenes.auto.js?v=3.10.0"></script>
 <script src="app/listen.js?v=3.4.2"></script>
 <script src="app/sound.js?v=1.0.3"></script>
-<script src="app/engines.js?v=3.41.0"></script>
+<script src="app/context.js?v=1.0.0"></script>
+<script src="app/engines.js?v=3.42.0"></script>
 <script src="app/ui.js?v=3.40.0"></script>
-<script src="app/views.js?v=3.41.0"></script>
+<script src="app/views.js?v=3.42.0"></script>
 <script src="app/assess.js?v=1.1.0"></script>
 <script src="app/assessui.js?v=1.1.1"></script>
-<script src="app/main.js?v=3.41.0"></script>
+<script src="app/main.js?v=3.42.0"></script>
 </body>
 </html>

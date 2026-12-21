@@ -19,7 +19,10 @@ for (const p of pls) {
 }
 const pool = pls.filter(p => (split === "reverse" ? p.fold >= 10 : p.fold < 10) && p.tracks.length >= 10);
 const targets = pls.filter(p => (split === "dev" ? p.fold >= 10 && p.fold < 13 : split === "reverse" ? p.fold < 10 : p.fold >= 13) && p.tracks.length > 60);
-const policies = ["release", "rotateArtists"];
+// Optional additional comparison. Both arms retain the shipped artist rotation.
+// Recreate unreviewed recommendations with the same core lifecycle as the app.
+const repeat = process.argv[4] === "rotation";
+const policies = repeat ? ["rotateArtists", "exposure"] : ["release", "rotateArtists"];
 const results = [];
 const discount = Array.from({ length: 20 }, (_, i) => 1 / Math.log2(i + 2));
 function trial(neighbors, input, ans, round, history) {
@@ -44,9 +47,20 @@ function trial(neighbors, input, ans, round, history) {
       }
     }
     const rows = [...scores.values()];
+    if (method === "exposure") {
+      const p = past.playlist;
+      Core.clearUndecided(p, { getTrack: id => past.recordings.get(id) });
+      for (const g of rows) if (past.recordings.has(g.t.id)) g.s *= 1 - .65 * Core.recentExposure(p, g.t);
+    }
     const top = method === "release" ? rows.sort((a,b) => b.s-a.s).slice(0,40)
       : Engine.crowdOrder(rows, input.length, round);
     const out = top.slice(0,20).map(g => g.t);
+    if (method === "exposure") {
+      for (const t of out) {
+        past.recordings.set(t.id, t);
+        past.playlist.rels[t.id] = { state: "PENDING", round };
+      }
+    }
     past.push(out.map(t => t.key));
     for (const t of out) if (held.has(t.id)) past.hits.add(t.id);
     const hits = out.map(t => +held.has(t.id));
@@ -63,7 +77,8 @@ for (const p of targets) {
   for (let mask = 0; mask < 4; mask++) {
     const rows = mask ? p.tracks.slice().sort((a,b) => hash(mask+p.id+a.id) - hash(mask+p.id+b.id)) : p.tracks;
     const withheld = new Set(rows.slice(-20));
-    const past = policies.map(() => Object.assign([], {hits:new Set()})), masks = [];
+    const past = policies.map(method => Object.assign([], { hits: new Set() },
+      method === "exposure" ? { playlist: Core.createPlaylist({ name: "Rotation", capacity: 250 }), recordings: new Map() } : {})), masks = [];
     for (let round = 1; round <= 6; round++)
       masks.push(trial(neighbors, p.tracks.filter(t => !withheld.has(t)), [...withheld], round, past));
     trials.push(policies.map((_,i) => [

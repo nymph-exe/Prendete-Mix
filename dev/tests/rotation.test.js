@@ -43,6 +43,14 @@ for (let i = 1; i <= 5; i++) {
   C.clearUndecided(copy, { getTrack: get });
   ok("skip eligibility in round " + i, C.cooling(copy, twin) === (i <= 4));
 }
+const aged = JSON.parse(JSON.stringify(copy));
+const initial = C.recentExposure(aged, twin);
+for (let n = 0; n < 10; n++) C.clearUndecided(aged);
+const halfway = C.recentExposure(aged, twin);
+for (let n = 0; n < 10; n++) C.clearUndecided(aged);
+ok("after eligibility returns the penalty fades across stores, then expires",
+  initial === 1 && halfway > 0 && halfway < initial && C.recentExposure(aged, twin) === 0 && !aged.pauses);
+ok("other songs by the same artist are unaffected", !C.recentExposure(copy, song(777,765)));
 C.appendCandidates(copy, [t], {}, get);
 C.clearUndecided(copy, { getTrack: get });
 ok("waiting songs rotate out of Classic without becoming rejections", C.cooling(copy, twin, true) && !C.cooling(copy, twin) && !C.counts(copy).rejected);
@@ -58,7 +66,7 @@ Cat.LB.lookup = Cat.LB.tags = async () => new Map();
 const ctx = { latest: () => pl, getTrack: get, saveTracks: async () => {}, never: [], stopped: () => false };
 (async () => {
   const seen = new Set();
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 20; i++) {
     C.clearUndecided(pl, { getTrack: get });
     Math.random = () => 0.41;
     await E.Classic.generate(ctx, { target: 10, onBatch: async list => {
@@ -69,10 +77,12 @@ const ctx = { latest: () => pl, getTrack: get, saveTracks: async () => {}, never
     } });
     const ids = C.idsIn(pl, "PENDING");
     ids.forEach(id => seen.add(id));
-    ok("230 manual picks and fixed randomness, ten fresh tracks in round " + (i + 1), ids.length === 10 && seen.size === 10 * (i + 1));
+    if (i < 5) ok("230 manual picks and fixed randomness, ten fresh tracks in round " + (i + 1), ids.length === 10 && seen.size === 10 * (i + 1));
+    else if (ids.length !== 10) throw Error("Incomplete round " + (i+1));
     C.skip(pl, ids, get);
   }
-  ok("no negative feedback after skipping five rounds", !C.counts(pl).rejected && pl.order.length === 230);
+  ok("at least 180 distinct tracks in 200 recommendations against a fixed catalog", seen.size >= 180);
+  ok("no negative feedback after skipping twenty rounds", !C.counts(pl).rejected && pl.order.length === 230);
   // The first 30 hits are on the playlist. The next is a recently skipped alternate listing.
   const skipped = get([...seen].at(-1));
   const fresh = song(456789, 99011);
@@ -91,5 +101,24 @@ const ctx = { latest: () => pl, getTrack: get, saveTracks: async () => {}, never
   } });
   ok("the full playlist and paused songs are filtered before lookup limits", queries.length === 1 && queries[0] === fresh.t);
   ok("the search phrase is never presented as another playlist's name", reasons.some(s => /1 public playlist/.test(s)) && reasons.every(s => !s?.includes(pl.name)));
+  const appleCalls = [], offered = [];
+  Cat.Deezer.playlists = Cat.Deezer.top = async () => [];
+  const targets = Array.from({ length: 8 }, (_, i) => song(891000 + i, 99010 + i));
+  Cat.SongTable.of = async () => ({ similar: targets.map(({ t, a }) => ({ t, a, score: 1 })) });
+  Cat.Deezer.find = async title => title === targets[0].t ? { ...targets[0], t: title + " (Live)" } : null;
+  Cat.ITunes.find = async (title, artist) => {
+    appleCalls.push(title);
+    const src = targets.find(t => t.t === title);
+    return { ...src, id: "it:" + src.dz, it: src.dz, dz: null, a: appleCalls.length === 2 ? "Different artist" : artist };
+  };
+  C.clearUndecided(pl, { getTrack: get });
+  await E.Classic.generate(ctx, { target: 10, onBatch: async list => {
+    const ids = list.map(x => x.t.id);
+    offered.push(...ids);
+    return { added: ids.length, addedIds: ids };
+  } });
+  ok("Apple lookup budget is bounded even on a page of Deezer misses", appleCalls.length === 4);
+  ok("wrong Deezer version recovers via Apple, wrong Apple lead stays out",
+    offered.includes("it:891000") && !offered.includes("it:891001") && !offered.includes("dz:891000"));
   console.log(pass + " passed, 0 failed");
 })().catch(e => { console.error("FAIL", e); process.exitCode = 1; });

@@ -946,19 +946,19 @@ async function fillFlow(id) {
   if (n2 > 0) startJob(id, "fill", n2 < open ? { n: n2 } : undefined);
 }
 // Only unresolved recordings need a decision. Keep manual overrides out of the match cache.
-function pickSpotifyTrack(track, choose) {
+function pickSpotifyTrack(track, choose, suggestions) {
   let request = 0;
   sheet({ title: "Find on Spotify", cls: "addsongs spmatch", onClose: () => request++, build: close => {
     const q = h("input", { type: "search", autofocus: true, autocomplete: "off", "aria-label": "Song, artist or Spotify link",
       placeholder: "Song, artist or Spotify link", value: [track.t, Core.firstArtist(track.a)].join(" ") });
     const results = h("div", { class: "songresults" }), msg = h("p", { class: "small", role: "status" });
-    const search = async () => {
+    const search = async initial => {
       const n = ++request, query = q.value.trim();
       results.replaceChildren();
       if (!query) { msg.textContent = "Enter a song or Spotify link."; return; }
       msg.textContent = "Searching…";
       try {
-        const rows = await Spotify.findTracks(query);
+        const rows = Array.isArray(initial) ? initial : await Spotify.findTracks(query);
         if (n !== request) return;
         msg.textContent = rows.length ? "" : "No playable matches. Try a different title or link.";
         for (const x of rows) {
@@ -978,11 +978,11 @@ function pickSpotifyTrack(track, choose) {
     };
     q.oninput = () => { request++; results.replaceChildren(); msg.textContent = ""; };
     q.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); search(); } };
-    search();
+    search(suggestions);
     return [h("div", { class: "inl" }, q, btn("Search", "sm", search)), msg, results];
   } });
 }
-function reviewSpotify(missing, matched, failures, updating) {
+function reviewSpotify(missing, matched, failures, updating, suggestions) {
   const choices = new Map(), total = matched + missing.length;
   return new Promise(resolve => sheet({ title: "Review matches", cls: "spmatch", onClose: resolve, build: close => {
     const status = h("p", { class: "lede", role: "status" }), list = h("div", { class: "reviewlist" });
@@ -1002,7 +1002,7 @@ function reviewSpotify(missing, matched, failures, updating) {
       const find = btn("Find", "sm", () => pickSpotifyTrack(t, x => {
         choices.set(t, x); selected.textContent = "✓ " + x.t + " · " + artistsOf(x.a);
         undo.hidden = false; find.textContent = "Change"; update();
-      }), { "aria-label": "Find " + t.t });
+      }, suggestions?.get(t)), { "aria-label": "Find " + t.t });
       list.append(h("div", { class: "res pickrow" }, h("div", { class: "cov" }, coverEl(t)),
         h("div", {}, h("b", { text: t.t }), h("p", { class: "small", text: artistsOf(t.a) }), selected, undo), find));
     }
@@ -1015,34 +1015,38 @@ function reviewSpotify(missing, matched, failures, updating) {
 /* the playlist on the user's Spotify: made once (private), then its songs replaced on each update */
 const spSaved = id => ((S.meta.keys.spotify || {}).pls || {})[id] || null;
 const spotifySaves = new Set(), spotifyReports = new Map();
+function spotifyIntent(pl) {
+  return { id: pl.id, name: pl.name, epoch: pl.epoch, order: pl.order.slice(), destination: spSaved(pl.id) };
+}
 async function saveToSpotify(pl) {
   if (!pl) return;
-  if (!Spotify.ready()) return sheet({ label: "Connect Spotify", cls: "spconnect", build: () => spotifyCard(location.hash) });
   if (!pl.order.length) return addSongsSheet(pl);
+  if (S.ui.spBusy) return toast("Signing in to Spotify…");
+  if (!Spotify.ready()) return sheet({ label: "Connect Spotify", cls: "spconnect", build: () => spotifyCard(location.hash, pl) });
   const list = pl.order.map(getTrack).filter(Boolean);
 
   if (list.length !== pl.order.length) return toast("Song details are missing. Spotify was left unchanged.");
   if (spotifySaves.has(pl.id)) return toast("Already saving this playlist.");
   spotifySaves.add(pl.id);
-  const prev = spSaved(pl.id); spotifyReports.set(pl.id, { busy: true, text: "Finding songs on Spotify…" }); render();
+  const account = S.meta.keys.spotify?.account, prev = spSaved(pl.id); spotifyReports.set(pl.id, { busy: true, text: "Finding songs on Spotify…" }); render();
   try {
     const r = await Spotify.savePlaylist({ name: pl.name, description: "Made with MIXER", tracks: list, id: prev,
-      review: (missing, n, failures) => reviewSpotify(missing, n, failures, !!prev),
+      review: (missing, n, failures, suggestions) => reviewSpotify(missing, n, failures, !!prev, suggestions),
       current: async () => {
         const stored = await DB.get("kv", "pl:" + pl.id);
-        return stored.value?.epoch === pl.epoch && JSON.stringify(stored.value.order) === JSON.stringify(pl.order) && spSaved(pl.id) === prev;
+        return Spotify.ready() && S.meta.keys.spotify?.account === account && stored.value?.epoch === pl.epoch && JSON.stringify(stored.value.order) === JSON.stringify(pl.order) && spSaved(pl.id) === prev;
       }
     }, msg => { const e = spotifyReports.get(pl.id); if (e) { e.text = msg; const n = S.route.id === pl.id && $(".sp-progress"); if (n) n.textContent = msg; } });
     saveTracks(list.filter(t => t.spid));
-    const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: r.id }) }) }); await saveMeta().catch(() => toast("Saved on Spotify. The link could not be stored here.")); }
+    const sp = S.meta.keys.spotify; if (sp && sp.account === account) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: r.id }) }) }); await saveMeta().catch(() => toast("Saved on Spotify. The link could not be stored here.")); }
     const miss = r.missing.length ? ` ${plural(r.missing.length, "song")} could not be verified on Spotify: ${r.missing.slice(0, 5).map(t => `“${t.t}”`).join(", ")}${r.missing.length > 5 ? "…" : ""}.` : "";
     spotifyReports.set(pl.id, { text: `${prev && r.id === prev ? "Updated" : "Saved"} on Spotify with ${plural(r.added, "song")}.${miss}`, action: h("a", { class: "lnk", href: r.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) });
   } catch (e) {
     if (e.code === "CANCELLED") { spotifyReports.delete(pl.id); render(); return; }
     /* it stopped after making or changing the playlist: remember which one, so trying again updates it instead of making another */
-    if (e.pid) { const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: e.pid }) }) }); await saveMeta().catch(() => toast("Couldn’t store the Spotify playlist link.")); }
+    if (e.pid) { const sp = S.meta.keys.spotify; if (sp && sp.account === account) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: e.pid }) }) }); await saveMeta().catch(() => toast("Couldn’t store the Spotify playlist link.")); }
       spotifyReports.set(pl.id, { err: true, text: `Spotify stopped answering after ${plural(e.added, "song")} of ${e.total}, so the playlist there is incomplete. Tap Update on Spotify to finish it.`, action: h("a", { class: "lnk", href: e.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) }); render(); return; }
-    spotifyReports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" || e.status === 401 ? "Reconnect Spotify in Settings." : e.status === 403 ? "Spotify denied access. Check your app permissions and playlist ownership." : (e.message || "Couldn't save to Spotify.") }); }
+    spotifyReports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" || e.status === 401 ? "Reconnect Spotify in Settings." : e.status === 403 ? "Spotify denied access to this playlist. Check which account is signed in." : (e.message || "Couldn't save to Spotify.") }); }
   finally { spotifySaves.delete(pl.id); }
   render();
 }

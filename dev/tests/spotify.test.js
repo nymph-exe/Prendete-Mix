@@ -20,12 +20,12 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   if (auth === "Bearer AT1" && u.pathname === "/v1/me" && refuse429) return reply(401, { error: { status: 401, message: "The access token expired" } });
   if (u.pathname === "/v1/me") return reply(200, { id: "tester", display_name: "Tester" });
   if (u.pathname === "/v1/search") { const q = u.searchParams.get("q");
-    if (q === "isrc:USUM71900764") return reply(200, { tracks: { items: [T("7rings00000000000000000", "7 rings", "Ariana Grande", "USUM71900764", true)] } });
-    if (/Mayores/.test(q)) return reply(200, { tracks: { items: [T("may0000000000000000000a", "Mayores (Remix)", "Becky G", "X1", true, 240000), T("may0000000000000000000b", "Mayores", "Becky G; Bad Bunny", "USSD11700287", true, 202000)] } });
+    if (q === "isrc:USUM71900764") return reply(200, { tracks: { items: [T("7rings0000000000000000", "7 rings", "Ariana Grande", "USUM71900764", true)] } });
+    if (/Mayores/.test(q)) return reply(200, { tracks: { items: [T("may000000000000000000a", "Mayores (Remix)", "Becky G", "X1", true, 240000), T("may000000000000000000b", "Mayores", "Becky G; Bad Bunny", "USSD11700287", true, 202000)] } });
     if (/Nowhere/.test(q)) return reply(200, { tracks: { items: [] } });
     if (u.searchParams.get("type") === "artist") return reply(200, { artists: { items: [{ name: "Young Miko", genres: ["trap latino", "reggaeton"] }] } });
     if (q === "slow 429" && refuse429-- > 0) return reply(429, {}, { "Retry-After": "0" });
-    return reply(200, { tracks: { items: [T("only000000000000000000x", "Only On Spotify", "Someone", "QZ0000000001", false)] } }); }
+    return reply(200, { tracks: { items: [T("only00000000000000000x", "Only On Spotify", "Someone", "QZ0000000001", false)] } }); }
   if (u.pathname === "/v1/tracks/rb0000000000000000000z") return reply(200, T("rb0000000000000000000z", "Linked", "Ana", "RB1", false));
   if (u.pathname === "/v1/me/playlists" && o.method === "POST") return reply(201, { id: "PL1", external_urls: { spotify: "https://open.spotify.com/playlist/PL1" } });
   if (/\/v1\/playlists\/PL1\/items/.test(u.pathname)) return reply(201, { snapshot_id: "s" });
@@ -49,11 +49,11 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   ok("cancelling on Spotify says so", (await SP.finish()).error === "Spotify sign-in was cancelled.");
   const me = await SP.me(); ok("an expired token is renewed once and the request repeated", me.display_name === "Tester" && saved.at === "AT2", saved);
   const t7 = { id: "dz:1", t: "7 rings", a: "Ariana Grande", isrc: "USUM71900764", exp: "" };
-  await SP.match(t7); ok("a song with an ISRC is matched by it", t7.spid === "7rings00000000000000000" && t7.spl === "https://open.spotify.com/track/7rings00000000000000000" && t7.exp === "explicit" && t7.spx === 1, t7);
+  await SP.match(t7); ok("a song with an ISRC is matched by it", t7.spid === "7rings0000000000000000" && t7.spl === "https://open.spotify.com/track/7rings0000000000000000" && t7.exp === "explicit" && t7.spx === 1, t7);
   const may = { id: "dz:2", t: "Mayores", a: "Becky G; Bad Bunny", dur: 203 };
-  await SP.match(may); ok("without an ISRC: same title and artist and length, not the remix", may.spid === "may0000000000000000000b" && may.isrc === "USSD11700287", may);
+  await SP.match(may); ok("without an ISRC: same title and artist and length, not the remix", may.spid === "may000000000000000000b" && may.isrc === "USSD11700287", may);
   const n = calls.length; const may2 = { id: "dz:2", t: "Mayores", a: "Becky G" }; await SP.match(may2);
-  ok("a match is remembered (no second request)", calls.length === n && may2.spid === "may0000000000000000000b");
+  ok("a match is remembered (no second request)", calls.length === n && may2.spid === "may000000000000000000b");
   const none = { id: "dz:3", t: "Nowhere Song", a: "Nobody" }; await SP.match(none); const n2 = calls.length; await SP.match({ id: "dz:3", t: "Nowhere Song", a: "Nobody" });
   ok("a song Spotify lacks is remembered as missing", !none.spid && calls.length === n2);
   const rb = { id: "dz:4", t: "Linked", a: "Ana", f: { sp: "https://open.spotify.com/track/rb0000000000000000000z" } }; await SP.match(rb);
@@ -62,21 +62,21 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   /* exact matching: a similar title, another version, the other explicit/clean edit or a different length is not the same recording */
   const only = items => ({ tracks: { items } });
   globalThis.__hook = (u, o) => { if (u.pathname !== "/v1/search") return null; const q = u.searchParams.get("q") || "";
-    if (/track:Stay artist/.test(q)) return reply(200, only([T("stay000000000000000000a", "Stay With Me", "Rihanna", "S1", false)]));
-    if (/track:34\+35/.test(q)) return reply(200, only([T("ari0000000000000000000r", "34+35 (Remix)", "Ariana Grande", "R1", true, 200000)]));
-    if (/track:Kept/.test(q)) return reply(200, only([T("kept000000000000000000c", "Kept", "Edit Band", "K1", false, 200000)]));
-    if (/track:Long/.test(q)) return reply(200, only([T("long000000000000000000l", "Long", "Len", "L1", false, 260000)]));
-    if (/track:夜に駆ける/.test(q)) return reply(200, only([T("yoru000000000000000000j", "夜に駆ける", "YOASOBI", "J1", false, 261000)]));
+    if (/track:Stay artist/.test(q)) return reply(200, only([T("stay00000000000000000a", "Stay With Me", "Rihanna", "S1", false)]));
+    if (/track:34\+35/.test(q)) return reply(200, only([T("ari000000000000000000r", "34+35 (Remix)", "Ariana Grande", "R1", true, 200000)]));
+    if (/track:Kept/.test(q)) return reply(200, only([T("kept00000000000000000c", "Kept", "Edit Band", "K1", false, 200000)]));
+    if (/track:Long/.test(q)) return reply(200, only([T("long00000000000000000l", "Long", "Len", "L1", false, 260000)]));
+    if (/track:夜に駆ける/.test(q)) return reply(200, only([T("yoru00000000000000000j", "夜に駆ける", "YOASOBI", "J1", false, 261000)]));
     if (/track:Flaky/.test(q)) return reply(500, { error: { message: "busy" } });
     return null; };
   const stay = { id: "dz:40", t: "Stay", a: "Rihanna" }; await SP.match(stay); ok("'Stay' is not matched to 'Stay With Me'", !stay.spid, stay);
   const ari = { id: "dz:41", t: "34+35", a: "Ariana Grande", dur: 173 }; await SP.match(ari); ok("an original is not matched to its remix", !ari.spid, ari);
   const kept = { id: "dz:42", t: "Kept", a: "Edit Band", exp: "explicit", dur: 200 }; await SP.match(kept); ok("an explicit song is not matched to a non-explicit one", !kept.spid, kept);
   const lng = { id: "dz:43", t: "Long", a: "Len", dur: 200 }; await SP.match(lng); ok("a cut a minute longer is not the same recording", !lng.spid, lng);
-  const jp = { id: "dz:44", t: "夜に駆ける", a: "YOASOBI", dur: 261 }; await SP.match(jp); ok("a Japanese title matches exactly", jp.spid === "yoru000000000000000000j", jp);
+  const jp = { id: "dz:44", t: "夜に駆ける", a: "YOASOBI", dur: 261 }; await SP.match(jp); ok("a Japanese title matches exactly", jp.spid === "yoru00000000000000000j", jp);
   const fl = { id: "dz:45", t: "Flaky", a: "Net" }; await SP.match(fl); const nf = calls.length; await SP.match({ id: "dz:45", t: "Flaky", a: "Net" });
   ok("a failed search isn't remembered as 'not on Spotify'", !fl.spid && calls.length > nf);
-  const old = { id: "dz:46", t: "Stay", a: "Rihanna", spid: "stay000000000000000000a" }; await SP.match(old);
+  const old = { id: "dz:46", t: "Stay", a: "Rihanna", spid: "stay00000000000000000a" }; await SP.match(old);
   ok("a link from the older, looser matching is checked again and dropped when it isn't the same recording", !old.spid, old);
   globalThis.__hook = null;
   ok("artist genres by exact name", JSON.stringify(await SP.artistGenres("Young Miko")) === JSON.stringify(["trap latino", "reggaeton"]));
@@ -195,13 +195,13 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   ok("one song from Deezer, Apple Music and Spotify is one result", sr.tracks.filter(x => /mayores/i.test(x.t)).length === 1, sr.tracks.map(x => x.id));
   ok("its details are merged", m0 && m0.exp === "explicit" && m0.it === 20 && m0.am === "https://music.apple.com/x" && m0.prev, m0);
   ok("a song only Apple Music has is added", sr.tracks.some(x => x.id === "it:21"));
-  ok("a song only Spotify found is brought in from Deezer by its ISRC", sr.tracks.some(x => x.id === "dz:30" && x.spid === "only000000000000000000x"));
+  ok("a song only Spotify found is brought in from Deezer by its ISRC", sr.tracks.some(x => x.id === "dz:30" && x.spid === "only00000000000000000x"));
   ok("the answer says which catalogs replied", sr.from.deezer && sr.from.apple && sr.from.spotify);
   /* resolving a named song: the Spotify link goes to the same recording Deezer found (here the explicit one), never to its clean edit */
-  globalThis.__hook = (u, o) => (u.pathname === "/v1/search" && /Edits Song/.test(u.searchParams.get("q") || "") ? reply(200, { tracks: { items: [T("cln0000000000000000000c", "Edits Song", "Edit Artist", "QZCLEAN00001", false), T("exp0000000000000000000e", "Edits Song", "Edit Artist", "QZEXPL000001", true)] } }) : null);
+  globalThis.__hook = (u, o) => (u.pathname === "/v1/search" && /Edits Song/.test(u.searchParams.get("q") || "") ? reply(200, { tracks: { items: [T("cln000000000000000000c", "Edits Song", "Edit Artist", "QZCLEAN00001", false), T("exp000000000000000000e", "Edits Song", "Edit Artist", "QZEXPL000001", true)] } }) : null);
   const realFind = C.Deezer.find; C.Deezer.find = async () => ({ id: "dz:4040", dz: 4040, t: "Edits Song", a: "Edit Artist", aid: [4], exp: "explicit", dur: 200, full: true });
   const rv = await C.resolve("Edits Song", "Edit Artist");
-  ok("a resolved song gets the Spotify link of the same recording (explicit), not its clean edit", rv && rv.spid === "exp0000000000000000000e", rv && rv.spid);
+  ok("a resolved song gets the Spotify link of the same recording (explicit), not its clean edit", rv && rv.spid === "exp000000000000000000e", rv && rv.spid);
   C.Deezer.find = realFind; globalThis.__hook = null;
   C.Deezer.search = async () => { throw new Error("down"); }; C.ITunes.search = async () => { throw new Error("down"); }; SP.disconnect();
   let e = null; try { await C.searchAll("x"); } catch (x) { e = x; } ok("with every catalog down it says offline", e && e.code === "OFFLINE");

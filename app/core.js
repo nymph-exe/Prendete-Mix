@@ -266,6 +266,9 @@ function confirmKeep(pl, id) { const r = pl.rels[id]; if (r && r.state === S.A &
 /* Temporary, playlist-scoped rotation. Only compact keys and expiry rounds survive a reload.
    No relation, rejection, user history event, preference or artist penalty is created by a skip. */
 const SKIP_ROUNDS = 4;
+// Once a pause ends, ease a recording back into contention over twenty rounds.
+// A sparse catalog can still return it. This is never taste evidence.
+const FADE = 20;
 function rotationKeys(t) {
   const keys = [];
   if (t.id) keys.push("id|" + t.id);
@@ -283,8 +286,17 @@ function cooling(pl, t, includeWaiting = false) {
   const round = pl.round || 0;
   return rotationKeys(t).some(k => (pl.pauses?.[k] >= round) || (includeWaiting && pl.offers?.[k] >= round));
 }
+function recentExposure(pl, t) {
+  if (!t || !(pl.pauses || pl.offers)) return 0;
+  const round = pl.round || 0;
+  const fade = n => Number.isInteger(n) && n < round ? Math.max(0, 1 - (round - n - 1) / FADE) : 0;
+  let level = 0;
+  for (const key of rotationKeys(t))
+    level = Math.max(level, fade(pl.pauses?.[key]), .65 * fade(pl.offers?.[key]));
+  return level;
+}
 function rotate(pl, name, tracks, rounds) {
-  const round = pl.round || 0, entries = new Map(Object.entries(pl[name] || {}).filter(([, n]) => Number.isInteger(n) && n >= round && n <= round + SKIP_ROUNDS));
+  const round = pl.round || 0, entries = new Map(Object.entries(pl[name] || {}).filter(([, n]) => Number.isInteger(n) && n >= round - FADE && n <= round + SKIP_ROUNDS));
   for (const t of tracks) for (const k of rotationKeys(t)) {
     entries.delete(k); entries.set(k, round + rounds);
   }
@@ -494,7 +506,7 @@ function evidence(pl, getTrack) {
 }
 
 const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, recordingClash, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, addManual, approve, reject, setRejectReason, undoReject, restore, confirmKeep, SKIP_ROUNDS, cooling, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, addManual, approve, reject, setRejectReason, undoReject, restore, confirmKeep, SKIP_ROUNDS, cooling, recentExposure, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

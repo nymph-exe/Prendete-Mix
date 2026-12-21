@@ -152,7 +152,7 @@ async function run(browser){
       const outcomes=[];
       for(const partial of [false,true]){
         const tracks=[{id:'it:7',a:'Fake artist',t:'Song'}];
-        if(partial)tracks.push({id:'it:8',t:'Known',a:'F',spv:3,spid:'fixture-id',spProof:{sp:'fixture-id',a:'F',t:'Known'}});
+        if(partial)tracks.push({id:'it:8',t:'Known',a:'F',spv:3,spid:'f'.repeat(22),spProof:{sp:'f'.repeat(22),a:'F',t:'Known'}});
         try{const res=await Spotify.savePlaylist({name:'Demo',id:'fixture',tracks});outcomes.push({added:res.added,missing:res.missing.length});}catch(e){outcomes.push({error:e.message});}
       }
       return {lookups,writes,outcomes};
@@ -331,8 +331,10 @@ async function run(browser){
     await more.click();
     const ready=await menu('Save to Spotify').isEnabled();
     await menu('Save to Spotify').click();
-    await field(p,'Spotify Client ID').waitFor();
-    report('SPOTIFY-SETUP',!ready||!await button(p,'Connect').isEnabled());
+    const login=button(p,'Log in with Spotify');
+    await login.waitFor();
+    report('SPOTIFY-SETUP',!ready||!await login.isEnabled()||await field(p,'Spotify Client ID').count()>0||
+      /developer dashboard|redirect uri|client id/i.test(await p.locator('.spconnect').innerText()));
     await button(p,'Close').click();
     await p.evaluate(id=>{
       const pl=S.pls.get(id);
@@ -363,6 +365,55 @@ async function run(browser){
     report('QUIET-REVIEW',/Service details|Detailed background work|Skip pauses|Random fill|Recalibrate replaces/.test(quiet),quiet);
     await more.click();await menu('Last run').click();
     report('RUN-DETAILS',!(await p.getByRole('dialog').innerText()).includes('Detailed background work'));
+  });
+
+  await examine(browser,'Spotify login and return',async p=>{
+    const id=await seed(p,1,1,10);
+    const writes=[],loginId=await p.locator('meta[name="spotify-client-id"]').getAttribute('content');
+    if(!/^[a-f0-9]{32}$/.test(loginId))throw Error("Missing site client ID");
+    await go(p,'#/p/'+id+'/playlist','.addpick');
+    let auth,token,access=403,changed=false;
+    await p.route('https://accounts.spotify.com/authorize?**',async r=>{
+      auth=new URL(r.request().url()).searchParams;
+      const back=origin+'?code=demo&state='+encodeURIComponent(auth.get('state'));
+      // Navigate in a separate request so the test origin stays intercepted.
+      await r.fulfill({contentType:'text/html',body:'<script>location.replace('+JSON.stringify(back)+')</script>'});
+    });
+    await p.route('https://accounts.spotify.com/api/token',async r=>{
+      token=new URLSearchParams(r.request().postData());
+      await r.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{access_token:'test',refresh_token:'test',expires_in:3600}});
+    });
+    await p.route('https://api.spotify.com/**',async r=>{
+      const req=r.request(),path=new URL(req.url()).pathname;
+      const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,content-type','Access-Control-Allow-Methods':'GET,POST,PUT,OPTIONS'};
+      if(req.method()==='OPTIONS')return r.fulfill({headers,status:204});
+      if(path==='/v1/me'){
+        if(changed)await p.evaluate(id=>{S.pls.get(id).order=[];},id);
+        return r.fulfill({headers,status:access,json:{id:'demo',display_name:'Tester'}});
+      }
+      if(path==='/v1/search')return r.fulfill({headers,json:{tracks:{items:[{id:'c'.repeat(22),name:'Track 1',artists:[{name:'Artist 1'}],explicit:true,duration_ms:202000}]}}});
+      writes.push([req.method(),path,req.postDataJSON()]);
+      await r.fulfill({headers,json:{id:'saved'}});
+    });
+    const login=async()=>{
+      await button(p,'More for this playlist').click();
+      await p.getByRole('menuitem',{name:'Save to Spotify'}).click();
+      await button(p,'Log in with Spotify').click();
+      await p.waitForFunction(()=>typeof S!=='undefined'&&S.route&&!S.ui.spBusy&&location.hash.endsWith('/playlist'));
+    };
+    await login();
+    report('SPOTIFY-ACCESS-DENIED',writes.length!==0||await p.evaluate(()=>Spotify.ready()||!!S.meta.keys.spotify?.tok));
+    access=200;changed=true;await login();
+    report('SPOTIFY-STALE-RETURN',writes.length!==0||!await p.evaluate(()=>Spotify.ready()));
+    await p.evaluate(()=>Spotify.disconnect());
+    await p.waitForFunction(async()=>!(await DB.get("kv","meta")).value.keys.spotify.tok);
+    await p.reload();await p.locator('.addpick').first().waitFor();
+    changed=false;await login();
+    await p.waitForFunction(()=>!!S.meta.keys.spotify?.pls&&!spotifySaves.size);
+    report('SPOTIFY-PKCE',auth.get('client_id')!==loginId||auth.get('redirect_uri')!==origin||
+      token.get('client_id')!==loginId||!token.get('code_verifier')||token.has('client_secret')||new URL(p.url()).search!=='');
+    report('SPOTIFY-RESUME',writes.length!==2||writes[0][1]!=='/v1/me/playlists'||writes[0][2].public!==false||
+      writes[1][1]!=='/v1/playlists/saved/items'||writes[1][2].uris.join()!=='spotify:track:'+'c'.repeat(22),writes);
   });
 
   await examine(browser,'unverified Spotify transfer',async p=>{
