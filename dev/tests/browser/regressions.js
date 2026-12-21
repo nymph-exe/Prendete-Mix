@@ -430,7 +430,9 @@ async function run(browser){
           const box=s=>document.querySelector(s).getBoundingClientRect(),a=box('.recal'),b=box('.tool select');
           return {w:innerWidth,y:a.y-b.y,off:a.right-innerWidth,h:a.height,sort:b.width};
         });
-        if(Math.abs(obs.y)>2||obs.off>0||obs.h<44||obs.sort<70)issues.push({mode,...obs});
+        const canSwitch=await button(p,mode==='Cards'?'List':'Cards').isVisible();
+        const canSelect=mode!=='List'||await button(p,'Select songs').isVisible();
+        if(!canSwitch||!canSelect||Math.abs(obs.y)>2||obs.off>0||obs.h<44||obs.sort<70)issues.push({mode,...obs});
       }
     }
     report('RECALIBRATE-NEXT-TO-SORT',issues.length>0,issues);

@@ -402,6 +402,14 @@ body:has(#player[hidden]) .rcard .decide{bottom:calc(4px + var(--pb))}
  .recs .acts .ib svg{width:16px;height:16px}
  .recs .ib.rj::after{content:"Reject"}.recs .ib.sk::after{content:"Skip"}.recs .ib.ap::after{content:"Approve"}
 }
+/* On the narrowest phones show the switch to the other view and keep
+   Select and the full Recalibrate label beside the sort picker. */
+@media(max-width:355px){
+ .review-tools .seg.ico button:nth-child(-n+2)[aria-pressed=true]{display:none}
+ .review-tools .seg.ico button{padding:0 10px}
+ .review-tools .recal{padding-inline:6px}
+ .playlist .review-tools{gap:4px}
+}
 @media(max-width:364px){
  body:has(main.playlist) .top h1{font-size:20px}.tab{font-size:12px}.tabs{grid-template-columns:1fr 1.1fr 1fr 42px}
  .tab:has(.short-tab) span:not(.short-tab){display:none}.tab .short-tab{display:block}
