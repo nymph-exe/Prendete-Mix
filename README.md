@@ -53,12 +53,14 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 <summary><b>Tips</b></summary>
 <br>
 
-- **Add songs:** on the Playlist tab, tap **Add songs** and search by title or artist. Tap a cover to preview, **Add** to keep a song, or **Restore** to bring back a rejected one. You can add several before tapping **Done**.
+- **Add songs:** on the Playlist tab, tap **Add songs** and search by title or artist. Tap a cover to preview, **Add** to keep a song, or **Restore** to bring back a rejected one. Each addition helps guide this playlist’s next round. You can add several before closing the search. Use **Find in playlist** or **Find in rejected** to filter saved tracks locally by title or artist.
 - **Reorder or edit playlists:** on the home screen, hold a playlist until they all shake. Keep holding to drag it, or let go and tap one to change its cover, rename it or delete it.
 - **Rejected a song?** Tap *Tell Us Why* and the reason counts only for what it's about: too slow, overplayed, wrong version, and so on. The undo arrow brings it back.
-- **Skip, Recalibrate, Remove:** *Skip* just moves a suggestion out of the way, with nothing learned from it. *Recalibrate* swaps every waiting suggestion for a fresh round. Removing a song from the playlist isn't a rejection: it can be suggested again.
+- **Skip** pauses a recording in this playlist for the next four rounds. It creates no rating or rejection. You can still add the song manually.
+- **Recalibrate** replaces the waiting queue. Classic gives those unreviewed tracks two rounds off. **Random fill** adds directly to the playlist.
+- **Remove** takes a song off your playlist. Use the optional follow-up to reject it if you also want to keep it out of future suggestions.
 - **Never suggest:** in Settings, list artists no playlist should ever suggest. You pick the exact artist, so others with the same name stay allowed.
-- **Spotify:** connect your own Spotify app in Settings to start from your top or saved songs and to save playlists there.
+- **Spotify:** connect your own Spotify app in Settings to start from your top or saved songs and to save playlists there. MIXER checks the title, lead artist, recording codes, versions and available duration and explicit flags. It rechecks older saved links. A failed lookup stops the save. Review any unmatched songs before confirming a partial save. An update replaces the current Spotify playlist contents, including edits you made directly on Spotify.
 
 </details>
 
@@ -71,7 +73,7 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 - **It looks where listeners look.** Songs come from artists people play together, songs people play together, and artist radios.
 - **It checks each song.** Sound (energy, mood, tempo, key), what the lyrics are about, the artist's style, the release year and the language. When no database describes an artist, it listens to a song preview right in your browser.
 - **It keeps parts apart.** Starting songs from very different worlds become a playlist in parts, so one sound can't crowd out the rest.
-- **It learns from you.** Every song you keep or reject shapes what comes next, for that playlist only.
+- **It learns from your decisions.** Classic uses explicit references, recent approvals and a rotating sample of older picks. Long playlists give the most recent 12 approvals extra weight. Rearranging playback order leaves the approval order intact. Auto-filled songs have less influence unless you mark them as your picks.
 
 You can also switch a playlist to an AI model with your own Gemini or OpenRouter key; every song it suggests is looked up before it's added.
 
@@ -90,6 +92,10 @@ The site is plain HTML and JavaScript, published by GitHub Pages from `main`. No
 | `vendor/` | Third-party libraries and the audio model, unchanged |
 | `dev/tests/` | Tests. `node dev/tests/run.js` runs them all offline with Node alone |
 | `dev/tools/` | Scripts that rebuild the files in `data/` |
+
+**Classic regression checks.** The design draws on research on [short and long-term music interests](https://research.atspotify.com/2022/2/modeling-users-according-to-their-slow-and-fast-moving-interests) and [repeated exposure in recommendation](https://arxiv.org/abs/2405.11764). The weights and pause lengths are MIXER settings chosen for this release. The 230-song test exercises five rounds of skips against a fixed catalog. It checks repetition and eligibility. Listening tests are still needed to measure musical fit.
+
+**Browser checks.** With Playwright and Chromium installed, run `node dev/tests/browser/regressions.js`. It uses isolated browser profiles, mocks the network and covers two-tab races, recovery, Spotify requests, mobile controls and search. Run `node dev/tests/browser/exclusion.js` separately with a local server and live catalog access. An unavailable provider is reported separately from a failed assertion.
 
 **Branches.** `main` is the live site. `research/…` branches hold experiments that aren't live; a change reaches `main` only after it passes its tests and an independent review.
 

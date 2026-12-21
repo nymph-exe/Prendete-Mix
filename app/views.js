@@ -13,7 +13,7 @@ function parseRoute() {
 }
 const routeKey = r => (!r ? "" : r.v + (r.id ? ":" + r.id + ":" + (r.tab || "") : ""));
 function go(hash) { if (location.hash === hash) render(true); else location.hash = hash; }
-window.addEventListener("hashchange", () => { if (!S.route) return; /* still starting: it reads the address itself when ready */ S.ui.scroll[routeKey(S.route)] = scrollY; S.route = parseRoute(); render(true); });
+window.addEventListener("hashchange", () => { if (!S.route) return; /* still starting: it reads the address itself when ready */ closeSheets(); S.ui.scroll[routeKey(S.route)] = scrollY; S.route = parseRoute(); render(true); });
 function render(nav) {
   if (!S.route) return; /* the app is still starting */
   if (S.ui.dragging) { S.ui.pendingRender = true; return; } /* a playlist is being moved on the home screen: redraw after it's dropped */
@@ -33,8 +33,8 @@ function setTop(title, sub, back) {
 }
 const statusLabel = pl => (pl.status === "COMPLETED" ? "Completed" : "In progress");
 const statusPill = pl => h("span", { class: "pill" + (pl.status === "COMPLETED" ? " done" : ""), text: statusLabel(pl) });
-const headSub = pl => [statusPill(pl)];
-function updateHead(id) { const pl = S.pls.get(id); if (pl) { setTop(pl.name, headSub(pl), "#/"); const s = $("#stats"); if (s) s.replaceWith(statsEl(pl)); } }
+const headSub = pl => [`${pl.order.length} of ${pl.capacity} songs · ${statusLabel(pl)}`];
+function updateHead(id) { const pl = S.pls.get(id); if (pl) { setTop(pl.name, headSub(pl), "#/"); } }
 function dirSummary(pl) {
   const d = pl.direction || {}, f = d.form || {}; if (d.text) return d.text;
   const bits = []; const refs = (d.refs || []).map(getTrack).filter(Boolean);
@@ -191,42 +191,92 @@ async function loadGenres() { if (S.genres && S.genres.length) return S.genres; 
 const LANGS = Object.entries(Catalog.LANG_NAMES);
 function chipToggle(label, on, fn, cls = "") { return h("button", { class: "chip " + cls, type: "button", "aria-pressed": String(!!on), onclick: fn }, label); }
 function segPick(label, opts, val, fn) { return h("div", { class: "field" }, h("span", { class: "lbl", text: label }), h("div", {}, h("div", { class: "seg", role: "group", "aria-label": label }, opts.map(([k, l]) => h("button", { type: "button", "aria-pressed": String(val === k), onclick: () => fn(k) }, l))))); }
-function formEditor(form, o = {}) {
+function formEditor(form) {
   const box = h("div");
   const draw = () => {
+    const focus = document.activeElement, index = [...box.querySelectorAll("button")].indexOf(focus);
+    const group = focus?.closest('[role="group"]')?.getAttribute("aria-label");
+    const opened = [...box.querySelectorAll("details")].map(el => el.open);
+    const section = (label, i) => h("details", { class: "more", open: opened[i] ?? i === 0 }, h("summary", { text: label }));
+    const ranges = section("Tempo and release years", 0), languages = section("Languages", 1), versions = section("Versions and explicit lyrics", 2);
+    const summary = h("p", { class: "small filter-summary", "aria-live": "polite" });
+    const update = () => {
+      const list = [...(form.genres || []).map(g => g.name), ...form.keywords, ...form.notStyles.map(s => "No " + s), ...(form.moods || []),
+        form.energy && form.energy + " energy", form.bpm ? form.bpm.join("–") + " BPM" : form.tempo, form.era?.join("–"),
+        ...form.langs.map(k => Catalog.LANG_NAMES[k] || k), ...form.notLangs.map(k => "No " + (Catalog.LANG_NAMES[k] || k)),
+        form.explicit !== "any" && form.explicit, form.versions && "Other versions allowed", form.gems ? "Gems" : form.avoidHits ? "Fewer hits" : form.preferHits && "Popular"];
+      summary.textContent = list.filter(Boolean).join(" · ") || "No filters selected";
+    };
     box.replaceChildren();
     const gl = h("div", { class: "chips wrapc", role: "group", "aria-label": "Genres" });
     if (!S.genres) { gl.append(h("span", { class: "small", text: "Loading genres…" })); loadGenres().then(draw); }
     else { const have = new Set((form.genres || []).map(g => g.name)); S.genres.forEach(g => gl.append(chipToggle(g.name, have.has(g.name), () => { form.genres = have.has(g.name) ? form.genres.filter(x => x.name !== g.name) : [...(form.genres || []), { id: g.id, name: g.name }]; draw(); })));
       (form.genres || []).filter(g => !g.id).forEach(g => gl.append(chipToggle(g.name + " ✕", true, () => { form.genres = form.genres.filter(x => x !== g); draw(); }))); }
-    box.append(h("div", { class: "field" }, h("span", { class: "lbl", text: "Genres" }), gl));
+    box.append(summary, h("div", { class: "field" }, h("span", { class: "lbl", text: "Genres" }), gl));
     form.keywords = form.keywords || [];
-    box.append(namesEditor(form.keywords, "Styles and scenes (optional)", "e.g. lofi, amapiano, corridos tumbados"));
+    box.append(namesEditor(form.keywords, "Styles and scenes (optional)", "e.g. lofi, amapiano, corridos tumbados", update));
     form.notStyles = form.notStyles || [];
-    box.append(namesEditor(form.notStyles, "Styles to leave out (optional)", "e.g. edm, metal"));
+    box.append(namesEditor(form.notStyles, "Styles to leave out (optional)", "e.g. edm, metal", update));
     const ml = h("div", { class: "chips wrapc", role: "group", "aria-label": "Moods" }); const mo = new Set(form.moods || []);
     Object.keys(Engines.MOODS).concat((form.moods || []).filter(m => !Engines.MOODS[m])).forEach(md => ml.append(chipToggle(md, mo.has(md), () => { form.moods = mo.has(md) ? form.moods.filter(x => x !== md) : [...(form.moods || []), md]; draw(); })));
     box.append(h("div", { class: "field" }, h("span", { class: "lbl", text: "Moods" }), ml));
     box.append(segPick("Energy", [["", "Any"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]], form.energy || "", k => { form.energy = k; draw(); }));
-    box.append(segPick("Tempo", [["", "Any"], ["slow", "Slow"], ["mid", "Mid"], ["fast", "Fast"]], form.bpm ? "" : form.tempo || "", k => { form.tempo = k; form.bpm = null; draw(); }));
+    ranges.append(segPick("Tempo", [["", "Any"], ["slow", "Slow"], ["mid", "Mid"], ["fast", "Fast"]], form.bpm ? "" : form.tempo || "", k => { form.tempo = k; form.bpm = null; draw(); }));
     const b1 = h("input", { type: "number", min: "40", max: "220", inputmode: "numeric", placeholder: "From", "aria-label": "Lowest BPM", value: form.bpm ? form.bpm[0] : "" });
     const b2 = h("input", { type: "number", min: "40", max: "220", inputmode: "numeric", placeholder: "To", "aria-label": "Highest BPM", value: form.bpm ? form.bpm[1] : "" });
-    const setB = () => { const a = +b1.value, c = +b2.value; form.bpm = a >= 40 || c >= 40 ? [a >= 40 ? a : 40, c >= 40 ? c : 220] : null; if (form.bpm) form.tempo = ""; };
-    b1.onchange = setB; b2.onchange = setB;
-    box.append(h("div", { class: "field" }, h("span", { class: "lbl", text: "Exact BPM range (optional, strict)" }), h("div", { class: "inl" }, b1, "to", b2)));
+    const range = (a, b, key, label) => {
+      const error = h("span", { role: "alert", class: "status" });
+      function set() {
+        const pair = [+(a.value || a.min), +(b.value || b.max)];
+        form[key] = a.value || b.value ? pair : null;
+        if (key === "bpm" && form.bpm) {
+          form.tempo = "";
+          ranges.querySelectorAll(".seg button").forEach((el, i) => el.setAttribute("aria-pressed", String(!i)));
+        }
+        const bad = [a, b].find(f => !f.validity.valid);
+        error.textContent = bad ? `Enter whole numbers from ${a.min} to ${b.max}.` : pair[0] > pair[1] ? "The first value must be less than or equal to the second." : "";
+        for (const f of [a, b]) f.setAttribute("aria-invalid", String(!!error.textContent));
+        update();
+        return error.textContent && (bad || a);
+      }
+      a.oninput = b.oninput = set;
+      ranges.append(h("div", { class: "field" }, h("span", { class: "lbl", text: label }), h("div", { class: "inl" }, a, "to", b), error));
+      return set;
+    };
+    const checkBpm = range(b1, b2, "bpm", "Exact BPM range (optional, strict)");
     const y1 = h("input", { type: "number", min: "1900", max: "2100", inputmode: "numeric", placeholder: "From", "aria-label": "From year", value: form.era ? form.era[0] : "" });
     const y2 = h("input", { type: "number", min: "1900", max: "2100", inputmode: "numeric", placeholder: "To", "aria-label": "To year", value: form.era ? form.era[1] : "" });
-    const setEra = () => { const a = +y1.value, c = +y2.value; form.era = a > 1900 || c > 1900 ? [a > 1900 ? a : 1900, c > 1900 ? c : 2100] : null; };
-    y1.onchange = setEra; y2.onchange = setEra;
-    box.append(h("div", { class: "field" }, h("span", { class: "lbl", text: "Release years (optional)" }), h("div", { class: "inl" }, y1, "to", y2)));
-    const ll = h("div", { class: "chips wrapc", role: "group", "aria-label": "Languages" }); form.langs = form.langs || []; form.notLangs = form.notLangs || [];
-    LANGS.forEach(([k, l]) => { const st = form.langs.includes(k) ? 1 : form.notLangs.includes(k) ? 2 : 0;
-      ll.append(chipToggle(st === 2 ? "No " + l : l, st === 1, () => { form.langs = form.langs.filter(x => x !== k); form.notLangs = form.notLangs.filter(x => x !== k); if (st === 0) form.langs.push(k); else if (st === 1) form.notLangs.push(k); draw(); }, st === 2 ? "no" : "")); });
-    box.append(h("div", { class: "field" }, h("span", { class: "lbl", text: "Languages (optional)" }), ll, h("span", { class: "small", text: "Tap once to want a language, twice to rule it out. Checked against each song's lyrics; instrumentals always pass." })));
-    box.append(segPick("Explicit or clean", [["any", "Either"], ["clean", "Clean"], ["explicit", "Explicit"]], form.explicit || "any", k => { form.explicit = k; draw(); }));
+    const checkYears = range(y1, y2, "era", "Release years (optional)");
+    box.validate = () => {
+      const first = checkBpm(), second = checkYears(), bad = first || second;
+      if (bad) { ranges.open = true; box.closest("details").open = true; bad.focus(); return false; }
+      return true;
+    };
+    const ll = h("div", { class: "langgrid", role: "group", "aria-label": "Languages" });
+    form.langs = form.langs || []; form.notLangs = form.notLangs || [];
+    LANGS.forEach(([k, l]) => {
+      const pick = h("select", { "aria-label": l }, ["Any", "Include", "Exclude"].map(t => h("option", { text: t })));
+      pick.selectedIndex = form.langs.includes(k) ? 1 : form.notLangs.includes(k) ? 2 : 0;
+      pick.onchange = () => {
+        form.langs = form.langs.filter(x => x !== k); form.notLangs = form.notLangs.filter(x => x !== k);
+        if (pick.selectedIndex === 1) form.langs.push(k);
+        if (pick.selectedIndex === 2) form.notLangs.push(k);
+        update();
+      };
+      ll.append(h("label", {}, l, pick));
+    });
+    languages.append(h("p", { class: "small", text: "Checked against lyrics when available. Instrumentals always pass." }), ll);
+    versions.append(segPick("Explicit or clean", [["any", "Either"], ["clean", "Clean"], ["explicit", "Explicit"]], form.explicit || "any", k => { form.explicit = k; draw(); }));
     box.append(segPick("Popularity", [["", "Any"], ["avoid", "Fewer hits"], ["gems", "Gems"], ["prefer", "Popular"]], form.gems ? "gems" : form.avoidHits ? "avoid" : form.preferHits ? "prefer" : "", k => { form.avoidHits = k === "avoid" || k === "gems"; form.gems = k === "gems"; form.preferHits = k === "prefer"; draw(); }));
-    const v1 = h("input", { type: "checkbox" }); v1.checked = !!form.versions; v1.onchange = () => (form.versions = v1.checked);
-    box.append(h("label", { class: "chk" }, v1, "Remixes, live, sped-up and acoustic versions are OK"));
+    const v1 = h("input", { type: "checkbox" }); v1.checked = !!form.versions; v1.onchange = () => { form.versions = v1.checked; update(); };
+    versions.append(h("label", { class: "chk" }, v1, "Remixes, live, sped-up and acoustic versions are OK"));
+    box.append(ranges, languages, versions);
+    update();
+    if (index >= 0) {
+      const controls = [...box.querySelectorAll("button")];
+      const same = controls.find(b => b.textContent === focus.textContent && b.closest('[role="group"]')?.getAttribute("aria-label") === group);
+      (same || controls[index])?.focus({ preventScroll: true });
+    }
   };
   draw(); return box;
 }
@@ -316,19 +366,39 @@ async function readInto(st, engine, say) {
   return r;
 }
 /* st: {dir, must:[ids], mustLocked:[ids]} — mode: "A" | "B" | "edit"; o.engine decides who reads the description */
+function catalogGap(found) {
+  const x = found.unresolved?.[0];
+  return x ? `Spotify found “${x.t}” by ${artistsOf(x.a)}, but MIXER couldn't verify that recording in the other catalogs. Try again later or search by artist.` : "";
+}
 function dirEditor(st, mode, o = {}) {
+  if (mode === "edit" && st._readText == null) st._readText = st.dir.text || "";
+  const nextRequest = () => (st._seq = (st._seq || 0) + 1);
   const root = h("div");
   const draw = () => {
     root.replaceChildren(); const d = st.dir;
-    const ta = h("textarea", { maxlength: "4000", "aria-label": "Description", placeholder: "Genres, moods, rhythm or BPM, energy, years, languages, artists or songs it should sound like, anything it must include or never include…" }); ta.value = d.text || ""; ta.oninput = () => (d.text = ta.value);
+    const ta = h("textarea", { maxlength: "4000", "aria-label": "Description", placeholder: "Genres, moods, rhythm or BPM, energy, years, languages, artists or songs it should sound like, anything it must include or never include…" }); ta.value = d.text || ""; const stale = () => st._readText != null && d.text.trim() !== st._readText.trim();
+    const keep = btn("Keep my filters", "ghost sm", () => { st._readText = d.text; st._read = null; st._manual = true; st._msg = ""; draw(); });
+    const warn = () => {
+      keep.hidden = !stale();
+      stat.textContent = stale() ? "Description changed. Read it again or keep the current filters." : st._msg || "";
+      if (desc.querySelector(".read")) desc.querySelector(".read").hidden = stale();
+    };
+    ta.oninput = () => { d.text = ta.value; warn(); };
+    let editor;
+    st.validate = () => {
+      if (st._reading) return false;
+      if (stale()) { warn(); if (ta.closest("details")) ta.closest("details").open = true; readBtn.focus(); return false; }
+      return !editor || editor.validate();
+    };
     const stat = h("p", { class: "status", "aria-live": "polite", text: st._msg || "" });
     const readBtn = btn(st._read ? "Read it again" : mode === "B" ? "Read my description" : "Read it", st._read || mode !== "B" ? "ghost" : "red", async () => {
-      readBtn.disabled = true; try { const r = await readInto(st, o.engine && o.engine(), t => (stat.textContent = t)); st._read = r; st._msg = ""; } catch (e) { st._msg = e.message || "Couldn't read it. Try again."; } draw(); if (o.onchange) o.onchange(); }, { ic: "spark" });
-    const desc = h("div", {}, h("div", { class: "field" }, h("label", { text: mode === "B" ? "Describe the playlist" : "Creative direction (optional)" }), ta), h("div", { class: "btns" }, readBtn), stat);
+      st._reading = ta.disabled = readBtn.disabled = true; root.inert = true; try { const r = await readInto(st, o.engine && o.engine(), t => (stat.textContent = t)); st._read = r; st._readText = d.text; st._msg = ""; } catch (e) { st._msg = e.message || "Couldn't read it. Try again."; } st._reading = root.inert = false; draw(); if (o.onchange) o.onchange(); }, { ic: "spark" });
+    const desc = h("div", {}, h("div", { class: "field" }, h("label", { text: mode === "B" ? "Describe the playlist" : "Creative direction (optional)" }), ta), h("div", { class: "btns" }, readBtn, keep), stat);
     if (st._read) desc.append(h("div", { class: "read" }, h("h3", { text: "How it was read" }), st._read.summary ? h("p", { text: st._read.summary }) : null,
       st._read.missing.length ? h("p", { class: "small", text: "Couldn't find these in the catalog, so they're left out: " + st._read.missing.join("; ") }) : null,
       (st._read.unchecked || []).length ? h("p", { class: "small", text: "Couldn't reach the catalog to check these, so they aren't added yet: " + st._read.unchecked.join("; ") + ". Check your connection and tap Read it again." }) : null,
       h("p", { class: "small", text: "Everything below was filled in from it. Change anything that's off." })));
+    warn();
     if (mode === "A") root.append(h("details", { class: "more", open: d.text ? true : null }, h("summary", { text: "Add a creative direction (optional)" }), desc)); else root.append(desc);
     if (mode === "B" && !st._read && !st._manual) { root.append(h("p", { class: "small" }, "Prefer picking things yourself? ", h("button", { class: "lnk", type: "button", text: "Use the form instead", onclick: () => { st._manual = true; draw(); } }))); return; }
     const picks = h("div"), res = h("div");
@@ -386,28 +456,32 @@ function dirEditor(st, mode, o = {}) {
         res.append(h("div", { class: "res pickrow", "data-k": t.id }, cv, h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + (t.exp ? ` · ${t.exp === "explicit" ? "Explicit" : "Clean"}` : "") })), one)); });
     };
     const inp = h("input", { type: "search", enterkeyhint: "search", autocomplete: "off", placeholder: "Search a song or an artist", "aria-label": "Search songs and artists", value: st._q || "" });
-    const srch = async () => { const q = inp.value.trim(); st._q = q; if (!q) return; st._res = { msg: "Searching…" }; drawRes();
+    inp.oninput = () => { nextRequest(); st._q = inp.value; st._res = null; drawRes(); };
+    const srch = async () => { const request = nextRequest(), q = inp.value.trim(); st._q = q; if (!q) return; st._res = { msg: "Searching…" }; drawRes();
       /* Deezer, Apple Music and Spotify (when connected) at once, merged into one list of songs */
-      let tracks = [], artists = [], msg = "", down = false; try { tracks = (await Catalog.searchAll(q, 15)).tracks; } catch { down = true; }
+      let tracks = [], artists = [], msg = "", down = false; try { const found = await Catalog.searchAll(q, 15); tracks = found.tracks; msg = catalogGap(found); } catch { down = true; }
       /* karaoke, instrumental, sped-up and similar versions only when the search asks for one */
+      if (request !== st._seq) return;
       const want = Core.versionTags(q, true); tracks = tracks.filter(t => Core.versionTags(t.t).filter(v => /karaoke|instrumental|sped up|slowed|8d|extended|cover|a cappella/.test(v)).every(v => want.includes(v)));
       /* and not the acts that only re-record other people's hits (karaoke makers, lullaby and 8-bit tributes), unless named */
       const TRIB = /\b(karaoke|kar vogue|express groove|8-?bit|rockabye baby|twinkle twinkle|lullaby|lullabies|tribute|vitamin string quartet|piano covers?|instrumental (versions|hits)|the hit crew|party hit kings)\b/i;
       if (!TRIB.test(q)) tracks = tracks.filter(t => !TRIB.test(t.a));
       try { artists = await Artists.quick(q, tracks, 3); } catch {}
+      if (request !== st._seq) return;
       if (!tracks.length && !artists.length && down) msg = "Couldn't reach any music catalog. Check your connection and try again.";
       tracks = Artists.songOrder(q, tracks); tracks.forEach(t => { if (!S.tr.has(t.id)) S.tmp.set(t.id, t); });
       st._res = { tracks, artists: artists.slice(0, 3), msg: msg || (!tracks.length && !artists.length ? "Nothing found. Try other words." : "") }; drawRes(); };
     /* the user's own Spotify songs as a list to pick from, each found on Deezer by its ISRC (for its sample and catalog data) */
-    const mine = async (what, label) => { st._q = ""; inp.value = ""; st._res = { msg: `Loading your ${label} from Spotify…` }; drawRes();
-      let sp = []; try { sp = await Spotify[what](); } catch (e) { st._res = { msg: e.status === 403 ? "Spotify refused. Your account must be on the app's user list in the Spotify dashboard." : "Couldn't load them from Spotify. Try again, or connect again in Settings." }; return drawRes(); }
-      const got = await Promise.all(sp.map(async x => { const d = x.isrc ? await Catalog.Deezer.byIsrc(x.isrc) : null; if (!d) return null; d.spid = x.sp; d.spl = x.link; d.spv = 2; /* found by ISRC: the same recording */ if (x.spx != null) d.spx = x.spx; if (!d.exp && x.exp) d.exp = x.exp; return d; }));
+    const mine = async (what, label) => { const request = nextRequest(); st._q = ""; inp.value = ""; st._res = { msg: `Loading your ${label} from Spotify…` }; drawRes();
+      let sp = []; try { sp = await Spotify[what](); } catch (e) { if (request !== st._seq) return; st._res = { msg: e.status === 403 ? "Spotify refused. Your account must be on the app's user list in the Spotify dashboard." : "Couldn't load them from Spotify. Try again, or connect again in Settings." }; return drawRes(); }
+      const got = await Promise.all(sp.map(async x => { const d = x.isrc ? await Catalog.Deezer.byIsrc(x.isrc).catch(() => null) : null; return d && Spotify.attach(d, x); }));
+      if (request !== st._seq) return;
       const tracks = got.filter(Boolean); tracks.forEach(t => { if (!S.tr.has(t.id)) S.tmp.set(t.id, t); }); const miss = sp.length - tracks.length;
       st._res = { tracks, artists: [], msg: !sp.length ? "Nothing there yet on your Spotify." : `Your ${label} on Spotify` + (miss ? ` (${plural(miss, "song")} not on Deezer left out)` : "") + "." }; drawRes(); };
     const spRow = Spotify.ready() ? h("div", { class: "chips wrapc spmine", role: "group", "aria-label": "Your Spotify songs" }, h("span", { class: "small", text: "From your Spotify:" }),
       [["top", "top songs"], ["saved", "saved songs"], ["recent", "recently played"]].map(([k, l]) => h("button", { class: "chip", type: "button", text: l[0].toUpperCase() + l.slice(1), onclick: () => mine(k, l) }))) : null;
     root.append(h("form", { class: "field", role: "search", onsubmit: e => { e.preventDefault(); srch(); } }, h("label", { text: mode === "A" ? "Find artists and songs" : "Add songs or artists" }), h("div", { class: "inl" }, inp, btn("Search", "", null, { type: "submit", ic: "search" }))), spRow || "", res, picks);
-    const det = h("details", { class: "more" }, h("summary", { text: mode === "A" ? "Genres, mood, rhythm, years and languages (optional)" : "Genres, mood, rhythm, years and languages" }), formEditor(d.form), exBox);
+    const det = h("details", { class: "more" }, h("summary", { text: mode === "A" ? "Genres, mood, rhythm, years and languages (optional)" : "Genres, mood, rhythm, years and languages" }), editor = formEditor(d.form), exBox);
     if (mode !== "A" || st._read) det.open = true; root.append(det);
     drawPicks(); drawRes();
   };
@@ -445,6 +519,7 @@ function vNew(v) {
 function hasSeeds(st) { const d = st.dir, f = d.form || {}; return d.refs.length || st.must.length || d.artists.length || (f.genres || []).some(g => g.id) || (f.moods || []).length || (f.keywords || []).length
   || (Array.isArray(f.era) && f.era[0]) || (f.langs || []).length === 1 || f.energy || f.tempo || (Array.isArray(f.bpm) && f.bpm[0]) || f.crowd || f.gems; }
 async function createFromDraft(D) {
+  if (D.busy || !D.st.validate()) return;
   const st = D.st, d = st.dir; const name = D.name.trim(); if (!name) { D.msg = "Give the playlist a name."; return render(); }
   if (D.method === "A" && !d.refs.length && !st.must.length && !d.artists.length) { D.msg = "Pick at least one artist or song."; return render(); }
   if (D.method === "B" && !st._read && !hasSeeds(st)) { D.msg = d.text.trim() ? "Tap “Read my description” first so you can check what it understood." : "Write a description, or use the form instead."; return render(); }
@@ -469,11 +544,6 @@ async function createFromDraft(D) {
 
 /* ---------- playlist workspace (Section 9) ---------- */
 /* how full the playlist is (the tabs below already count recommendations and rejected songs) */
-function statsEl(pl) {
-  const c = Core.counts(pl), open = Math.max(0, c.available), pct = pl.capacity ? Math.min(100, Math.round(100 * c.approved / pl.capacity)) : 0;
-  return h("div", { class: "cap", id: "stats" }, h("p", {}, h("b", { text: `${c.approved} of ${pl.capacity}` }), " songs · ", open ? plural(open, "open spot") : "full"),
-    h("div", { class: "meter", role: "img", "aria-label": `${pct}% full` }, h("i", { style: `width:${pct}%` })));
-}
 function vPlaylist(v, r) {
   const pl = S.pls.get(r.id);
   if (!pl) { setTop("Not found", null, "#/"); v.append(h("main", { class: "wrap" }, h("p", { class: "empty", text: "This playlist doesn't exist anymore." }), btn("Back to playlists", "", () => go("#/")))); return; }
@@ -485,25 +555,75 @@ function vPlaylist(v, r) {
       : ["Mark as completed", () => act(() => mutate(pl.id, p => Core.setStatus(p, "COMPLETED")), "Marked as completed. Everything stays editable."), { ic: "done" }],
     Spotify.ready() ? [spSaved(pl.id) ? "Update on Spotify" : "Save to Spotify", () => saveToSpotify(pl), { ic: "open", disabled: !!job }] : null,
     ["Export CSV", () => exportCsv(pl), { ic: "dl", hint: "A file with the songs in order" }]]), "cardmore");
-  m.append(h("div", { class: "card plsum" }, moreB, statsEl(pl), h("p", { class: "lede dirsum", text: dirSummary(pl) }), h("p", { class: "small", style: "margin:0" }, "Recommendations by " + engineLabel(pl.engine) + ". ", h("a", { class: "lnk", href: `#/p/${encodeURIComponent(pl.id)}/settings`, text: "Edit direction" }))));
+  m.classList.add("playlist");
+  const summary = dirSummary(pl) || "No direction yet";
+  m.append(h("div", { class: "card plsum" },
+    h("p", { class: "lede dirsum", title: summary, text: summary }),
+    h("a", { class: "lnk editdir", href: `#/p/${encodeURIComponent(pl.id)}/settings`, text: "Edit direction" }), moreB));
   if (job) { const s = h("div", { class: "job", role: "status" }, h("span", { class: "spin", "aria-hidden": "true" }), h("p", { id: "jobmsg", text: job.msg })); s.append(btn("Stop", "sm", () => { job.stop = true; const e = $("#jobmsg"); if (e) e.textContent = "Stopping… songs already added stay."; })); m.append(s); }
-  const rep = S.reports.get(pl.id); if (rep) m.append(h("div", { class: "note" + (rep.err ? " err" : "") }, rep.text, " ", rep.action || null, " ", h("button", { class: "lnk", type: "button", text: "Dismiss", onclick: () => { S.reports.delete(pl.id); render(); } })));
-  m.append(h("div", { class: "btns" },
+  const rep = S.reports.get(pl.id);
+  const reportBox = rep && h("div", { class: "note jobreport" + (rep.err ? " err" : ""), role: "status" },
+    rep.text.length > 170 ? h("details", {}, h("summary", { text: rep.text.split(". ")[0] }), rep.text) : rep.text,
+    " ", rep.action || null, " ", h("button", { class: "lnk", type: "button", text: "Dismiss", onclick: () => { S.reports.delete(pl.id); render(); } }));
+  const generate = h("div", { class: "generation" }, h("div", { class: "btns" },
     btn("Recalibrate", "red", () => startJob(pl.id, "recal"), { ic: "spark", disabled: job ? true : null }),
-    btn(open ? `Fill ${plural(open, "open spot")}` : "Full, no open spots", "yel", () => fillFlow(pl.id), { ic: "shuffle", disabled: job || !open ? true : null })));
+    btn(open ? `Random fill · ${open}` : "Full, no open spots", "yel", () => fillFlow(pl.id), { ic: "shuffle", disabled: job || !open ? true : null })),
+    h("p", { class: "small", text: `${engineLabel(pl.engine)} · Recalibrate replaces waiting songs. Random fill adds songs directly.` }));
+  const reviewing = r.tab === "recs" && c.pending;
+  if (!reviewing) { if (reportBox) m.append(reportBox); m.append(generate); }
   const base = `#/p/${encodeURIComponent(pl.id)}/`;
-  const tab = (k, label, n) => { const a = h("a", { class: "tab", role: "tab", href: base + k, "aria-selected": String(r.tab === k), "aria-label": n != null ? `${label}, ${n}` : label }); if (k === "settings") a.innerHTML = I("tune"); else a.append(h("b", { text: n }), h("span", { text: label })); return a; };
+  const tab = (k, label, n) => { const a = h("a", { class: "tab", role: "tab", href: base + k, "aria-selected": String(r.tab === k), "aria-label": n != null ? `${label}, ${n}` : label }); if (k === "settings") a.innerHTML = I("tune"); else {
+    a.append(h("b", { text: n }), h("span", { text: label }));
+    if (k === "recs") a.append(h("span", { class: "short-tab", text: "For you" }));
+  } return a; };
   m.append(h("div", { class: "tabsbar" }, h("div", { class: "tabs", role: "tablist", "aria-label": "Playlist sections" }, tab("playlist", "Playlist", c.approved), tab("recs", "Recommendations", c.pending), tab("rejected", "Rejected", c.rejected), tab("settings", "Playlist settings", null))));
-  const body = h("div"); m.append(body);
+  const body = h("div", { class: r.tab }); m.append(body);
   ({ playlist: tabPlaylist, recs: tabRecs, rejected: tabRejected, settings: tabSettings })[r.tab](body, pl);
+  if (reviewing) {
+    m.append(h("p", { class: "small pause-note", text: `Skip pauses a song for ${Core.SKIP_ROUNDS} rounds without rating it.` }), generate);
+    if (reportBox) m.append(reportBox);
+  }
 }
 const uiOf = id => S.ui.view[id] || (S.ui.view[id] = { plMode: null, plSort: "order", plDir: "asc", recView: "cards", recSort: "added", recDir: "desc", recSel: false, rjSel: false });
 const selOf = (id, k) => { const key = id + ":" + k; if (!S.ui.sel.has(key)) S.ui.sel.set(key, new Set()); return S.ui.sel.get(key); };
+// A rendered item can be stale by the time its write holds the playlist lock.
+function decisionVersion(pl, id) {
+  const r = pl.rels[id];
+  return r && [pl.epoch, r.state, Core.relToken(pl, id), r.changedAt, r.approvalSeq].join("/");
+}
+function checkDecision(p, shown, ids, state) {
+  if (!shown || ids.some(id => Core.stateOf(p, id) !== state || decisionVersion(p, id) !== decisionVersion(shown, id)))
+    throw new Core.OpError("STALE", "The selection changed in another tab or round. Review the list and try again.");
+}
+function visibleSelection(sel, pl, list) {
+  const visible = new Set(list.map(t => t.id));
+  for (const id of sel) if (!visible.has(id) || sel.versions?.get(id) !== decisionVersion(pl, id)) sel.delete(id);
+  sel.versions = new Map([...sel].map(id => [id, decisionVersion(pl, id)]));
+}
+function toggleSelected(sel, pl, id, on) {
+  if (on) { sel.add(id); sel.versions.set(id, decisionVersion(pl, id)); }
+  else { sel.delete(id); sel.versions.delete(id); }
+}
 function batchBar(set, actions) { if (!set.size) return null; return h("div", { class: "batch", role: "region", "aria-label": "Selected songs" }, h("b", { text: `${set.size} selected` }), ...actions, btn("Clear", "ghost sm", () => { set.clear(); render(); })); }
 function selHandler(box, set, actions) { return () => { const b = $(".batch"); const nb = batchBar(set, actions()); if (b) b.replaceWith(nb || h("span")); else if (nb) box.append(nb); }; }
 /* sort pickers: what to sort by, and a separate ascending/descending toggle (its label says the current direction) */
 const DIR_WORDS = { az: ["A–Z", "Z–A"], time: ["Oldest", "Newest"] };
 function sortTools(opts, cur, dir, words, onSort, onDir) {
+  if (matchMedia("(max-width: 420px)").matches) {
+    const pick = h("select", { class: "compact-sort", "aria-label": "Sort by", onchange: () => {
+      const [key, direction] = pick.value.split("|");
+      if (key !== cur) onSort(key);
+      if (direction) onDir(direction);
+    } });
+    for (const [key, label] of opts) {
+      const labels = key === "order" ? [""] : ["added", "year"].includes(key) ? DIR_WORDS.time : DIR_WORDS.az;
+      labels.forEach((l, i) => {
+        const direction = i ? "desc" : "asc";
+        pick.append(h("option", { value: key + "|" + direction, selected: key === cur && (!l || direction === dir), text: key === "added" ? l : [label, l].filter(Boolean).join(" · ") }));
+      });
+    }
+    return [pick];
+  }
   const sel = h("select", { "aria-label": "Sort by", onchange: e => onSort(e.target.value) }); opts.forEach(([k, l]) => { const o = h("option", { value: k, text: l }); if (k === cur) o.selected = true; sel.append(o); });
   if (!words) return [sel];
   const now = words[dir === "asc" ? 0 : 1], other = words[dir === "asc" ? 1 : 0];
@@ -527,7 +647,7 @@ function addSongsSheet(pl) {
     tracks = [];
     delete Q[q];
   };
-  sheet({ title: "Add songs", cls: "addsongs", onClose: () => {
+  sheet({ title: "Add songs", cls: "addsongs", back: true, onClose: () => {
     discard();
     if (S.route.id === id) $(".addpick")?.focus({ preventScroll: true });
   }, build: close => {
@@ -546,10 +666,21 @@ function addSongsSheet(pl) {
         const label = added ? "Added" : excluded ? "Excluded" : full ? "Full" : busy === t ? "Adding…" : rejected ? "Restore" : "Add";
         const action = btn(label, added ? "ok sm" : "ghost sm", () => add(t, rejected), {
           disabled: !!busy || added || excluded || full, "aria-label": label + " " + t.t + " by " + artistsOf(t.a) });
-        const details = [metaLine(t), rejected ? "Rejected" : state === Core.S.P ? "Recommended" : ""].filter(Boolean).join(" · ");
+        const globalBan = excluded && Artists.banned(t, Artists.banSet(S.meta.never));
+        const artistBan = excluded && Artists.banned(t, Artists.banSet(p.direction.exclude?.artists || []));
+        const rule = excluded ? h("button", { type: "button", class: "lnk",
+          text: globalBan ? "Artist excluded in Settings" : artistBan ? "Artist excluded in direction" : "Song excluded in direction",
+          onclick: () => {
+            if (globalBan) {
+              const settings = () => go("#/settings");
+              if (history.state?.mixerSheet) addEventListener("popstate", settings, { once: true }); else settings();
+            }
+            close(); if (!globalBan) directionSheet(id);
+          } }) : null;
+        const details = [metaLine(t), rejected ? "Restore reverses the rejection" : state === Core.S.P ? "Recommended" : ""].filter(Boolean).join(" · ");
         return h("div", { class: "res pickrow", "data-k": t.id }, coverBtn(t, q),
           h("div", {}, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) }),
-            details ? h("div", { class: "m", text: details }) : null), action);
+            details ? h("div", { class: "m", text: details }) : null, rule), action);
       }));
       markRows();
     };
@@ -564,13 +695,14 @@ function addSongsSheet(pl) {
           return Core.addManual(p, track, getTrack, restore);
         }, { epoch: pl.epoch, tracks: k => k === track.id && !S.tr.has(k) ? [track] : [] });
         selOf(id, "rec").delete(key); selOf(id, "rj").delete(key);
-        if (request === seq) msg.textContent = "Added “" + t.t + "”.";
+        msg.classList.remove("preview-hint");
+        if (request === seq) msg.textContent = "Added “" + t.t + "”. It helps guide the next round.";
         else toast("Added “" + t.t + "” to " + pl.name + ".");
       } catch (e) { toast(e.message || "Couldn't add this song. Try again."); }
       finally { busy = null; if (results.isConnected) draw(); }
     };
     const clear = () => {
-      discard(); msg.textContent = ""; draw();
+      discard(); msg.classList.remove("preview-hint"); msg.textContent = ""; draw();
     };
     input.addEventListener("input", clear);
     const search = async e => {
@@ -581,7 +713,8 @@ function addSongsSheet(pl) {
         const found = await Catalog.searchAll(term, 15); if (request !== seq) return;
         tracks = Artists.songOrder(term, found.tracks);
         tracks.forEach(t => { if (!getTrack(t.id)) S.tmp.set(t.id, t); });
-        msg.textContent = tracks.length ? "Tap a cover to preview." : "No songs found. Try a different title or artist.";
+        msg.classList.toggle("preview-hint", !!tracks.length && !found.unresolved?.length);
+        msg.textContent = catalogGap(found) || (tracks.length ? "Tap a cover to preview." : "No songs found. Try a different title or artist.");
         draw();
       } catch { if (request === seq) msg.textContent = "Couldn't reach the music catalogs. Check your connection and try again."; }
     };
@@ -590,6 +723,38 @@ function addSongsSheet(pl) {
       h("div", { class: "inl" }, input, btn("Search", "red", null, { type: "submit", ic: "search" }))),
       msg, results, h("div", { class: "foot" }, btn("Done", "", () => close()))];
   } });
+}
+// Keep the input mounted while typing. Filtering never mutates playlist order.
+function localFilter(box, pl, u, key, items, selected, draw) {
+  const label = key === "query" ? "Find in playlist" : "Find in rejected";
+  const field = h("input", { type: "search", "aria-label": label, placeholder: label, value: u[key] || "", autocomplete: "off" });
+  const clear = btn("Clear search", "ghost sm", () => { field.value = ""; update(); field.focus(); });
+  const count = h("span", { class: "small", role: "status" });
+  const results = h("div");
+  const searchable = items.map(t => Core.norm(t.t + " " + t.a));
+  function update() {
+    u[key] = field.value;
+    const words = Core.norm(field.value).split(/\s+/).filter(Boolean);
+    const visible = items.filter((t, i) => words.every(w => searchable[i].includes(w)));
+    visibleSelection(selected, pl, visible);
+    clear.hidden = !field.value;
+    count.textContent = `${visible.length} of ${items.length}`;
+    results.replaceChildren();
+    draw(results, visible, !!words.length);
+  }
+  field.oninput = update;
+  if (items.length || field.value) box.append(h("div", { class: "findlocal" }, field, clear, count));
+  box.append(results); update();
+}
+function capacityHelp(pl) {
+  const larger = Core.capacityOptions().filter(n => n > pl.capacity);
+  return h("div", { class: "roomhelp" }, h("span", { class: "small", text: "Playlist full" }),
+    larger.length ? btn("Raise capacity", "sm", () => menuSheet("Raise capacity", larger.map(n =>
+      [plural(n, "song"), () => capacityFlow(pl.id, n), { ic: "plus" }]))) : null,
+    btn("Manage songs", "ghost sm", () => {
+      const u = uiOf(pl.id); u.plMode = "arrange"; u.query = "";
+      if (S.route.tab === "playlist") render(); else go(`#/p/${encodeURIComponent(pl.id)}/playlist`);
+    }));
 }
 function tabPlaylist(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "pl"), arrange = u.plMode === "arrange";
@@ -600,10 +765,18 @@ function tabPlaylist(box, pl) {
     btn("Add songs", "sm red addpick", () => addSongsSheet(pl), { ic: "plus", "aria-haspopup": "dialog", disabled: pl.legacyOver || Core.counts(pl).available <= 0 })));
   if (arrange && u.plSort !== "order") box.append(h("p", { class: "small", text: "Moving a song saves this sorted order as your custom order." }));
   if (pl.legacyOver) box.append(h("div", { class: "note err", text: `This playlist has ${pl.order.length} songs but the app's limit is ${Core.CONFIG.maxConfirmed}. Nothing was deleted. Remove songs until it fits; new approvals wait until then.` }));
-  const list = plSorted(pl, u);
+  if (pl.legacyOver || Core.counts(pl).available <= 0) box.append(capacityHelp(pl));
+  else box.append(h("p", { class: "small manual-note", text: "Songs you add help guide future recommendations." }));
+  localFilter(box, pl, u, "query", plSorted(pl, u), sel, (body, list, filtering) => {
+    drawPlaylist(body, pl, u, sel, arrange, list, filtering);
+  });
+}
+function drawPlaylist(box, pl, u, sel, arrange, list, filtering) {
+  if (filtering && arrange) box.append(h("p", { class: "small", text: "Clear search to move songs." }));
+  if (!list.length && filtering) { Q["pl:" + pl.id] = []; box.append(h("p", { class: "empty", text: "No matching songs." })); return; }
   if (!list.length) { box.append(h("p", { class: "empty", text: "No songs yet. Add songs, approve recommendations or use Random fill." })); return; }
   /* moving a song in a sorted view keeps what's on screen as the new custom order, with that one move made */
-  const move = (t, step) => { const ids = list.map(x => x.id), i = ids.indexOf(t.id), j = i + step; if (j < 0 || j >= ids.length) return;
+  const move = (t, step) => { if (filtering) return; const ids = list.map(x => x.id), i = ids.indexOf(t.id), j = i + step; if (j < 0 || j >= ids.length) return;
     ids.splice(i, 1); ids.splice(j, 0, t.id); const custom = u.plSort === "order"; u.plSort = "order";
     act(() => mutate(pl.id, p => (custom ? Core.reorder(p, t.id, j) : Core.setOrder(p, ids)))); };
   const rows = h("div"); box.append(rows); const acts = () => plBatch(pl, sel); const onSel = selHandler(box, sel, acts);
@@ -611,15 +784,15 @@ function tabPlaylist(box, pl) {
     const r = pl.rels[t.id]; const tags = [];
     if (r.mandatory) tags.push({ t: "Must include", c: "r" });
     if (r.origin === Core.ORIGIN.FILL) tags.push({ t: "Auto-filled", c: "y" });
-    const a = arrange ? [ibtn("aup", "Move " + t.t + " up", () => move(t, -1), "", { disabled: i === 0 ? true : null }), ibtn("adn", "Move " + t.t + " down", () => move(t, 1), "", { disabled: i === list.length - 1 ? true : null })]
+    const a = arrange ? [ibtn("aup", "Move " + t.t + " up", () => move(t, -1), "", { disabled: filtering || i === 0 ? true : null }), ibtn("adn", "Move " + t.t + " down", () => move(t, 1), "", { disabled: filtering || i === list.length - 1 ? true : null })]
       : [moreBtn("Options for " + t.t, t.t, () => [["Open in Spotify", () => openSpotify(t), { ic: "open" }],
           r.origin === Core.ORIGIN.FILL ? ["Keep as my pick", () => act(() => mutate(pl.id, p => Core.confirmKeep(p, t.id)), "Marked as your pick."), { ic: "check", hint: "It was auto-filled; this marks it as chosen by you" }] : null,
-          ["Remove from the playlist", () => removeFlow(pl.id, [t.id]), { ic: "x", danger: true }]])];
-    return { tags, acts: a, ctx: pl.id, why: r.origin === Core.ORIGIN.FILL ? r.why : null, sel: arrange ? { checked: sel.has(t.id), onchange: on => { if (on) sel.add(t.id); else sel.delete(t.id); onSel(); } } : null };
+          ["Remove from the playlist", () => removeFlow(pl, [t.id]), { ic: "x", danger: true }]])];
+    return { tags, acts: a, ctx: pl.id, why: r.origin === Core.ORIGIN.FILL ? r.why : null, sel: arrange ? { checked: sel.has(t.id), onchange: on => { toggleSelected(sel, pl, t.id, on); onSel(); } } : null };
   });
   if (arrange) { const b = batchBar(sel, acts()); if (b) box.append(b); }
 }
-const plBatch = (pl, sel) => [btn(`Remove ${sel.size}`, "danger sm", () => removeFlow(pl.id, [...sel], () => sel.clear()))];
+const plBatch = (pl, sel) => [btn(`Remove ${sel.size}`, "danger sm", () => removeFlow(pl, [...sel], () => sel.clear()))];
 /* recommendations by when they were added (a batch stays together, in the order it was found) or by artist */
 function pendingSorted(pl, how, dir = how === "artist" ? "asc" : "desc") {
   const list = Core.idsIn(pl, "PENDING").map(getTrack).filter(Boolean), sign = dir === "desc" ? -1 : 1;
@@ -633,6 +806,9 @@ function tagsFor(t, r) {
   const meta = [metaLine(t), r && r.restoredAt ? "Restored" : ""].filter(Boolean).join(" · ");
   return meta ? h("div", { class: "m m2", text: meta }) : "";
 }
+function skipShown(pl, ids) {
+  return act(() => mutate(pl.id, p => { checkDecision(p, pl, ids, Core.S.P); return Core.skip(p, ids, getTrack); }));
+}
 function tabRecs(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "rec"), c = Core.counts(pl), full = c.available <= 0 || pl.legacyOver;
   const sort = sortTools([["added", "Added"], ["artist", "Artist"]], u.recSort, u.recDir, u.recSort === "artist" ? DIR_WORDS.az : DIR_WORDS.time,
@@ -642,8 +818,9 @@ function tabRecs(box, pl) {
     h("button", { type: "button", "aria-label": "List", title: "List", "aria-pressed": String(u.recView === "list"), icon: "list", onclick: () => { u.recView = "list"; sel.clear(); render(); } }));
   const tool = h("div", { class: "tool" }, vs, ...sort); if (u.recView === "list") tool.append(h("div", { class: "seg ico" }, h("button", { type: "button", "aria-label": "Select songs", title: "Select songs", icon: "select", "aria-pressed": String(u.recSel), onclick: () => { u.recSel = !u.recSel; sel.clear(); render(); } })));
   box.append(tool);
-  if (full) box.append(h("p", { class: "note", text: pl.legacyOver ? "Over the app's limit: remove songs before approving more." : `The playlist is full (${c.approved} of ${pl.capacity}). To approve more, raise the capacity in its settings or remove a song. Rejecting and Recalibrate still work.` }));
+  if (full) box.append(capacityHelp(pl));
   const list = pendingSorted(pl, u.recSort, u.recDir);
+  visibleSelection(sel, pl, list);
   if (!list.length) { box.append(h("p", { class: "empty", text: S.jobs.has(pl.id) ? "Looking for songs. They show up here as they're found." : "Nothing waiting. Tap Recalibrate to find more." })); return; }
   Q["rec:" + pl.id] = list.map(t => t.id);
   if (u.recView === "cards") {
@@ -655,48 +832,57 @@ function tabRecs(box, pl) {
     const card = h("div", { class: "rcard", "data-k": t.id });
     const leave = (dir, fn) => { if (matchMedia("(prefers-reduced-motion: reduce)").matches) return fn(); card.classList.add(dir); setTimeout(fn, 170); };
     card.append(h("div", { class: "rnav" }, ibtn("prev", "Previous recommendation", () => { S.ui.card[pl.id] = (list[i - 1] || t).id; render(); }, "", { disabled: i === 0 ? true : null }), h("span", { text: `${i + 1} of ${list.length}` }), ibtn("next", "Next recommendation", () => { S.ui.card[pl.id] = (list[i + 1] || t).id; render(); }, "", { disabled: i === list.length - 1 ? true : null })),
-      big, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + (t.al ? ` · ${t.al}` : "") }), whyText(r.why) ? h("div", { class: "why", text: whyText(r.why) }) : "", tagsFor(t, r), /* the DOM's own append writes null as the word "null" */
-      h("div", { class: "decide" }, btn("Reject", "ghost", () => { const n = nextId(); rejectFlow(pl.id, [t.id], () => { S.ui.card[pl.id] = n; }, f => leave("out-l", f)); }, { ic: "x" }),
-        /* Skip: out of this round, with no record of it anywhere (it can be suggested again later) */
-        btn("Skip", "ghost", () => { const n = nextId(); leave("out-l", () => act(() => mutate(pl.id, p => Core.skip(p, [t.id]))).then(r => { if (r !== undefined) S.ui.card[pl.id] = n; render(); })); }),
-        btn("Approve", "ok", () => { const n = nextId(); leave("out-r", () => approveFlow(pl.id, [t.id], Core.ORIGIN.MANUAL, () => { S.ui.card[pl.id] = n; })); }, { ic: "check", disabled: full ? true : null })));
+      big, h("div", { class: "t", text: t.t }), h("div", { class: "m", text: artistsOf(t.a) + (t.al ? ` · ${t.al}` : "") }), h("div", { class: "why", text: whyText(r.why) || "No matching details available." }), tagsFor(t, r), /* the DOM's own append writes null as the word "null" */
+      h("div", { class: "decide" }, btn("Reject", "ghost", () => { const n = nextId(); rejectFlow(pl, [t.id], () => { S.ui.card[pl.id] = n; }, f => leave("out-l", f)); }, { ic: "x" }),
+        /* Skip stays neutral. The recording can return after the pause. */
+        btn("Skip", "ghost", () => { const n = nextId(); leave("out-l", () => skipShown(pl, [t.id]).then(r => { if (r !== undefined) S.ui.card[pl.id] = n; render(); })); }),
+        btn("Approve", "ok", () => { const n = nextId(); leave("out-r", () => approveFlow(pl, [t.id], Core.ORIGIN.MANUAL, () => { S.ui.card[pl.id] = n; })); }, { ic: "check", disabled: full ? true : null })));
     box.append(card); return;
   }
   const rows = h("div"); box.append(rows); const acts = () => recBatch(pl, sel, full); const onSel = selHandler(box, sel, acts);
   rowsInto(rows, list, "rec:" + pl.id, t => { const r = pl.rels[t.id];
-    return { why: r.why, ctx: pl.id, tags: r.restoredAt ? [{ t: "Restored" }] : [], acts: u.recSel ? [] : [ibtn("x", "Reject " + t.t, () => rejectFlow(pl.id, [t.id]), "rj"), ibtn("next", "Skip " + t.t, () => act(() => mutate(pl.id, p => Core.skip(p, [t.id]))), "sk"), ibtn("check", "Approve " + t.t, () => approveFlow(pl.id, [t.id]), "ap", { disabled: full ? true : null })],
-      sel: u.recSel ? { checked: sel.has(t.id), onchange: on => { if (on) sel.add(t.id); else sel.delete(t.id); onSel(); } } : null }; });
+    return { why: whyText(r.why) || "No matching details available.", ctx: pl.id, tags: r.restoredAt ? [{ t: "Restored" }] : [], acts: u.recSel ? [] : [ibtn("x", "Reject " + t.t, () => rejectFlow(pl, [t.id]), "rj"), ibtn("next", "Skip " + t.t, () => skipShown(pl, [t.id]), "sk"), ibtn("check", "Approve " + t.t, () => approveFlow(pl, [t.id]), "ap", { disabled: full ? true : null })],
+      sel: u.recSel ? { checked: sel.has(t.id), onchange: on => { toggleSelected(sel, pl, t.id, on); onSel(); } } : null }; });
   if (u.recSel) { const b = batchBar(sel, acts()); if (b) box.append(b); }
 }
-const recBatch = (pl, sel, full) => [btn(`Reject ${sel.size}`, "danger sm", () => rejectFlow(pl.id, [...sel], () => sel.clear())), btn(`Skip ${sel.size}`, "sm", () => act(() => mutate(pl.id, p => Core.skip(p, [...sel]))).then(() => { sel.clear(); render(); })), btn(`Approve ${sel.size}`, "ok sm", () => approveFlow(pl.id, [...sel], Core.ORIGIN.BATCH, () => sel.clear()), { disabled: full ? true : null })];
+const recBatch = (pl, sel, full) => [btn(`Reject ${sel.size}`, "danger sm", () => rejectFlow(pl, [...sel], () => sel.clear())), btn(`Skip ${sel.size}`, "sm", () => skipShown(pl, [...sel]).then(() => { sel.clear(); render(); })), btn(`Approve ${sel.size}`, "ok sm", () => approveFlow(pl, [...sel], Core.ORIGIN.BATCH, () => sel.clear()), { disabled: full ? true : null })];
 function tabRejected(box, pl) {
   const u = uiOf(pl.id), sel = selOf(pl.id, "rj");
-  const list = Core.idsIn(pl, "REJECTED").sort((a, b) => (pl.rels[b].changedAt || 0) - (pl.rels[a].changedAt || 0)).map(getTrack).filter(Boolean);
+  const items = Core.idsIn(pl, "REJECTED").sort((a, b) => (pl.rels[b].changedAt || 0) - (pl.rels[a].changedAt || 0)).map(getTrack).filter(Boolean);
+  localFilter(box, pl, u, "rejectedQuery", items, sel, (body, list, filtering) => drawRejected(body, pl, u, sel, list, filtering));
+}
+function drawRejected(box, pl, u, sel, list, filtering) {
+  if (!list.length && filtering) { Q["rj:" + pl.id] = []; box.append(h("p", { class: "empty", text: "No matching rejections." })); return; }
   box.append(h("p", { class: "lede", style: "margin-top:14px", text: "Rejected songs stay out of this playlist's recommendations until you restore them. Other playlists aren't affected." }));
   if (!list.length) { box.append(h("p", { class: "empty", text: "Nothing rejected here." })); return; }
   box.append(h("div", { class: "tool" }, h("div", { class: "seg" }, h("button", { type: "button", "aria-pressed": String(u.rjSel), onclick: () => { u.rjSel = !u.rjSel; sel.clear(); render(); } }, "Select"))));
   const c = Core.counts(pl), full = c.available <= 0 || pl.legacyOver; const rows = h("div"); box.append(rows); const acts = () => rjBatch(pl, sel); const onSel = selHandler(box, sel, acts);
   rowsInto(rows, list, "rj:" + pl.id, t => { const r = pl.rels[t.id]; const tags = []; if (r.from === "APPROVED") tags.push({ t: "Removed from playlist" });
     return { fb: [r.reason, r.text].filter(Boolean).join(": ") || null, tags, ctx: pl.id,
-      acts: u.rjSel ? [] : [moreBtn("Options for " + t.t, t.t, () => [["Back to recommendations", () => act(() => mutate(pl.id, p => Core.restore(p, t.id, "PENDING")), "Back in recommendations."), { ic: "undo" }],
-        ["Add to the playlist", () => act(() => mutate(pl.id, p => Core.restore(p, t.id, "APPROVED")), "Back on the playlist."), { ic: "plus", disabled: full, hint: full ? "The playlist is full" : null }],
+      acts: u.rjSel ? [] : [moreBtn("Options for " + t.t, t.t, () => [["Back to recommendations", () => act(() => restoreShown(pl, [t.id], "PENDING"), "Back in recommendations."), { ic: "undo" }],
+        ["Add to the playlist", () => act(() => restoreShown(pl, [t.id], "APPROVED"), "Back on the playlist."), { ic: "plus", disabled: full, hint: full ? "The playlist is full" : null }],
         ["Open in Spotify", () => openSpotify(t), { ic: "open" }]])],
-      sel: u.rjSel ? { checked: sel.has(t.id), onchange: on => { if (on) sel.add(t.id); else sel.delete(t.id); onSel(); } } : null }; });
+      sel: u.rjSel ? { checked: sel.has(t.id), onchange: on => { toggleSelected(sel, pl, t.id, on); onSel(); } } : null }; });
   if (u.rjSel) { const b = batchBar(sel, acts()); if (b) box.append(b); }
 }
-const rjBatch = (pl, sel) => [btn(`Restore ${sel.size} to recommendations`, "sm", () => act(() => mutate(pl.id, p => [...sel].forEach(id => Core.restore(p, id, "PENDING"))), `Restored ${sel.size}.`).then(() => { sel.clear(); render(); }))];
+function restoreShown(pl, ids, dest) {
+  return mutate(pl.id, p => { checkDecision(p, pl, ids, Core.S.R); ids.forEach(id => Core.restore(p, id, dest)); });
+}
+const rjBatch = (pl, sel) => [btn(`Restore ${sel.size} to recommendations`, "sm", () => act(() => restoreShown(pl, [...sel], "PENDING"), `Restored ${sel.size}.`).then(() => { sel.clear(); render(); }))];
 
 /* ---------- decisions ---------- */
-function approveFlow(id, ids, origin = Core.ORIGIN.MANUAL, after) {
-  return act(() => mutate(id, p => Core.approve(p, ids, origin)), ids.length > 1 ? r => `Approved ${r.length}.` : null).then(r => { if (r !== undefined) { if (after) after(); if (!$("#npw").hidden) renderNp(); } render(); });
+function approveFlow(source, ids, origin = Core.ORIGIN.MANUAL, after) {
+  const pl = typeof source === "string" ? S.pls.get(source) : source, id = pl.id;
+  return act(() => mutate(id, p => { checkDecision(p, pl, ids, Core.S.P); return Core.approve(p, ids, origin); }), ids.length > 1 ? r => `Approved ${r.length}.` : null).then(r => { if (r !== undefined) { if (after) after(); if (!$("#npw").hidden) renderNp(); } render(); });
 }
 /* Rejecting (or removing) takes effect at once: no reason, confirmation or menu first. Then the note offers a reason for exactly
    the songs this rejection changed, in this playlist; each song's changedAt is kept, so a song restored since gets none.
    Its undo arrow reverses exactly that rejection while the note shows; after that, restoring is in the Rejected tab (REJ-011). */
-function rejectFlow(id, ids, after, anim, removed) {
+function rejectFlow(source, ids, after, anim, removed) {
+  const pl = typeof source === "string" ? S.pls.get(source) : source, id = pl.id;
   const run = async () => {
     /* each rejected song as it was just before (for an exact undo) and with the stamp the rejection left (for its reason) */
-    const r = await act(() => mutate(id, p => { const was = Object.fromEntries(ids.map(x => { const o = p.rels[x] || {};
+    const r = await act(() => mutate(id, p => { checkDecision(p, pl, ids, removed ? Core.S.A : Core.S.P); const was = Object.fromEntries(ids.map(x => { const o = p.rels[x] || {};
         return [x, { state: o.state, origin: o.origin || null, mandatory: !!o.mandatory, restoredAt: o.restoredAt || null, pos: p.order.indexOf(x) }]; }));
       return Core.reject(p, ids).map(x => Object.assign({ id: x, at: p.rels[x].changedAt }, was[x])); }));
     if (r === undefined) { noteHide(); return; } /* a failed save: an older note must not look like this rejection's */
@@ -706,14 +892,15 @@ function rejectFlow(id, ids, after, anim, removed) {
 }
 /* Removing an approved song is neutral (owner's decision, 12 Dec 2026): it leaves the playlist, its approval stops counting, and it isn't
    rejected, so it can be suggested again. The note offers undo only: a reason would make it a rejection */
-async function removeFlow(id, ids, after) {
-  const snap = await act(() => mutate(id, p => Core.remove(p, ids))); if (snap === undefined) { noteHide(); return; }
+async function removeFlow(source, ids, after) {
+  const pl = typeof source === "string" ? S.pls.get(source) : source, id = pl.id;
+  const snap = await act(() => mutate(id, p => { checkDecision(p, pl, ids, Core.S.A); return Core.remove(p, ids); })); if (snap === undefined) { noteHide(); return; }
   if (after) after(); render(); if (!snap.length) return; const n = snap.length;
   rejectNote(`${n === 1 ? "Song" : n + " Songs"} Removed`, null, async () => {
-    const why = {}, got = await act(() => mutate(id, p => Core.unremove(p, snap, why))); if (got === undefined) return; render();
+    const why = {}, got = await act(() => mutate(id, p => Core.unremove(p, snap, why, getTrack))); if (got === undefined) return; render();
     if ((why.reset || []).length) { toast("Couldn't put back: the playlist was reset since."); return; }
     const full = (why.full || []).length, back = n - got.length - full, who = k => (k === n ? (n === 1 ? "it" : "they") : String(k)), one = k => k === 1;
-    const parts = [full ? `the playlist is full, so ${who(full)} ${one(full) ? "stays" : "stay"} out` : "", back ? `${who(back)} came back as ${one(back) ? "a suggestion" : "suggestions"} meanwhile` : ""].filter(Boolean).join("; ");
+    const parts = [full ? `the playlist is full, so ${who(full)} ${one(full) ? "stays" : "stay"} out` : "", back ? `${who(back)} ${one(back) ? "is" : "are"} already back` : ""].filter(Boolean).join("; ");
     toast(got.length === n ? "Put back." : `${got.length ? `Put back ${got.length} of ${n}` : "Couldn't put back"}: ${parts}.`); });
 }
 /* the undo arrow: puts back exactly what that rejection changed, for the songs it still holds; says what actually happened */
@@ -752,20 +939,37 @@ async function fillFlow(id) {
 }
 /* the playlist on the user's Spotify: made once (private), then its songs replaced on each update */
 const spSaved = id => ((S.meta.keys.spotify || {}).pls || {})[id] || null;
+const spotifySaves = new Set();
 async function saveToSpotify(pl) {
   const list = pl.order.map(getTrack).filter(Boolean); if (!list.length) return toast("The playlist is empty.");
+  if (list.length !== pl.order.length) return toast("Song details are missing. Spotify was left unchanged.");
+  if (spotifySaves.has(pl.id)) return toast("Already saving this playlist.");
+  spotifySaves.add(pl.id);
   const prev = spSaved(pl.id); S.reports.set(pl.id, { text: "Finding the songs on Spotify…" }); render();
   try {
-    const r = await Spotify.savePlaylist({ name: pl.name, description: "Made with MIXER", tracks: list, id: prev }, msg => { const e = S.reports.get(pl.id); if (e) { e.text = msg; const n = $(".note"); if (n && n.firstChild) n.firstChild.textContent = msg; } });
+    const r = await Spotify.savePlaylist({ name: pl.name, description: "Made with MIXER", tracks: list, id: prev,
+      confirmPartial: (missing, n) => confirmSheet({
+        title: prev ? "Replace the Spotify playlist?" : "Save the available songs?", safe: true,
+        text: `${n} of ${list.length} songs matched. ${prev ? "Updating replaces all current songs on Spotify. " : ""}These unmatched songs will be left out.`,
+        extra: h("ul", { class: "missing" }, missing.map(t => h("li", { text: t.t + " · " + artistsOf(t.a) }))),
+        ok: (prev ? "Replace with " : "Save ") + plural(n, "song")
+      }),
+      current: async () => {
+        const stored = await DB.get("kv", "pl:" + pl.id);
+        return stored.value?.epoch === pl.epoch && JSON.stringify(stored.value.order) === JSON.stringify(pl.order) && spSaved(pl.id) === prev;
+      }
+    }, msg => { const e = S.reports.get(pl.id); if (e) { e.text = msg; const n = S.route.id === pl.id && $(".jobreport"); if (n && n.firstChild) n.firstChild.textContent = msg; } });
     saveTracks(list.filter(t => t.spid));
-    const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: r.id }) }) }); await saveMeta().catch(() => {}); }
-    const miss = r.missing.length ? ` ${plural(r.missing.length, "song")} ${r.missing.length === 1 ? "isn't" : "aren't"} on Spotify: ${r.missing.slice(0, 5).map(t => `“${t.t}”`).join(", ")}${r.missing.length > 5 ? "…" : ""}.` : "";
+    const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: r.id }) }) }); await saveMeta().catch(() => toast("Saved on Spotify. The link could not be stored here.")); }
+    const miss = r.missing.length ? ` ${plural(r.missing.length, "song")} could not be verified on Spotify: ${r.missing.slice(0, 5).map(t => `“${t.t}”`).join(", ")}${r.missing.length > 5 ? "…" : ""}.` : "";
     S.reports.set(pl.id, { text: `${prev && r.id === prev ? "Updated" : "Saved"} on Spotify with ${plural(r.added, "song")}.${miss}`, action: h("a", { class: "lnk", href: r.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) });
   } catch (e) {
+    if (e.code === "CANCELLED") { S.reports.delete(pl.id); render(); return; }
     /* it stopped after making or changing the playlist: remember which one, so trying again updates it instead of making another */
-    if (e.pid) { const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: e.pid }) }) }); await saveMeta().catch(() => {}); }
+    if (e.pid) { const sp = S.meta.keys.spotify; if (sp) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: e.pid }) }) }); await saveMeta().catch(() => toast("Couldn’t store the Spotify playlist link.")); }
       S.reports.set(pl.id, { err: true, text: `Spotify stopped answering after ${plural(e.added, "song")} of ${e.total}, so the playlist there is incomplete. Tap Update on Spotify to finish it.`, action: h("a", { class: "lnk", href: e.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) }); render(); return; }
     S.reports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" ? "Spotify signed you out. Connect again in Settings." : e.status === 403 ? "Spotify refused. In development mode your account must be on the app's user list in the Spotify dashboard, with Premium." : (e.message || "Couldn't save to Spotify.") }); }
+  finally { spotifySaves.delete(pl.id); }
   render();
 }
 function exportCsv(pl) { const list = pl.order.map(getTrack).filter(Boolean); if (!list.length) return toast("The playlist is empty."); download((pl.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "playlist") + ".csv", toCsv(list), "text/csv;charset=utf-8"); toast("CSV saved. Import it with TuneMyMusic or Soundiiz."); }

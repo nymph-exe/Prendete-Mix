@@ -81,17 +81,38 @@ function baseTitle(t) {
     .replace(/\s+[–—]\s+(.*)$/, (m, x) => (editionTail(x) ? "" : m)).replace(/\s+-\s+(.*)$/, (m, x) => (keepPart(x) ? m : "")).replace(/\s(feat|ft)\.?\s.*$/i, ""));
 }
 function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clean") ? m.exp : ""; }
+/* Catalog rows and playlist decisions must agree about distinct cuts. A guest
+   credit can be in the title in one catalog and in the artist list in another. */
+function recordingClash(a, b) {
+  if (a.isrc && a.isrc === b.isrc) return false;
+  const label = t => explicitClass(t) || (t.spx === 1 ? "explicit" : "");
+  if (label(a) && label(b) && label(a) !== label(b)) return true;
+  if (a.dur && b.dur && Math.abs(a.dur - b.dur) > (a.isrc && b.isrc ? 2 : 6)) return true;
+  const guest = t => norm((/\b(?:feat(?:uring)?|ft)\.?\s+([^\]\)）]+)/i.exec(t.t || "") || [])[1] || "");
+  const x = guest(a), y = guest(b);
+  if (x === y) return false;
+  const credits = (t, g) => (" " + norm(t.a) + " ").includes(" " + g + " ");
+  return !!((x && !credits(b, x)) || (y && !credits(a, y)));
+}
+// Most comparisons on a large playlist have different titles. Avoid running every
+// version/guest expression for each pair. Track details can be filled in later.
+const titles = new WeakMap();
+function recordingTitle(t) {
+  const old = titles.get(t);
+  if (old && old.raw === t.t) return old.base;
+  const base = baseTitle(t.t);
+  if (typeof t === "object") titles.set(t, { raw: t.t, base });
+  return base;
+}
 function sameRecording(a, b) {
   if (!a || !b) return false;
   if (a.id && a.id === b.id) return true;
   if (a.isrc && b.isrc && a.isrc === b.isrc) return true;
-  const ea = explicitClass(a), eb = explicitClass(b);
-  if (ea && eb && ea !== eb) return false;
+  const title = recordingTitle(a);
+  if (!title || title !== recordingTitle(b) || recordingClash(a, b)) return false;
   if (versionTags(a.t).join() !== versionTags(b.t).join()) return false;
-  if (!baseTitle(a.t) || baseTitle(a.t) !== baseTitle(b.t)) return false;
   const aa = String(a.a || "").split(/;\s*/).map(norm).filter(Boolean), bb = String(b.a || "").split(/;\s*/).map(norm).filter(Boolean);
   if (!aa.some(x => bb.includes(x)) && norm(firstArtist(a.a)) !== norm(firstArtist(b.a))) return false;
-  if (a.dur && b.dur && Math.abs(a.dur - b.dur) > 6) return false;
   return true;
 }
 function isrcYear(c) {
@@ -125,17 +146,31 @@ function findDuplicate(pl, track, getTrack) {
 }
 
 /* ---------- operations (Section 22 contract) ---------- */
+/* Approval sequence is separate from custom playback order. Existing playlists
+   fall back to their saved decision times, with stable relation order for ties. */
+function markApproved(pl, r) {
+  pl.approvalSeq = (Number.isSafeInteger(pl.approvalSeq) ? pl.approvalSeq : 0) + 1;
+  r.approvalSeq = pl.approvalSeq;
+}
 function addMandatory(pl, ids, getTrack) {
   ids = uniq(ids);
+  if (getTrack) {
+    const seen = [];
+    ids = uniq(ids.map(id => {
+      const t = getTrack(id); if (!t) return id;
+      const key = findDuplicate(pl, t, getTrack) || (seen.find(x => sameRecording(x, t)) || t).id;
+      seen.push(t); return key;
+    }));
+  }
   const fresh = ids.filter(id => stateOf(pl, id) !== S.A);
   const c = counts(pl);
   if (fresh.length > c.available) throw new OpError("CAPACITY", `Only ${c.available} open spot${c.available === 1 ? "" : "s"}, but ${fresh.length} must-include song${fresh.length === 1 ? "" : "s"} selected.`, { needed: fresh.length, available: c.available });
   for (const id of ids) {
-    if (getTrack) { const t = getTrack(id); const dup = t && findDuplicate(pl, t, getTrack); if (dup && dup !== id && stateOf(pl, dup) === S.A) { pl.rels[dup].mandatory = true; continue; } }
     const r = pl.rels[id] || {};
+    unpause(pl, getTrack?.(id));
     if (r.state === S.A) { r.mandatory = true; continue; }
     pl.rels[id] = { state: S.A, mandatory: true, origin: ORIGIN.MANDATORY, recAt: r.recAt || now(), changedAt: now() };
-    pl.order.push(id);
+    markApproved(pl, pl.rels[id]); pl.order.push(id);
   }
   log(pl, "mandatory", { ids });
 }
@@ -146,7 +181,7 @@ function approve(pl, ids, origin = ORIGIN.MANUAL) {
   if (blocked.length) throw new OpError("REJECTED", "Rejected songs have to be restored before they can be approved.", { ids: blocked });
   const c = counts(pl);
   if (pend.length > c.available) throw new OpError("CAPACITY", `Only ${c.available} open spot${c.available === 1 ? "" : "s"} for ${pend.length} selected song${pend.length === 1 ? "" : "s"}.`, { needed: pend.length, available: c.available });
-  for (const id of pend) { const r = pl.rels[id]; r.state = S.A; r.origin = origin; r.changedAt = now(); delete r.reason; delete r.text; pl.order.push(id); }
+  for (const id of pend) { const r = pl.rels[id]; r.state = S.A; r.origin = origin; r.changedAt = now(); delete r.reason; delete r.text; markApproved(pl, r); pl.order.push(id); }
   if (pend.length) log(pl, "approve", { ids: pend, origin });
   return pend;
 }
@@ -163,9 +198,11 @@ function addManual(pl, track, getTrack, restoreRejected = false) {
   else {
     const at = now();
     pl.rels[id] = { state: S.A, origin: ORIGIN.MANUAL, source: "manual", recAt: at, changedAt: at };
-    pl.order.push(id);
+    if (track.isrc) pl.rels[id].isrc = track.isrc;
+    markApproved(pl, pl.rels[id]); pl.order.push(id);
     log(pl, "approve", { ids: [id], origin: ORIGIN.MANUAL });
   }
+  unpause(pl, track);
   return id;
 }
 /* fb.cut: removed to lower the capacity (setCapacity), which is never a judgment of the song */
@@ -219,18 +256,53 @@ function restore(pl, id, dest) {
   if (dest === S.A) {
     const c = counts(pl);
     if (c.available < 1) throw new OpError("CAPACITY", "The playlist is full. Raise its capacity or remove a song first.", { needed: 1, available: 0 });
-    r.state = S.A; r.origin = ORIGIN.RESTORE; pl.order.push(id);
+    r.state = S.A; r.origin = ORIGIN.RESTORE; markApproved(pl, r); pl.order.push(id);
   } else { r.state = S.P; r.restoredAt = now(); }
   delete r.reason; delete r.text; delete r.from; delete r.cut; r.changedAt = now();
   log(pl, "restore", { ids: [id], dest });
 }
-function confirmKeep(pl, id) { const r = pl.rels[id]; if (r && r.state === S.A && r.origin === ORIGIN.FILL) { r.origin = ORIGIN.CONFIRMED; r.changedAt = now(); log(pl, "confirm", { ids: [id] }); } }
+function confirmKeep(pl, id) { const r = pl.rels[id]; if (r && r.state === S.A && r.origin === ORIGIN.FILL) { r.origin = ORIGIN.CONFIRMED; markApproved(pl, r); r.changedAt = now(); log(pl, "confirm", { ids: [id] }); } }
 
-/* Skip, a new round and Remove (owner's decision, 12 Dec 2026). Skip takes a waiting suggestion out of this round and keeps no record
-   of it anywhere (no history, no mark on the song, no preference): it can be suggested again later. */
-function skip(pl, ids) { const out = uniq(ids).filter(id => stateOf(pl, id) === S.P); for (const id of out) delete pl.rels[id]; if (out.length) pl.updatedAt = now(); return out; }
-/* Recalibrate replaces every undecided suggestion: they're cleared before the new round is looked for, so they can come back in it.
-   Only how many were cleared is recorded */
+/* Temporary, playlist-scoped rotation. Only compact keys and expiry rounds survive a reload.
+   No relation, rejection, user history event, preference or artist penalty is created by a skip. */
+const SKIP_ROUNDS = 4;
+function rotationKeys(t) {
+  const keys = [];
+  if (t.id) keys.push("id|" + t.id);
+  if (t.isrc) keys.push("isrc|" + String(t.isrc).toUpperCase().replace(/[\s-]/g, ""));
+  const name = baseTitle(t.t), artist = norm(firstArtist(t.a));
+  if (name && artist) keys.push([artist, name, versionTags(t.t).join(",")].join("|"));
+  return keys.map(k => {
+    let h = 2166136261;
+    for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619);
+    return (h >>> 0).toString(36);
+  });
+}
+function cooling(pl, t, includeWaiting = false) {
+  if (!t || (!pl.pauses && !(includeWaiting && pl.offers))) return false;
+  const round = pl.round || 0;
+  return rotationKeys(t).some(k => (pl.pauses?.[k] >= round) || (includeWaiting && pl.offers?.[k] >= round));
+}
+function rotate(pl, name, tracks, rounds) {
+  const round = pl.round || 0, entries = new Map(Object.entries(pl[name] || {}).filter(([, n]) => Number.isInteger(n) && n >= round && n <= round + SKIP_ROUNDS));
+  for (const t of tracks) for (const k of rotationKeys(t)) {
+    entries.delete(k); entries.set(k, round + rounds);
+  }
+  if (entries.size) pl[name] = Object.fromEntries([...entries].slice(-4096));
+  else delete pl[name];
+}
+function unpause(pl, t) {
+  if (t && (pl.pauses || pl.offers)) for (const k of rotationKeys(t)) { delete pl.pauses?.[k]; delete pl.offers?.[k]; }
+}
+function skip(pl, ids, getTrack) {
+  const out = uniq(ids).filter(id => stateOf(pl, id) === S.P);
+  if (out.length) {
+    rotate(pl, "pauses", out.map(id => getTrack?.(id) || { id, isrc: pl.rels[id].isrc }), SKIP_ROUNDS);
+    for (const id of out) delete pl.rels[id];
+    pl.updatedAt = now();
+  }
+  return out;
+}
 /* rounds (register O09): pl.round counts them; every waiting suggestion carries the round that found it, and relToken names one exact
    suggestion (its round and when it was suggested), so a pick taken from it can't approve a later suggestion of the same song */
 const relToken = (pl, id) => { const r = pl.rels[id]; return r ? `${r.round || 0}:${r.v != null ? "v" + r.v : r.recAt || 0}` : null; };
@@ -240,18 +312,21 @@ function clearUndecided(pl, o = {}) { const ids = idsIn(pl, S.P), rels = o.keep 
   const prev = pl.cleared; if (o.keep && prev && Array.isArray(prev.rels) && prev.epoch === pl.epoch && prev.round === (pl.round || 0) && !ids.some(id => (pl.rels[id].round || 0) === prev.round))
     for (const [id, rel] of prev.rels) if (!rels.some(([x]) => x === id) && !pl.rels[id]) rels.push([id, rel]);
   for (const id of ids) delete pl.rels[id]; pl.round = (pl.round || 0) + 1; if (ids.length) log(pl, "round", { cleared: ids.length });
+  rotate(pl, "pauses", [], 0);
+  // Give unreviewed suggestions two rounds off in Classic, including alternate catalog IDs.
+  rotate(pl, "offers", ids.map(id => o.getTrack?.(id) || { id }), 1);
   if (o.keep) pl.cleared = { round: pl.round, epoch: pl.epoch, rels };
   return o.keep ? { ids, rels, epoch: pl.epoch, round: pl.round } : ids; }
 /* a round that failed (offline, out of AI requests…) or was stopped before adding anything puts the cleared suggestions back, but only
    while it still owns the queue: no newer round since (even an empty one), nothing added in it, no reset; a song that came back
    meanwhile isn't duplicated */
-function restoreUndecided(pl, snap) {
+function restoreUndecided(pl, snap, getTrack) {
   if (!snap || !snap.rels || snap.epoch !== pl.epoch || (snap.round != null && (pl.round || 0) !== snap.round)) return [];
   if (Object.values(pl.rels).some(r => r.state === S.P && (r.round || 0) === snap.round)) return [];
   /* a round that added songs owns the queue even when every one of them has since been skipped, approved or rejected: the old queue
      doesn't come back over those decisions (compendium STATE-01) */
   if (snap.round != null && pl.addedRound === snap.round) return []; const back = [];
-  for (const [id, rel] of snap.rels) if (!pl.rels[id]) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
+  for (const [id, rel] of snap.rels) if (!pl.rels[id] && !(getTrack && getTrack(id) && findDuplicate(pl, getTrack(id), getTrack))) { pl.rels[id] = JSON.parse(JSON.stringify(rel)); back.push(id); }
   if (back.length) log(pl, "round-back", { restored: back.length }); if (pl.cleared && pl.cleared.round === snap.round) delete pl.cleared; return back; }
 /* a round that ended (whether or not it found anything) no longer hands its cleared queue on (review, 13 Dec) */
 function roundDone(pl, round) { if (pl.cleared && (round == null || pl.cleared.round === round)) { delete pl.cleared; return true; } return false; }
@@ -263,9 +338,12 @@ function remove(pl, ids) {
   if (ids.length) log(pl, "remove", { ids }); return snap;
 }
 /* undo of a removal: back where it was, as it was, if it hasn't come back meanwhile and there's room */
-function unremove(pl, snap, why) {
+function unremove(pl, snap, why, getTrack) {
   const done = []; if (why) { why.full = []; why.reset = []; }
-  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (x.epoch != null && x.epoch !== pl.epoch) { if (why) why.reset.push(x.id); continue; } if (pl.rels[x.id]) continue; if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
+  for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (x.epoch != null && x.epoch !== pl.epoch) { if (why) why.reset.push(x.id); continue; } const t = getTrack && getTrack(x.id);
+    if (pl.rels[x.id] || (t && findDuplicate(pl, t, getTrack)) ||
+        (x.rel.isrc && Object.values(pl.rels).some(r => r.isrc === x.rel.isrc))) continue;
+    if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
     pl.rels[x.id] = Object.assign(JSON.parse(JSON.stringify(x.rel)), { changedAt: now() }); pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); done.push(x.id); }
   if (done.length) log(pl, "unremove", { ids: done }); return done;
 }
@@ -277,6 +355,7 @@ function appendCandidates(pl, tracks, { batchId, source }, getTrack) {
     if (dup) { if (stateOf(pl, dup) === S.R) rejectedSkip++; else dupes++; continue; }
     if (added.some(x => sameRecording(getTrack(x) || { id: x }, t))) { dupes++; continue; }
     pl.relSeq = (pl.relSeq || 0) + 1; pl.rels[t.id] = { state: S.P, batch: batchId, source: source || "recalibrate", round: pl.round || 0, v: pl.relSeq, recAt: now(), changedAt: now() };
+    if (t.isrc) pl.rels[t.id].isrc = t.isrc;
     added.push(t.id);
   }
   if (added.length && pl.cleared && pl.cleared.round === (pl.round || 0)) delete pl.cleared; /* this round has its own queue now */
@@ -334,8 +413,9 @@ function editDirection(pl, direction, { reset = false } = {}) {
   pl.direction = direction; pl.dirRev = (pl.dirRev || 0) + 1; /* a run started on the old direction can't save into the new one */
   delete pl.cleared; /* suggestions cleared under the old direction are never put back under the new one */
   if (reset) {
+    delete pl.pauses; delete pl.offers;
     const keep = {}; const keepOrder = [];
-    for (const id of pl.order) { const r = pl.rels[id]; if (r && r.mandatory) { keep[id] = { state: S.A, mandatory: true, origin: ORIGIN.MANDATORY, recAt: r.recAt, changedAt: now() }; keepOrder.push(id); } }
+    for (const id of pl.order) { const r = pl.rels[id]; if (r && r.mandatory) { keep[id] = { state: S.A, mandatory: true, origin: ORIGIN.MANDATORY, recAt: r.recAt, changedAt: now() }; if (r.approvalSeq) keep[id].approvalSeq = r.approvalSeq; keepOrder.push(id); } }
     const before = counts(pl);
     pl.rels = keep; pl.order = keepOrder; pl.status = "IN_PROGRESS"; pl.completedAt = null; pl.epoch++; pl.resetAt = now(); pl.batches = [];
     log(pl, "reset", { before });
@@ -404,12 +484,17 @@ function cutIds(pl) {
 function evidence(pl, getTrack) {
   const e = { manual: [], delegated: [], rejected: [], pending: [], mandatory: [] }; const cut = cutIds(pl);
   for (const id of pl.order) { const r = pl.rels[id], t = getTrack(id); if (!t) continue; (MANUAL_ORIGINS.has(r.origin) ? e.manual : e.delegated).push(t); if (r.mandatory) e.mandatory.push(t); }
+  const tie = new Map(Object.keys(pl.rels).map((id, i) => [id, i]));
+  e.manual.sort((a, b) => {
+    const x = pl.rels[a.id], y = pl.rels[b.id];
+    return (x.approvalSeq || 0) - (y.approvalSeq || 0) || (x.changedAt || 0) - (y.changedAt || 0) || tie.get(a.id) - tie.get(b.id);
+  });
   for (const k in pl.rels) { const r = pl.rels[k], t = getTrack(k); if (!t) continue; if (r.state === S.R) e.rejected.push({ t, reason: r.reason || null, text: r.text || null, from: r.from || null, cut: cut.has(k) }); else if (r.state === S.P) e.pending.push(t); }
   return e;
 }
 
-const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, sameRecording, isrcYear,
-  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, addManual, approve, reject, setRejectReason, undoReject, restore, confirmKeep, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
+const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, recordingClash, sameRecording, isrcYear,
+  createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, addManual, approve, reject, setRejectReason, undoReject, restore, confirmKeep, SKIP_ROUNDS, cooling, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

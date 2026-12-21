@@ -35,7 +35,7 @@ const plural = (n, w, p) => `${n} ${n === 1 ? w : p || w + "s"}`;
 /* a song's reason for being suggested; older saves can hold "null" where a reason was missing */
 const whyText = w => String(w || "").replace(/^(null|undefined)(,\s*|$)/, "").trim() || null;
 const meta = t => [artistsOf(t.a), t.al, t.y].filter(Boolean).join(" · ");
-const spLink = t => t.spl || (t.f && t.f.sp) || "https://open.spotify.com/search/" + encodeURIComponent((t.t + " " + Core.firstArtist(t.a)).trim());
+const spLink = t => window.Spotify?.verified?.(t) ? "https://open.spotify.com/track/" + t.spid : "https://open.spotify.com/search/" + encodeURIComponent((t.t + " " + Core.firstArtist(t.a)).trim());
 let toastT = 0;
 /* notes sit just under the header and a tab bar stuck at the top, never over their buttons (on a narrow phone the undo arrow
    would cover Settings) */
@@ -161,10 +161,15 @@ function adoptMeta(next) { for (const k of Object.keys(S.meta)) if (!(k in next)
     else S.meta[k] = nx; } }
 /* extra: other writes that must land in the same transaction (a new or deleted playlist with the order that lists it).
    The stored settings are read, merged and written in one transaction; the lock also keeps this tab's saves in order. */
-function saveMeta(extra = []) {
+function saveMeta(extra = [], change) {
   const run = async () => {
     const mine = metaCopy(S.meta), base = metaCopy(META_BASE);
-    const next = await DB.update(extra, "kv", "meta", stored => base && stored && typeof stored === "object" ? mergeMeta(base, mine, fixMeta(metaCopy(stored))) : mine);
+    const next = await DB.update(extra, "kv", "meta", stored => {
+      const draft = base && stored && typeof stored === "object" ? mergeMeta(base, mine, fixMeta(metaCopy(stored))) : metaCopy(mine);
+      // A staged setting only becomes visible after the transaction succeeds.
+      if (change) change(draft);
+      return draft;
+    });
     /* in memory, the order lists only playlists this tab has (or is saving now): one another tab added shows up when its own message does */
     const known = id => S.pls.has(id) || (mine.order || []).includes(id), here = Object.assign({}, next, { order: (next.order || []).filter(known) });
     adoptMeta(mergeMeta(mine, metaCopy(S.meta), here)); metaBase(here); announce({ t: "meta" });
@@ -187,10 +192,11 @@ function mutate(id, fn, opt = {}) {
         if (stored === undefined) { gone = true; throw new Core.OpError("GONE", "This playlist was deleted in another tab."); }
         let cur = mine; if (stored && (stored.updatedAt || 0) > (mine.updatedAt || 0)) { try { cur = fresher = Core.checkShape(stored); } catch {} }
         if (opt.epoch != null && cur.epoch !== opt.epoch) throw new Core.OpError("STALE", "This playlist was reset while that was running, so the results were dropped.");
+        if (opt.round != null && cur.round !== opt.round) throw new Core.OpError("STALE", "Another round started. Its recommendations are kept.");
         if (opt.rev != null && (cur.dirRev || 0) !== opt.rev) throw new Core.OpError("STALE", "The direction changed while that was running, so the rest of its results weren't saved. Recalibrate to use the new one.");
         /* checked again once this save holds the lock: Stop may have been pressed while it waited */
         if (opt.cancelled && opt.cancelled()) throw new Core.OpError("STOPPED", "Stopped before this was saved.");
-        next = clone(cur); result = fn(next); Core.validate(next); next.updatedAt = Date.now();
+        next = clone(cur); result = fn(next); Core.validate(next); next.updatedAt = Math.max(Date.now(), (cur.updatedAt || 0) + 1);
         tr = (typeof opt.tracks === "function" ? opt.tracks(result, next) : opt.tracks || []).filter(Boolean);
         return next;
       });
@@ -208,16 +214,48 @@ async function act(fn, okMsg) { try { const r = await fn(); if (okMsg) toast(typ
 
 /* ---------- sheets ---------- */
 const sheetStack = [];
-function sheet({ title, cls = "", label, build, onClose }) {
+const topDialog = () => sheetStack.at(-1)?.box || (!$("#npw").hidden && $("#npw .sheet"));
+function syncDialogs() {
+  const active = topDialog();
+  for (const el of $$("header.top,#view,#player,#rjnote,.sheetwrap")) el.inert = !!active && !el.contains(active);
+}
+function closeSheets() {
+  for (const s of sheetStack.slice().reverse()) s.close(null, true);
+  if (!$("#npw").hidden) closeNp();
+}
+window.addEventListener("popstate", () => {
+  const item = sheetStack.at(-1);
+  if (item?.marker && history.state?.mixerSheet !== item.marker) item.close(null, true);
+});
+document.addEventListener("keydown", e => {
+  const box = topDialog();
+  if (!box || e.key !== "Tab") return;
+  const items = $$('button,input,textarea,select,a[href],summary,[tabindex]', box)
+    .filter(x => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length);
+  const ends = e.shiftKey ? items.reverse() : items;
+  if (!box.contains(document.activeElement) || document.activeElement === ends.at(-1)) {
+    e.preventDefault(); ends[0]?.focus();
+  }
+});
+function sheet({ title, cls = "", label, build, onClose, back = false }) {
   const wrap = h("div", { class: "sheetwrap" }); const sc = h("div", { class: "scrim" });
   const box = h("div", { class: "sheet " + cls, role: "dialog", "aria-modal": "true", "aria-label": label || title || "Dialog" });
   const last = document.activeElement; let closed = false;
-  const close = v => { if (closed) return; closed = true; wrap.remove(); sheetStack.splice(sheetStack.indexOf(api), 1); if (last && last.focus && document.contains(last)) last.focus(); onClose && onClose(v); };
-  const api = { close, box };
+  // Give catalog search its own Back step without leaving the playlist.
+  const marker = back ? Core.uid("dialog") : null;
+  if (marker) history.pushState({ mixerSheet: marker }, "");
+  const close = (v, navigating = false) => {
+    if (closed) return;
+    closed = true; wrap.remove(); sheetStack.splice(sheetStack.indexOf(api), 1); syncDialogs();
+    if (marker && !navigating && history.state?.mixerSheet === marker) history.back();
+    if (last?.isConnected) last.focus({ preventScroll: true });
+    onClose?.(v);
+  };
+  const api = { close, box, marker };
   box.append(ibtn("x", "Close", () => close(null), "x")); if (title) box.append(h("h2", { text: title }));
-  wrap.append(sc, box); sc.onclick = () => close(null); $("#sheets").append(wrap); sheetStack.push(api);
+  wrap.append(sc, box); sc.onclick = () => close(null); $("#sheets").append(wrap); sheetStack.push(api); syncDialogs();
   const kids = build(close, box); box.append(...[].concat(kids).flat(9).filter(Boolean));
-  setTimeout(() => { const f = box.querySelector("[autofocus]") || box.querySelector(".x"); f && f.focus(); }, 30);
+  setTimeout(() => { if (box !== topDialog()) return; const f = box.querySelector("[autofocus]") || box.querySelector(".x"); f && f.focus(); }, 30);
   return api;
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape") { if (sheetStack.length) sheetStack[sheetStack.length - 1].close(null); else if (!$("#npw").hidden) closeNp(); } });
@@ -231,10 +269,10 @@ function menuSheet(title, items) {
 /* the "⋯" next to a song or setting: label is what a screen reader says, title heads the list */
 const moreBtn = (label, title, items) => ibtn("more", label, () => menuSheet(title, typeof items === "function" ? items() : items));
 const openSpotify = t => window.open(spLink(t), "_blank", "noopener,noreferrer");
-function confirmSheet({ title, text, ok = "OK", cls = "red", cancel = "Cancel", extra }) {
+function confirmSheet({ title, text, ok = "OK", cls = "red", cancel = "Cancel", extra, safe = false }) {
   return new Promise(res => sheet({ title, onClose: v => res(!!v), build: close => [
     text ? (typeof text === "string" ? h("p", { class: "lede", text }) : text) : null, extra || null,
-    h("div", { class: "foot" }, btn(cancel, "ghost", () => close(false)), btn(ok, cls, () => close(true), { autofocus: true }))] }));
+    h("div", { class: "foot" }, btn(cancel, "ghost", () => close(false), { autofocus: safe || null }), btn(ok, cls, () => close(true), { autofocus: !safe || null }))] }));
 }
 /* Optional rejection feedback (FB-001..012), asked only after the songs are already rejected: a reason is never required.
    save({ reason, text }) stores it; the sheet stays open until that worked or it's closed. Closing it changes nothing.
@@ -341,8 +379,12 @@ const playing = () => !!P.k && (P.loading || !A.paused);
 function start() {
   const t = getTrack(P.q[P.i]); if (!t) return; if (P.retried && P.retried !== t.id) P.retried = null; P.k = t.id; const seq = ++P.seq; showPlayer(); markRows(); media(t); P.loading = true;
   try { A.src = SILENT; A.play().catch(() => {}); } catch {}
-  sampleUrl(t).then(u => { if (seq !== P.seq) return; P.loading = false; if (!u) { A.pause(); toast("No sample found for this one. Try Spotify ↗"); markRows(); updatePlayBtns(); return; } A.src = u; A.play().catch(playErr); })
-    .catch(() => { if (seq !== P.seq) return; P.loading = false; A.pause(); toast("Couldn't reach the sample. Check your connection."); markRows(); updatePlayBtns(); });
+  const unavailable = msg => {
+    P.loading = false; P.cue = true; A.pause(); A.removeAttribute("src"); A.load();
+    toast(msg); markRows(); updatePlayBtns();
+  };
+  sampleUrl(t).then(u => { if (seq !== P.seq) return; P.loading = false; if (!u) { return unavailable("No sample found for this one. Try Spotify ↗"); } A.src = u; A.play().catch(playErr); })
+    .catch(() => { if (seq !== P.seq) return; unavailable("Couldn't reach the sample. Check your connection."); });
 }
 function playErr(e) { if (e && e.name === "NotAllowedError") toast("Tap play to start the sample."); }
 /* next/previous from the player while reviewing recommendation cards turns the card too, so the card and the sample match */
@@ -361,26 +403,26 @@ function syncPlayer() { if (!P.k || stillIn(P.k)) return; let j = P.i + 1; while
   if (j < P.q.length) { P.i = j; P.k = P.q[j]; P.cue = true; const t = getTrack(P.k); if (t) { showPlayer(); media(t); } markRows(); cardFollows(); }
   else { P.k = null; P.cue = false; try { A.removeAttribute("src"); A.load(); } catch {} $("#player").hidden = true; markRows(); } }
 /* Play from the player: a song queued while paused starts from its own sample */
-function resume() { if (P.cue) { P.cue = false; start(); return; } if (A.paused) A.play().catch(playErr); else A.pause(); }
+function resume() { if (P.loading) return; if (P.cue) { P.cue = false; start(); return; } if (A.paused) A.play().catch(playErr); else A.pause(); }
 A.addEventListener("ended", () => { if (P.loading) return; A.currentTime = 0; A.play().catch(() => markRows()); }); /* in case a browser ignores loop */
 A.addEventListener("error", () => { if (P.loading || !A.src || A.src.startsWith("data:")) return; const t = getTrack(P.k); if (t && t.dz && P.retried !== t.id) { P.retried = t.id; t.prevAt = 0; start(); return; } toast("This sample couldn't load."); markRows(); updatePlayBtns(); });
 A.addEventListener("play", () => { markRows(); updatePlayBtns(); }); A.addEventListener("pause", () => { markRows(); updatePlayBtns(); });
 let seeking = false;
 A.addEventListener("timeupdate", () => { if (P.loading) return; const d = A.duration || 30, c = A.currentTime || 0; $("#pfill").style.width = Math.min(100, (c / d) * 100) + "%"; if (!$("#npw").hidden && !seeking) { const sk = $("#seek"); sk.max = d; sk.value = c; $("#tcur").textContent = fmt(c); $("#tdur").textContent = fmt(d); } });
-function markRows() { $$(".row.cur,.rcard.cur").forEach(r => r.classList.remove("cur", "playing")); if (!P.k) return; $$(`[data-k="${CSS.escape(P.k)}"]`).forEach(r => { r.classList.add("cur"); r.classList.toggle("playing", !A.paused && !P.loading); }); }
+function markRows() { $$("[data-k].cur").forEach(r => r.classList.remove("cur", "playing")); if (!P.k) return; $$(`[data-k="${CSS.escape(P.k)}"]`).forEach(r => { r.classList.add("cur"); r.classList.toggle("playing", !A.paused && !P.loading); }); }
 function showPlayer() { const t = getTrack(P.k); if (!t) return; $("#player").hidden = false; $("#pcov").replaceChildren(h("div", { class: "cov" }, coverEl(t))); $("#pt").textContent = t.t; $("#pm").textContent = artistsOf(t.a); updatePlayBtns(); if (!$("#npw").hidden) renderNp(); }
 function updatePlayBtns() { const paused = A.paused || P.loading; for (const id of ["#pplay", "#nplay"]) { const b = $(id); b.innerHTML = I(paused ? "play" : "pause"); b.setAttribute("aria-label", paused ? "Play" : "Pause"); } }
 function media(t) { if (!("mediaSession" in navigator)) return; try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.t, artist: artistsOf(t.a), album: t.al || "MIXER", artwork: https(t.cov) && !/^data:/.test(t.cov) ? [{ src: t.cov, sizes: "250x250" }] : [] });
   navigator.mediaSession.setActionHandler("play", () => (P.cue ? resume() : A.play().catch(playErr))); navigator.mediaSession.setActionHandler("pause", () => A.pause()); navigator.mediaSession.setActionHandler("nexttrack", next); navigator.mediaSession.setActionHandler("previoustrack", prev); } catch {} }
 let npLast = null;
-function openNp() { npLast = document.activeElement; renderNp(); $("#npw").hidden = false; $("#npw .x").focus(); }
-function closeNp() { $("#npw").hidden = true; if (npLast && npLast.focus) npLast.focus(); }
+function openNp() { npLast = document.activeElement; renderNp(); $("#npw").hidden = false; syncDialogs(); $("#npw .x").focus(); }
+function closeNp() { $("#npw").hidden = true; syncDialogs(); if (npLast && npLast.focus) npLast.focus(); }
 function renderNp() {
   const t = getTrack(P.k); if (!t) return; $("#npcov").replaceChildren(coverEl(t)); $("#npt").textContent = t.t; $("#npm").textContent = meta(t);
   const c = P.ctx && S.pls.get(P.ctx); const r = c && c.rels[t.id];
   $("#npwhy").textContent = (r && whyText(r.why)) || ""; $("#npctx").textContent = c ? `${c.name} · ${r ? { APPROVED: "On the playlist", PENDING: "Recommendation", REJECTED: "Rejected" }[r.state] : "Not in this playlist"}` : "";
   const acts = $("#npacts"); acts.replaceChildren();
-  if (c && r && r.state === "PENDING") acts.append(btn("Reject", "ghost sm", () => { closeNp(); rejectFlow(c.id, [t.id]); }), btn("Approve", "ok sm", () => approveFlow(c.id, [t.id]), { ic: "check" }));
+  if (c && r && r.state === "PENDING") acts.append(btn("Reject", "ghost sm", () => { closeNp(); rejectFlow(c, [t.id]); }), btn("Approve", "ok sm", () => approveFlow(c, [t.id]), { ic: "check" }));
   acts.append(h("a", { class: "lnk", href: spLink(t), target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗", style: "align-self:center" }));
   updatePlayBtns(); const d = A.duration || 30; $("#seek").max = d; $("#seek").value = A.currentTime || 0; $("#tcur").textContent = fmt(A.currentTime); $("#tdur").textContent = fmt(d);
 }

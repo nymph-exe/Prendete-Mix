@@ -82,7 +82,7 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   ok("artist genres by exact name", JSON.stringify(await SP.artistGenres("Young Miko")) === JSON.stringify(["trap latino", "reggaeton"]));
   ok("artist genres: a different name gives nothing", (await SP.artistGenres("Young M")) === null);
   refuse429 = 1; const sl = await SP.searchTracks("slow 429"); ok("a busy answer (429) waits and tries again", sl.length === 1);
-  const list = [t7, may, none, ...Array.from({ length: 150 }, (_, i) => ({ id: "x" + i, t: "Filler " + i, a: "Someone", spid: "f" + String(i).padStart(21, "0"), spv: 2 }))];
+  const list = [t7, may, none, ...Array.from({ length: 150 }, (_, i) => ({ id: "x" + i, t: "Filler " + i, a: "Someone", spid: "f" + String(i).padStart(21, "0"), spv: 3, spProof: { sp: "f" + String(i).padStart(21, "0"), t: "Filler " + i, a: "Someone" } }))];
   const res = await SP.savePlaylist({ name: "Préndete 🔥", tracks: list });
   const posts = calls.filter(c => /playlists\/PL1\/items/.test(c.u.pathname)).map(c => JSON.parse(c.o.body).uris.length);
   ok("saving makes a private playlist and adds songs 100 at a time", res.id === "PL1" && JSON.stringify(posts) === "[100,52]" && JSON.parse(calls.find(c => c.u.pathname === "/v1/me/playlists").o.body).public === false, posts);
@@ -90,6 +90,40 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   const c0 = calls.length; const upd = await SP.savePlaylist({ name: "Préndete 🔥", tracks: list.slice(0, 2), id: "PL1" });
   const put = calls.slice(c0).find(c => c.o.method === "PUT"); ok("updating replaces the songs of the same playlist", upd.id === "PL1" && put && JSON.parse(put.o.body).uris.length === 2 && !calls.slice(c0).some(c => c.u.pathname === "/v1/me/playlists"));
   const gone = await SP.savePlaylist({ name: "X", tracks: list.slice(0, 2), id: "GONE" }); ok("a playlist deleted on Spotify is made again", gone.id === "PL1");
+  // Regression for an unrelated recording supplied by a cached link, a provider link or an ISRC lookup.
+  const badId = "z".repeat(22), goodId = "a".repeat(22);
+  const desired = { t: "Not Like Us", a: "Kendrick Lamar", dur: 274, exp: "explicit" };
+  const right = T(goodId, desired.t, desired.a, "TEST00000001", true, 274000);
+  const wrong = T(badId, "Not Like Cheddar", "Unrelated artist", "TEST00000001", true, 274000);
+  const candidate = (id, fields) => ({ id, ...desired, ...fields });
+  let allow = true;
+  globalThis.__hook = u => {
+    if (u.pathname === "/v1/tracks/" + badId) return reply(200, wrong);
+    if (u.pathname === "/v1/search") return reply(200, only(allow && u.searchParams.get("q").startsWith("track:") ? [wrong, right] : [wrong]));
+  };
+  for (const [id, fields] of [
+    ["old", { spid: badId, spv: 2 }], ["isrc", { isrc: "TEST00000001" }],
+    ["link", { f: { sp: "https://open.spotify.com/track/" + badId } }],
+    ["cache", { spid: badId, spv: 3, spProof: SP.parse(wrong) }]
+  ]) {
+    const begin = calls.length;
+    await SP.savePlaylist({ name: "Test", id: id === "link" ? undefined : "PL1", tracks: [candidate(id, fields)] });
+    const sent = calls.slice(begin).find(c => c.u.pathname.endsWith("/items"));
+    ok("direct save checks the " + id + " route and sends only the right track", sent && JSON.parse(sent.o.body).uris.join() === "spotify:track:" + goodId);
+  }
+  ok("a shared guest alone cannot identify an artist", !SP.same({ ...desired, a: desired.a + "; Common" }, { ...desired, a: "Other; Common" }));
+  ok("even a matching code cannot override a different title", !SP.same(candidate("x", { isrc: "TEST00000001" }), SP.parse(wrong)));
+  ok("conflicting codes stay unmatched", !SP.same(candidate("x", { isrc: "TEST00000002" }), SP.parse(right)));
+  ok("a featured credit can move from title to artist list", SP.same({ t: "X (feat. B)", a: "A" }, { t: "X", a: "A; B" }));
+  allow = false;
+  const beforeWrites = calls.length;
+  const empty = await SP.savePlaylist({ id: "PL1", tracks: [candidate("wrong-only")] }).catch(e => e);
+  const missing = candidate("missing");
+  const partial = await SP.savePlaylist({ id: "PL1", tracks: [t7, missing], confirmPartial: async rows => rows[0] !== missing }).catch(e => e);
+  const stale = await SP.savePlaylist({ id: "PL1", tracks: [t7], current: async () => false }).catch(e => e);
+  ok("unverified, cancelled or stale replacements never write", /No songs matched/.test(empty.message) && partial.code === "CANCELLED" &&
+    /changed/.test(stale.message) && !calls.slice(beforeWrites).some(c => ["PUT", "POST"].includes(c.o.method)));
+  globalThis.__hook = null;
   /* the merged search: one song from three catalogs becomes one record */
   globalThis.Core = require(APP + "/core.js"); globalThis.Spotify = SP; const C = require(APP + "/catalog.js");
   C.Deezer.search = async () => [{ id: "dz:10", dz: 10, t: "Mayores", a: "Becky G; Bad Bunny", aid: [1], isrc: null, exp: "", prev: "https://cdn/p.mp3", rank: 900000, dur: 202 }];
@@ -127,7 +161,7 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   /* Spotify stops answering halfway through a save: the error says which playlist and how far it got, so it's finished by updating */
   SP.configure({ id: ID, tok: { at: "ATP", rt: "R", exp: Date.now() + 3e6 }, timeout: 15000 }); let posts2 = 0;
   globalThis.__hook = (u, o) => (/\/v1\/playlists\/PL1\/items/.test(u.pathname) && o.method === "POST" && ++posts2 === 2 ? reply(500, { error: { message: "Spotify broke" } }) : null);
-  const big = Array.from({ length: 250 }, (_, i) => ({ id: "y" + i, t: "Y " + i, a: "Someone", spid: "g" + String(i).padStart(21, "0"), spv: 2 }));
+  const big = Array.from({ length: 250 }, (_, i) => ({ id: "y" + i, t: "Y " + i, a: "Someone", spid: "g" + String(i).padStart(21, "0"), spv: 3, spProof: { sp: "g" + String(i).padStart(21, "0"), t: "Y " + i, a: "Someone" } }));
   const pe = await SP.savePlaylist({ name: "Half", tracks: big }).catch(x => x);
   ok("a save that breaks halfway reports the playlist and how many songs it has", pe instanceof Error && pe.pid === "PL1" && pe.added === 100 && pe.total === 250, pe && { pid: pe.pid, added: pe.added, total: pe.total });
   globalThis.__hook = null;

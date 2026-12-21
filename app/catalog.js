@@ -493,11 +493,9 @@ const SP = () => G.Spotify || null;
 const songKey = t => Core.norm(Core.baseTitle ? Core.baseTitle(t.t) || t.t : t.t) + "|" + Core.norm(Core.firstArtist(t.a)) + "|" + Core.versionTags(t.t).join(",");
 /* same title, artist and version can still be two recordings: an explicit and a clean edit, or two cuts minutes apart. Those stay apart,
    so a clean edit's Spotify link or ISRC never ends up on the explicit song */
-const clash = (a, b) => { const ea = Core.explicitClass(a) || (a.spx === 1 ? "explicit" : ""), eb = Core.explicitClass(b) || (b.spx === 1 ? "explicit" : "");
-  if (ea && eb && ea !== eb) return true; if ((ea === "clean" && b.spx === 1) || (eb === "clean" && a.spx === 1)) return true;
-  return !!(a.dur && b.dur && Math.abs(a.dur - b.dur) > 6) || !!(a.isrc && b.isrc && a.isrc !== b.isrc && a.dur && b.dur && Math.abs(a.dur - b.dur) > 2); };
-function mergeInto(base, x) { if (!base.isrc && x.isrc) base.isrc = x.isrc; if (!base.exp && x.exp) base.exp = x.exp; if (x.spx != null && base.spx == null) base.spx = x.spx; if (!base.prev && x.prev) { base.prev = x.prev; base.prevAt = x.prevAt || Date.now(); }
-  if (!base.cov && x.cov) base.cov = x.cov; if (x.it && !base.it) { base.it = x.it; base.am = x.link; } if (x.sp && !base.spid) { base.spid = x.sp; base.spl = x.link; base.spv = 2; } return base; } /* spv 2: matched under the exact rules */
+const clash = Core.recordingClash;
+function mergeInto(base, x) { if (x.sp && SP()?.attach && !SP().attach(base, x)) return base; if (!base.isrc && x.isrc) base.isrc = x.isrc; if (!base.exp && x.exp) base.exp = x.exp; if (x.spx != null && base.spx == null) base.spx = x.spx; if (!base.prev && x.prev) { base.prev = x.prev; base.prevAt = x.prevAt || Date.now(); }
+  if (!base.cov && x.cov) base.cov = x.cov; if (x.it && !base.it) { base.it = x.it; base.am = x.link; } return base; }
 async function searchAll(q, limit = 15) {
   const sp = SP(); const [dzr, itr, spr] = await Promise.all([Deezer.search(q, limit).catch(() => null), ITunes.search(q, limit).catch(() => null), sp && sp.ready() ? sp.searchTracks(q, 10).catch(() => null) : null]);
   if (dzr === null && itr === null && !spr) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; }
@@ -508,8 +506,13 @@ async function searchAll(q, limit = 15) {
   (itr || []).forEach(t => { const have = twin(t); if (have) mergeInto(have, t); else if (extra-- > 0) put(t); });
   const spOnly = []; (spr || []).forEach(t => { const have = twin(t); if (have) mergeInto(have, t); else spOnly.push(t); });
   /* songs only Spotify found: the same recording on Deezer by its ISRC, so it can be played and saved like any other */
-  await Promise.all(spOnly.slice(0, 5).map(async x => { if (!x.isrc) return; const d = await Deezer.byIsrc(x.isrc); if (d) put(mergeInto(d, x)); }));
-  return { tracks: out, from: { deezer: dzr !== null, apple: itr !== null, spotify: !!spr } };
+  const resolved = await Promise.all(spOnly.slice(0, 5).map(async x => {
+    const d = x.isrc && await Deezer.byIsrc(x.isrc).catch(() => null);
+    return d && (!sp.same || sp.same(d, x)) ? mergeInto(d, x) : null;
+  }));
+  resolved.filter(Boolean).forEach(put);
+  const unresolved = spOnly.filter((x, i) => !resolved[i] && !twin(x));
+  return { tracks: out, unresolved, from: { deezer: dzr !== null, apple: itr !== null, spotify: !!spr } };
 }
 /* ---------- verification: AI/pasted picks must map to a real catalog track ---------- */
 /* null = searched and not found; throws OFFLINE when no catalog could be reached, so callers never report "not found" for songs that weren't checked */
@@ -523,14 +526,14 @@ async function resolve(title, artist) {
   const d = await Deezer.find(title, artist).catch(() => { fails++; return null; }); r = other(d) ? null : d;
   /* Deezer missed it: Spotify by title and artist, then Deezer by that song's ISRC (the same ISRC is the same recording) */
   let viaIsrc = null; if (!r && spOn) { const probe = { t: title, a: artist }; await sp.match(probe).catch(() => null);
-    if (probe.isrc) { r = await Deezer.byIsrc(probe.isrc).catch(() => null); if (other(r)) r = null; if (r) viaIsrc = probe; } }
+    if (probe.isrc) { r = await Deezer.byIsrc(probe.isrc).catch(() => null); if (other(r) || (r && sp.same && !sp.same(r, probe.spProof || probe))) r = null; if (r) viaIsrc = probe; } }
   if (!r) { try { r = await ITunes.find(title, artist); if (other(r)) r = null; } catch { fails++; } }
   if (!r && other(d)) r = d;
   if (!r) { if (fails === 2) { const e = new Error("offline"); e.code = "OFFLINE"; throw e; } return null; }
   if (r.dz) { try { const full = r.full ? r : await Deezer.track(r.dz); if (full) r = full; } catch {} }
   /* the Spotify link belongs to this exact recording: found by its ISRC, or matched to it with its length and explicit flag known.
      (A match made from the title and artist alone could be the clean edit or another cut, and would then be saved to Spotify.) */
-  if (viaIsrc && viaIsrc.spid) mergeInto(r, { sp: viaIsrc.spid, link: viaIsrc.spl, isrc: viaIsrc.isrc, exp: viaIsrc.exp, spx: viaIsrc.spx });
+  if (viaIsrc && viaIsrc.spProof) sp.attach(r, viaIsrc.spProof);
   else if (spOn) await sp.match(r).catch(() => null);
   return r;
 }

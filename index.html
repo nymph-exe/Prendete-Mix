@@ -324,6 +324,82 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 .spmine{align-items:center;gap:6px;margin:-4px 0 10px}
 @media (min-width:700px){.row{grid-template-columns:58px minmax(0,1fr) auto}.row.sel{grid-template-columns:20px 58px minmax(0,1fr) auto}.cov{width:58px;height:58px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* Curation. Keep the active song and its decisions above the sample player. */
+body:has(main.playlist) .top{padding:12px 16px 0}
+body:has(main.playlist) .top h1{font-size:23px;line-height:1.15}
+body:has(main.playlist) .top .sub{margin:4px 0 0;font-size:13px}
+.playlist .tabsbar{margin-top:1px;padding:7px 16px}
+.playlist .tab{min-height:46px}
+.tab .short-tab{display:none}
+.playlist .plsum{margin:13px 0 5px;padding:0 4px 0 12px;display:flex;align-items:center;gap:7px;min-height:44px;border-radius:15px}
+.plsum .cardmore{position:static;flex:none}
+.plsum .editdir{margin-left:auto;flex:none;font-size:13px;display:flex;align-items:center;min-height:44px}
+.playlist .plsum .dirsum{font-size:14px;font-weight:500;line-height:1.25;margin:0;color:var(--ink);min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.playlist .tool{margin:5px 0 0}
+.rcard .big{width:min(55vw,23dvh,310px);margin:5px auto 12px}
+.rcard .t{font-size:22px;line-height:1.14}
+.rcard .why{margin:10px 8px 0;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.rcard .m{font-size:14px;line-height:1.36}
+.rcard .decide{position:sticky;bottom:calc(90px + var(--pb));z-index:5;margin:14px 0 0;padding:7px 0;background:var(--bg);border-radius:20px}
+body:has(#player[hidden]) .rcard .decide{bottom:calc(4px + var(--pb))}
+.rcard .decide button{min-height:49px;min-width:0;padding:0 10px}
+.rcard .tags{margin-top:9px}.rcard{padding:0}
+.pause-note,.generation,.manual-note{text-align:center}
+.playlist .generation .btns{justify-content:center;margin:8px 0 4px;gap:8px}
+.generation .btn{padding:0 13px;font-size:15px}
+.playlist .generation p,.playlist .manual-note,.playlist .pause-note{margin:5px 0 8px;font-size:13px}
+.playlist .jobreport summary{cursor:pointer;font-weight:600}
+.roomhelp,.findlocal{display:flex;align-items:center;gap:7px;margin-top:12px}
+.roomhelp{flex-wrap:wrap}
+.findlocal input{flex:1;min-width:0;min-height:44px}
+.findlocal .btn{padding:0 8px}
+.langgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px}
+.langgrid label{display:grid;gap:3px}
+.langgrid select{width:100%;padding:0 9px;min-height:44px}
+.filter-summary{font-weight:600;overflow-wrap:anywhere}
+@media(max-width:420px){
+ .tool .compact-sort{max-width:128px;padding:0 6px;flex:1;min-width:65px}
+ .playlist .tool{gap:5px}
+ .recs .row:not(.sel){grid-template-columns:46px minmax(0,1fr);gap:7px 11px;padding:13px 0}
+ .recs .row .cov{width:46px;height:46px}.recs .row .m{white-space:normal}
+ .recs .row:not(.sel) .acts{grid-column:1/3;justify-content:space-between;gap:6px}
+ .recs .acts .ib{flex:1 1 0;min-height:44px;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);background:var(--glass);border-radius:14px;gap:3px}
+ .recs .acts .ib svg{width:16px;height:16px}
+ .recs .ib.rj::after{content:"Reject"}.recs .ib.sk::after{content:"Skip"}.recs .ib.ap::after{content:"Approve"}
+}
+@media(max-width:364px){
+ body:has(main.playlist) .top h1{font-size:20px}.tab{font-size:12px}.tabs{grid-template-columns:1fr 1.1fr 1fr 42px}
+ .tab:has(.short-tab) span:not(.short-tab){display:none}.tab .short-tab{display:block}
+ .playlist .plsum .dirsum{font-size:13px}.playlist .plsum{margin-top:8px}
+ .generation .btn,.rcard .decide button{font-size:13px;gap:4px;padding:0 7px}
+ .generation .btn svg,.rcard .decide button svg{width:16px}
+ .decide{gap:6px}
+}
+@media(min-width:900px){
+ main.playlist{max-width:950px}body:has(main.playlist) .top .wrap{max-width:918px}
+ body:has(main.playlist) .top{padding-top:22px}body:has(main.playlist) .top h1{font-size:30px}
+ .playlist .tabsbar{margin-top:8px}.playlist .tool{margin-top:8px}
+ .rcard{margin:12px auto 0;display:grid;grid-template-columns:min(39dvh,318px) minmax(0,1fr);column-gap:36px;align-items:center;text-align:left;background:var(--glass);border-radius:26px;border:1px solid var(--line);padding:20px 30px 20px 20px}
+ .rcard .big{grid-area:1/1/7/2;width:100%;margin:0}
+ .rcard .rnav,.rcard .t,.rcard .m,.rcard .why,.rcard .tags,.rcard .decide{grid-column:2;margin:0}
+ .rcard .t{font-size:27px;margin:5px 0 0}
+ .rcard .tags{justify-content:flex-start}.rcard .m,.rcard .why{font-size:16px}
+ .rcard .decide{padding:5px 0}
+}
+@media(max-height:510px) and (min-width:620px){
+ .sheet.addsongs{max-width:800px;max-height:98dvh;padding:12px 18px 8px;border-radius:20px 20px 0 0}
+ .sheet.addsongs h2{font-size:20px;line-height:30px;margin:0}
+ .sheet.addsongs>p{position:absolute;top:18px;left:145px;right:60px;font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .sheet.addsongs .field{margin:9px 0 6px}
+ .sheet.addsongs .x{top:4px;right:10px}
+ .sheet.addsongs .foot{display:none}
+ .sheet.addsongs:has(.preview-hint)>p{right:235px}
+ .sheet.addsongs .preview-hint{position:absolute;top:18px;right:70px;font-size:14px}
+ .sheet.addsongs .res{padding:7px 0;gap:12px}
+ .sheet.addsongs .res .m{display:inline}
+ .sheet.addsongs .res .m+.m::before{content:"  ·  "}
+ .sheet.addsongs [role=status]{max-height:3em;overflow:auto}
+}
 </style>
 </head>
 <body>
@@ -360,10 +436,10 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="vendor/franc.min.js?v=6.2.0"></script>
 <script src="data/genres.js?v=3.4.0"></script>
 <script src="data/genretree.js?v=1.0.0"></script>
-<script src="app/core.js?v=3.17.0"></script>
+<script src="app/core.js?v=3.40.0"></script>
 <script src="app/themes.js?v=1.1.0"></script>
-<script src="app/spotify.js?v=1.1.0"></script>
-<script src="app/catalog.js?v=3.26.0"></script>
+<script src="app/spotify.js?v=3.40.0"></script>
+<script src="app/catalog.js?v=3.40.0"></script>
 <script src="app/artists.js?v=3.8.2"></script>
 <script src="app/reader.js?v=3.19.2"></script>
 <script src="data/scenes.js?v=3.10.1"></script>
@@ -372,11 +448,11 @@ code.uri{flex:1;min-width:0;font-size:12.5px;padding:6px 8px;border-radius:8px;b
 <script src="data/scenes.auto.js?v=3.10.0"></script>
 <script src="app/listen.js?v=3.4.2"></script>
 <script src="app/sound.js?v=1.0.3"></script>
-<script src="app/engines.js?v=3.39.0"></script>
-<script src="app/ui.js?v=3.15.2"></script>
-<script src="app/views.js?v=3.20.0"></script>
+<script src="app/engines.js?v=3.40.0"></script>
+<script src="app/ui.js?v=3.40.0"></script>
+<script src="app/views.js?v=3.40.0"></script>
 <script src="app/assess.js?v=1.1.0"></script>
 <script src="app/assessui.js?v=1.1.1"></script>
-<script src="app/main.js?v=3.18.3"></script>
+<script src="app/main.js?v=3.40.0"></script>
 </body>
 </html>

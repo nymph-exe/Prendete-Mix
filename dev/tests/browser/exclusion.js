@@ -11,16 +11,26 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   await page.goto(URL); await page.waitForSelector(".pl, .empty", { timeout: 60000 });
   const r = await page.evaluate(async () => {
     localStorage.removeItem("mixer.shadow"); const t0 = Date.now();
-    const seeds = []; for (const [t, a] of [["Tití Me Preguntó", "Bad Bunny"], ["Mi Gente", "J Balvin"]]) { const x = await Catalog.Deezer.find(t, a); if (x) seeds.push(x); }
+    if (!await Catalog.deezerReachable()) return { unavailable: "Deezer did not answer the catalog check." };
+    const seeds = []; for (const [t, a] of [["Tití Me Preguntó", "Bad Bunny"], ["Mi Gente", "J Balvin"]]) { const x = await Catalog.Deezer.find(t, a).catch(() => null); if (x) seeds.push(x); }
+    if (seeds.length !== 2) return { unavailable: "The live Deezer catalog could not supply both reference tracks." };
     await saveTracks(seeds); const d = emptyDir(); d.refs = seeds.map(t => t.id); d.text = "something to dance to, no reggaeton";
     await readInto({ dir: d, must: [], mustLocked: [] }, { mode: "classic" }, () => {});
     const pl = Core.createPlaylist({ name: "Exclusion check", method: "ARTISTS_AND_SONGS", direction: d, capacity: 20, engine: { mode: "classic" } });
     await DB.tx([{ store: "kv", key: "pl:" + pl.id, value: pl }]); S.pls.set(pl.id, pl); S.meta.order.push(pl.id); await saveMeta();
     await Promise.race([startJob(pl.id, "recalibrate"), new Promise(res => setTimeout(res, 300000))]);
     const T = Engines.traceOf(pl.id) || { counts: {}, added: [] }, why = Object.values(S.pls.get(pl.id).rels || {}).map(r => r.why || "");
+    const details = document.querySelector(".jobreport details");
+    if (details) details.open = true;
     return { counts: T.counts, added: T.added.length, secs: Math.round((Date.now() - t0) / 1000), rescued: why.filter(w => /doesn't sound like it/.test(w)).length,
       status: (document.body.innerText.match(/Against “no reggaeton”[^\n]*/) || [""])[0] };
   });
+  if (r.unavailable) {
+    console.log("UNAVAILABLE", r.unavailable);
+    await browser.close();
+    process.exitCode = 2;
+    return;
+  }
   const c = r.counts, n = k => Object.entries(c).filter(([key]) => key.startsWith(k)).reduce((a, [, v]) => a + v, 0);
   ok("the run added songs", r.added > 0, r.added);
   ok("the songs' own tags were looked up for a ruled-out style alone", (c["song tags: asked"] || 0) > 0, c);

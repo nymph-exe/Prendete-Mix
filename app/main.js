@@ -77,33 +77,50 @@ function directionSheet(id) {
   const pl = S.pls.get(id);
   const st = { dir: fixDir(pl.direction), must: [], mustLocked: pl.order.filter(x => pl.rels[x].mandatory), unmust: [] };
   sheet({ title: "Edit creative direction", cls: "tall", build: close => [h("p", { class: "lede", text: "Changes guide future Recalibrate and Random fill. Nothing runs by itself." }), dirEditor(st, "edit", { engine: () => S.pls.get(id).engine }),
-    h("div", { class: "foot" }, btn("Cancel", "ghost", () => close()), btn("Save", "red", () => { close(); saveDirection(id, st); }))] });
+    h("div", { class: "foot" }, btn("Cancel", "ghost", () => close()), btn("Save", "red", () => { if (!st.validate()) return; close(); saveDirection(id, st); }))] });
 }
 function saveDirection(id, st) {
   const pl = S.pls.get(id); const c = Core.counts(pl);
   const tracks = () => [...st.dir.refs, ...st.must, ...st.dir.exclude.songs].map(getTrack).filter(Boolean);
-  const apply = (p, reset) => { st.unmust.forEach(x => { if (p.rels[x]) p.rels[x].mandatory = false; }); if (st.must.length) Core.addMandatory(p, st.must, getTrack); Core.editDirection(p, clone(st.dir), { reset }); };
+  const apply = (p, reset) => {
+    st.unmust.forEach(x => { if (p.rels[x]) p.rels[x].mandatory = false; });
+    Core.editDirection(p, clone(st.dir), { reset });
+    if (st.must.length) Core.addMandatory(p, st.must, getTrack);
+  };
   sheet({ title: "Keep your curation?", build: close => [
     h("p", { class: "lede", text: "Keeping it saves the new direction and leaves every approved, waiting and rejected song as it is." }),
     h("div", { class: "foot" }, btn("Reset curation…", "danger", async () => {
-      close(); const mand = pl.order.filter(x => pl.rels[x].mandatory && !st.unmust.includes(x)).length + st.must.length;
-      const ok = await confirmSheet({ title: "Reset this playlist's curation?", ok: "Reset curation", text: `This clears ${plural(Math.max(0, c.approved - mand), "song")} from the playlist (keeping ${plural(mand, "must-include song")}), ${plural(c.pending, "recommendation")}, and ${plural(c.rejected, "rejection")} with their reasons, so rejected songs can be suggested again. The status goes back to In progress. Name, capacity and the new direction stay. Other playlists aren't touched. You can undo it once from this playlist's Settings.` });
+      const preview = clone(pl);
+      try { apply(preview, true); } catch (e) { return toast(e.message); }
+      close();
+      const mand = preview.order.length, cleared = pl.order.filter(x => !preview.order.includes(x)).length;
+      const ok = await confirmSheet({ title: "Reset this playlist's curation?", ok: "Reset curation", text: `This clears ${plural(cleared, "song")} from the playlist (keeping ${plural(mand, "must-include song")}), ${plural(c.pending, "recommendation")}, and ${plural(c.rejected, "rejection")} with their reasons, so rejected songs can be suggested again. The status goes back to In progress. Name, capacity and the new direction stay. Other playlists aren't touched. You can undo it once from this playlist's Settings.` });
       if (!ok) return;
-      const snap = clone(S.pls.get(id));
-      try { await DB.tx([{ store: "kv", key: "snap:" + id, value: snap }]); S.snaps.set(id, snap); } catch { return toast("Couldn't save an undo copy, so nothing was reset."); }
-      const j = S.jobs.get(id); if (j) j.stop = true;
-      const r = await act(() => mutate(id, p => apply(p, true), { tracks }), "Curation reset. Tap Recalibrate when you want fresh recommendations.");
-      if (r === undefined) { S.snaps.delete(id); DB.tx([{ store: "kv", key: "snap:" + id, del: true }]).catch(() => {}); } render();
+      const undo = { store: "kv", key: "snap:" + id };
+      const r = await act(() => mutate(id, p => {
+        if (pl.updatedAt !== p.updatedAt) throw new Core.OpError("STALE", "This playlist changed. Review it before resetting.");
+        undo.value = clone(p);
+        apply(p, true);
+      }, { tracks, also: [undo], quiet: true }), "Curation reset. Tap Recalibrate when you want fresh recommendations.");
+      if (r !== undefined) {
+        S.snaps.set(id, undo.value);
+        const j = S.jobs.get(id); if (j) j.stop = true;
+      }
+      render();
     }), btn("Keep curation and save", "red", () => { close(); const j = S.jobs.get(id); if (j) j.stop = true; /* a run in progress was using the old direction */
       act(() => mutate(id, p => apply(p, false), { tracks }), j ? "Direction saved; the run in progress was stopped because it used the old direction. Tap Recalibrate to use the new one." : "Direction saved. Your curation is unchanged.").then(() => render()); }, { autofocus: true }))] });
 }
 async function undoReset(id) {
-  const snap = S.snaps.get(id); if (!snap) return;
+  const saved = await DB.get("kv", "snap:" + id);
+  const snap = saved.value;
+  if (!snap) { if (!saved.failed) S.snaps.delete(id); render(); return toast("The undo copy is unavailable."); }
   const ok = await confirmSheet({ title: "Undo the last reset?", text: "Brings back the songs, recommendations, rejections, direction and status from just before the reset. Anything done since the reset is replaced.", ok: "Undo reset" }); if (!ok) return;
   if (!S.pls.get(id)) return; const j = S.jobs.get(id); if (j) j.stop = true;
   /* through mutate, like every other change: it starts from the newest saved copy, so its history is kept and the new epoch is past any
      other tab's (a run that tab started before can't save into the restored playlist) */
-  try { await mutate(id, p => { const back = clone(snap); back.epoch = p.epoch + 1; back.history = p.history.concat([{ at: Date.now(), type: "undo-reset" }]);
+  try { await mutate(id, p => {
+      if (snap.epoch + 1 !== p.epoch) throw new Core.OpError("STALE", "The reset changed. Reopen Settings.");
+      const back = clone(snap); back.epoch = p.epoch + 1; back.history = p.history.concat([{ at: Date.now(), type: "undo-reset" }]);
       for (const k of Object.keys(p)) delete p[k]; Object.assign(p, back); }, { also: [{ store: "kv", key: "snap:" + id, del: true }], quiet: true });
     S.snaps.delete(id); toast("Reset undone."); render(); }
   catch (e) { toast(e.message || "Couldn't undo. Nothing changed."); }
@@ -119,6 +136,21 @@ async function deletePlaylist(id) {
 }
 
 /* ---------- global settings ---------- */
+async function forgetConnection(which, original) {
+  const ai = which !== "lastfm" && which !== "spotify";
+  try {
+    await saveMeta([], draft => {
+      const group = ai ? draft.ai : draft.keys;
+      const current = group[which];
+      if (current && (ai ? current.key : which === "spotify" ? current.id : current) !== original)
+        throw new Error("Connection changed");
+      delete group[which];
+    });
+  } catch { toast("Removal failed. The connection is still saved. Please retry."); return; }
+  if (which === "lastfm") Catalog.SETTINGS.lastfm = null;
+  if (which === "spotify") Spotify.configure({ id: null, tok: null });
+  S.ui.keyEdit = null; toast(which === "spotify" ? "Spotify removed." : "Key removed."); render();
+}
 function vSettings(v) {
   setTop("Settings", h("span", { text: "Everything is saved in this browser" }), "#/");
   const m = h("main", { class: "wrap" }); v.append(m);
@@ -130,17 +162,17 @@ function vSettings(v) {
     if (a.key && p.quota) p.quota(a.key).then(q => { if (q && document.contains(stat)) stat.textContent += ` ${q.remaining} of ${q.limit} free requests left today.`; });
     const save = async () => { const v2 = key.value.trim() || a.key; if (!v2) return toast("Paste a key first."); stat.textContent = "Checking the key…";
       try { const models = await p.models(v2); if (!models.length) throw new Core.OpError("AI", "That key works but no usable models came back.");
-        S.meta.ai[k] = { key: v2, models, model: "auto", memo: {} }; await saveMeta(); stat.textContent = `Key works. Checking which of your ${models.length} models are answering…`;
+        await saveMeta([], m => { m.ai[k] = { key: v2, models, model: "auto", memo: {} }; }); stat.textContent = `Key works. Checking which of your ${models.length} models are answering…`;
         if (p.noProbe) { const q = p.quota ? await p.quota(v2) : null; S.meta.ai[k].quota = q ? Object.assign(q, { at: Date.now() }) : null; await saveMeta(); S.ui.keyEdit = null; toast(`${p.label.replace(/ \(.*\)/, "")} connected.${q ? ` ${q.remaining} of ${q.limit} free requests left today.` : ""}`, 6000); render(); return; }
         const ctx = aiCtx({ provider: k, model: "auto" }); const m = await Engines.workingModel(ctx, p); S.ui.keyEdit = null; toast(`${p.label.replace(/ \(.*\)/, "")} connected. Answering now: ${m}.`, 6000); render(); }
-      catch (e) { stat.textContent = e.message || "The key didn't work."; if (S.meta.ai[k] && S.meta.ai[k].key) render(); } };
+      catch (e) { stat.textContent = e.message || "The key didn't work."; if (!stat.isConnected) toast(stat.textContent); } };
     /* connected: its status and one "⋯" (check, replace, remove); not set up: where to get a key, the box and one button */
     const editing = !a.key || S.ui.keyEdit === k;
     ai.append(h("div", { class: "prov" }, h("div", { class: "nm" }, p.label, a.key ? h("span", { class: "tag", text: "Connected" }) : null,
         a.key ? moreBtn(p.label + " options", p.label, [["Check the key again", save, { ic: "undo" }], ["Replace the key", () => { S.ui.keyEdit = k; render(); }, { ic: "edit" }],
-          ["Remove the key", async () => { delete S.meta.ai[k]; await saveMeta().catch(() => {}); toast("Key removed."); render(); }, { ic: "trash", danger: true }]]) : null),
+          ["Remove the key", () => forgetConnection(k, a.key), { ic: "trash", danger: true }]]) : null),
       editing ? h("p", { class: "small" }, p.note + " · ", h("a", { class: "lnk", href: p.keyUrl, target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })) : null,
-      editing ? h("div", { class: "inl" }, key, btn(a.key ? "Replace" : "Save key", "sm", save)) : null, a.key || stat.textContent !== "Not set up" ? stat : null));
+      editing ? h("div", { class: "inl" }, key, btn(a.key ? "Replace" : "Save key", "sm", save)) : null, stat));
   }
   if (wip.length) ai.append(h("p", { class: "small", text: `Using your ${wip.join(" or ")} subscription instead of a key is coming later.` }));
   m.append(ai);
@@ -149,25 +181,30 @@ function vSettings(v) {
   const lkey = h("input", { type: "password", autocomplete: "off", placeholder: lf ? "Paste the new key" : "Paste your API key", "aria-label": "Last.fm API key" });
   const lstat = h("p", { class: "small", "aria-live": "polite", text: lf ? "Classic also uses what Last.fm listeners play together and how they tag songs." : "" });
   const lsave = async () => { const v = lkey.value.trim() || lf; if (!v) return toast("Paste a key first."); lstat.textContent = "Checking the key…";
-    try { if (!(await Catalog.LastFm.check(v))) throw new Error("Last.fm didn't answer with that key."); S.meta.keys = Object.assign({}, S.meta.keys, { lastfm: v }); Catalog.SETTINGS.lastfm = v; S.ui.keyEdit = null; await saveMeta(); toast("Last.fm connected."); render(); }
+    try { if (!(await Catalog.LastFm.check(v))) throw new Error("Last.fm didn't answer with that key."); await saveMeta([], m => { m.keys.lastfm = v; }); Catalog.SETTINGS.lastfm = v; S.ui.keyEdit = null; toast("Last.fm connected."); render(); }
     catch (e) { lstat.textContent = e.code === 10 || e.code === 26 ? "That key wasn't accepted. Copy the API key (not the shared secret) from your Last.fm API account page." : (e.message || "Couldn't reach Last.fm. Try again."); } };
   m.append(h("div", { class: "card" }, h("div", { class: "hrow" }, h("h2", { class: "sec", text: "Last.fm" }), lf ? h("span", { class: "tag", text: "Connected" }) : null,
       lf ? moreBtn("Last.fm options", "Last.fm", [["Check the key again", lsave, { ic: "undo" }], ["Replace the key", () => { S.ui.keyEdit = "lastfm"; render(); }, { ic: "edit" }],
-        ["Remove the key", async () => { const k = Object.assign({}, S.meta.keys); delete k.lastfm; S.meta.keys = k; Catalog.SETTINGS.lastfm = null; await saveMeta().catch(() => {}); toast("Key removed."); render(); }, { ic: "trash", danger: true }]]) : null),
+        ["Remove the key", () => forgetConnection("lastfm", lf), { ic: "trash", danger: true }]]) : null),
     lfEdit ? h("p", { class: "lede", text: "Optional. With your own free key, Classic also uses what Last.fm listeners play together and how they tag songs and artists. The key stays in this browser." }) : null,
     lfEdit ? h("p", { class: "small" }, "Free from your Last.fm account (non-commercial use) · ", h("a", { class: "lnk", href: "https://www.last.fm/api/account/create", target: "_blank", rel: "noopener noreferrer", text: "Get a key ↗" })) : null,
     lfEdit ? h("div", { class: "inl" }, lkey, btn(lf ? "Replace" : "Save key", "sm", lsave)) : null, lstat));
   m.append(spotifyCard());
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Never suggest" }), h("p", { class: "lede", text: "Artists no playlist should ever suggest, as lead or featured. Pick the artist you mean: other artists with the same name stay allowed." }),
     banEditor(S.meta.never, { label: "Artists", onchange: () => act(() => saveMeta(), "Saved.") })));
-  const cc = h("select", { "aria-label": "Apple Music store", onchange: e => { S.meta.country = e.target.value; Catalog.SETTINGS.country = e.target.value; saveMeta().catch(() => {}); toast("Saved."); } });
+  const cc = h("select", { "aria-label": "Apple Music store", onchange: async () => {
+    const country = cc.value; cc.disabled = true;
+    try { await saveMeta([], m => { m.country = country; }); Catalog.SETTINGS.country = S.meta.country; toast("Saved."); }
+    catch { cc.value = S.meta.country; toast("Store change failed. Your previous store is still selected."); }
+    finally { cc.disabled = false; }
+  } });
   Catalog.STORES.forEach(([k, l]) => { const o = h("option", { value: k, text: l }); if (k === Catalog.store()) o.selected = true; cc.append(o); });
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Search and samples" }), h("div", { class: "field" }, h("label", { text: "Apple Music store (for songs Deezer doesn't carry and their samples)" }), cc)));
   const inp = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: e => { const f = e.target.files[0]; if (f) restoreBackup(f); e.target.value = ""; } });
   /* one button: save a copy or bring one back */
   m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Research" }), h("p", { class: "lede", text: "A blind test of two ways of finding songs: you rate songs against an intent you write down, without knowing which method found them. Opt-in; it loads about 16 MB of song data when you build a round." }),
     h("div", { class: "btns" }, btn("Blind assessment", "", () => go("#/assess"), { ic: "spark" }))));
-  m.append(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. Keys and sign-ins aren't included." }),
+  m.prepend(h("div", { class: "card" }, h("h2", { class: "sec", text: "Backup" }), h("p", { class: "lede", text: "Save a copy now and then, or use it to move your playlists to another device. Keys and sign-ins aren't included." }),
     h("div", { class: "btns" }, btn("Backup", "", () => menuSheet("Backup", [["Save a backup", saveBackup, { ic: "dl", hint: "Downloads a file with every playlist" }],
       ["Restore from a backup", () => inp.click(), { ic: "undo", hint: "Replaces what's in this browser with the file's playlists" }]]), { ic: "dl" }), inp)));
   const sm = h("p", { class: "lede" }, "Erases every playlist, decision and key in this browser and sets ", h("b", { text: "MIXER" }), " up fresh." + (DB.mode === "ls" ? " (This browser is using simpler storage.)" : ""));
@@ -182,9 +219,11 @@ function spotifyCard() {
   /* one button saves the Client ID (a new one, or the one already saved) and goes to Spotify's sign-in */
   const connect = async () => { const v = idIn.value.trim().toLowerCase() || (sp && sp.id) || "";
     if (!/^[0-9a-f]{32}$/.test(v)) return (stat.textContent = "A Client ID is 32 letters and numbers, from your app's page in the Spotify dashboard. Use the Client ID, not the Client secret.");
-    if (!sp || sp.id !== v) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: { id: v } }); Spotify.configure({ id: v, tok: null }); await saveMeta().catch(() => {}); }
+    if (!sp || sp.id !== v) { try { await saveMeta([], m => { m.keys.spotify = { id: v }; }); }
+      catch { stat.textContent = "Couldn’t save the client ID. Try again."; return; }
+      Spotify.configure({ id: v, tok: null }); }
     stat.textContent = "Opening Spotify…"; try { await Spotify.connect("#/settings"); } catch (e) { stat.textContent = e.message; } };
-  const remove = async () => { const k = Object.assign({}, S.meta.keys); delete k.spotify; S.meta.keys = k; Spotify.configure({ id: null, tok: null }); S.ui.keyEdit = null; await saveMeta().catch(() => {}); toast("Spotify removed."); render(); };
+  const remove = () => forgetConnection("spotify", sp.id);
   const copy = btn("Copy", "ghost sm", async () => { try { await navigator.clipboard.writeText(uri); toast("Copied."); } catch { toast("Couldn't copy. Select the address and copy it."); } });
   /* once set up, the rest sits in one "⋯" */
   const menu = sp ? moreBtn("Spotify options", "Spotify", [on ? ["Disconnect", () => { Spotify.disconnect(); toast("Disconnected from Spotify."); render(); }, { ic: "x", hint: "Signs out; the Client ID stays" }] : null,
@@ -203,7 +242,7 @@ function spotifyCard() {
 function spotifySetup() {
   const sp = S.meta.keys.spotify || null;
   Spotify.configure({ id: sp && sp.id, tok: sp && sp.tok || null, save: tok => { const cur = S.meta.keys.spotify; if (!cur) return; const nx = Object.assign({}, cur, { tok }); if (!tok) delete nx.tok, delete nx.name;
-    S.meta.keys = Object.assign({}, S.meta.keys, { spotify: nx }); saveMeta().catch(() => {}); },
+    S.meta.keys = Object.assign({}, S.meta.keys, { spotify: nx }); saveMeta().catch(() => toast("Spotify sign-in changes could not be saved. Please retry.")); },
     fresh: async () => { const r = await DB.get("kv", "meta"); return (r.found && r.value && r.value.keys && r.value.keys.spotify && r.value.keys.spotify.tok) || null; } });
 }
 /* back from Spotify's sign-in page. The address is cleaned right away (before the first wait), so the app opens at once; the
@@ -246,19 +285,48 @@ async function restoreBackup(file) {
   try { data.playlists.forEach(Core.checkShape); } catch (e) { return toast(`The backup is damaged: ${e.code === "SHAPE" ? e.message : String(e.message || e).replace(/\.$/, "").toLowerCase()}. Nothing changed.`); }
   if (new Set(data.playlists.map(p => p.id)).size !== data.playlists.length) return toast("The backup is damaged: two playlists in it share an ID. Nothing changed.");
   const when = Number.isFinite(new Date(data.at).getTime()) ? new Date(data.at).toLocaleString() : "an unknown date";
-  /* every song a playlist mentions should come with its details; ones that don't would be missing from the restored playlists */
-  const have = new Set((Array.isArray(data.tracks) ? data.tracks : []).map(t => t && t.id)), gone = new Set();
-  for (const p of data.playlists) for (const k of Object.keys(p.rels || {})) if (!have.has(k) && !S.tr.has(k)) gone.add(k);
-  const warn = gone.size ? ` ${plural(gone.size, "song")} in it ${gone.size === 1 ? "has" : "have"} no details saved and won't show up.` : "";
+  // Build the preview and the eventual write from the same validated records.
+  const valid = new Map();
+  for (const raw of Array.isArray(data.tracks) ? data.tracks : []) {
+    const t = Core.checkTrack(raw); if (t && t.t.trim()) valid.set(t.id, t);
+  }
+  data.snaps = (Array.isArray(data.snaps) ? data.snaps : []).filter(x => {
+    if (!Array.isArray(x) || !data.playlists.some(p => p.id === x[0]) || x[1]?.id !== x[0]) return false;
+    try { Core.checkShape(x[1]); return true; } catch { return false; }
+  });
+  const gone = new Set(), affected = new Set();
+  const keep = (id, p) => {
+    if (!valid.has(id)) {
+      const local = S.tr.get(id);
+      if (local?.t?.trim() && Core.checkTrack(clone(local))) valid.set(id, clone(local));
+    }
+    if (valid.has(id)) return true;
+    gone.add(id); affected.add(p.name); return false;
+  };
+  for (const p of [...data.playlists, ...data.snaps.map(x => x[1])]) {
+    for (const id of Object.keys(p.rels)) if (!keep(id, p)) delete p.rels[id];
+    p.order = p.order.filter(id => p.rels[id]);
+    p.direction.refs = p.direction.refs.filter(id => keep(id, p));
+    p.direction.exclude.songs = p.direction.exclude.songs.filter(id => keep(id, p));
+    if (p.cleared) p.cleared.rels = p.cleared.rels.filter(([id]) => keep(id, p));
+    Core.validate(p);
+  }
+  data.tracks = [...valid.values()];
+  const warn = gone.size ? ` ${plural(gone.size, "song")} in it ${gone.size === 1 ? "has" : "have"} no details saved. These entries will be omitted from ${[...affected].join(", ")}. Cancel to keep your current library.` : "";
   /* assessment rounds are records of what was rated: the backup's are added, and none in this browser is removed */
   const rounds = (Array.isArray(data.assess) ? data.assess : []).map(x => { try { return typeof Assess !== "undefined" ? Assess.unseal(x) : null; } catch { return null; } }).filter(x => typeof Assess !== "undefined" && Assess.isRound(x));
   const mine = typeof asAll === "function" ? await asAll().catch(() => []) : []; const addR = rounds.filter(x => !mine.some(y => y.id === x.id));
   const rTxt = mine.length || addR.length ? ` Assessment rounds are kept${addR.length ? `, and ${plural(addR.length, "round")} from the backup ${addR.length === 1 ? "is" : "are"} added` : ""}.` : "";
-  const ok = await confirmSheet({ title: "Restore this backup?", text: `Replaces your playlists in this browser with the backup from ${when}: ${plural(data.playlists.length, "playlist")}. Your AI keys stay.${rTxt}${warn}`, ok: "Replace with backup" }); if (!ok) return;
+  const ids = new Set(data.playlists.map(p => p.id)), meta = fixMeta(data.meta);
+  meta.order = [...new Set([...meta.order.filter(id => ids.has(id)), ...ids])];
+  Object.assign(meta, { ai: S.meta.ai, keys: S.meta.keys, bansV2: 1 });
+  const count = data.playlists.reduce((s, p) => s + p.order.length, 0);
+  const existing = [...S.pls.values()].map(p => p.name);
+  const summary = existing.length ? ` Replaces ${existing.join(", ")} on this device.` : "";
+  const ok = await confirmSheet({ title: "Restore this backup?", safe: true,
+    text: `Backup from ${when} with ${plural(ids.size, "playlist")} and ${plural(count, "approved song")}.${summary} Your keys and sign-ins stay on this device.${rTxt}${warn}`,
+    ok: gone.size ? "Restore with omissions" : "Replace with backup" }); if (!ok) return;
   for (const j of S.jobs.values()) j.stop = true;
-  data.tracks = (Array.isArray(data.tracks) ? data.tracks : []).map(Core.checkTrack).filter(Boolean);
-  data.snaps = (Array.isArray(data.snaps) ? data.snaps : []).filter(x => Array.isArray(x) && typeof x[0] === "string" && data.playlists.some(p => p.id === x[0])).filter(([, v]) => { try { Core.checkShape(v); return true; } catch { return false; } });
-  const meta = Object.assign(fixMeta(data.meta), { ai: S.meta.ai, keys: S.meta.keys, order: data.playlists.map(p => p.id), bansV2: 1 });
   const ops = [...S.pls.keys()].map(k => ({ store: "kv", key: "pl:" + k, del: true })).concat([...S.snaps.keys()].map(k => ({ store: "kv", key: "snap:" + k, del: true })),
     data.playlists.map(p => ({ store: "kv", key: "pl:" + p.id, value: p })), data.snaps.map(([k, v]) => ({ store: "kv", key: "snap:" + k, value: v })), data.tracks.map(t => ({ store: "tracks", value: t })), [{ store: "kv", key: "meta", value: meta }],
     addR.map(x => ({ store: "kv", key: "assess:" + x.id, value: x })), addR.length ? [{ store: "kv", key: "assess:index", value: mine.map(x => x.id).concat(addR.map(x => x.id)) }] : []);
@@ -303,7 +371,7 @@ async function startJob(id, kind, opt = {}) {
     return n.failed > 0 ? ` ${plural(n.failed, "request")} to Deezer or the song table failed during this run (of ${n.asked}${n.shared ? ", counting another run that was going at the same time" : ""}), so songs that fit may have been missed. Try again in a little while.` : ""; };
   const ctx = { latest: () => S.pls.get(id) || null, getTrack, never: S.meta.never, saveTracks, ai: eng.ai, stopped: () => job.stop || !S.pls.has(id) };
   let round = null; /* Recalibrate's cleared suggestions, to put back if the round fails or is stopped before adding anything */
-  const putBack = async () => { if (!round || !round.ids.length || job.found) return 0; const r = await mutate(id, p => Core.restoreUndecided(p, round)).catch(() => []); round = null; return (r || []).length; };
+  const putBack = async () => { if (!round || !round.rels.length || job.found) return 0; const r = await mutate(id, p => Core.restoreUndecided(p, round, getTrack)).catch(() => []); round = null; return (r || []).length; };
   try {
     if (kind === "fill") {
       const open = Core.counts(S.pls.get(id)).available, slots = opt.n > 0 ? Math.min(opt.n, open) : open; /* as many as chosen, never more than are open */
@@ -321,9 +389,8 @@ async function startJob(id, kind, opt = {}) {
       report(id, (got.length ? `Random fill added ${plural(got.length, "song")}${left ? `. ${plural(left, "open spot")} left${got.length < slots ? ": not enough songs that fit turned up, so the rest stay open" : ""}` : ". The playlist is full"}.${(r.missing || []).length ? ` ${plural(r.missing.length, "AI suggestion")} couldn't be found in the catalog and ${r.missing.length === 1 ? "was" : "were"} left out.` : ""}`
         : "Random fill didn't find songs that fit well enough, so nothing was added.") + netNote(got.length < slots) + via);
     } else {
-      /* Recalibrate replaces every undecided suggestion (owner's decision, 12 Dec 2026): they're cleared first, from the screen and from
-         what the search counts as already taken, so the new round can bring any of them back */
-      round = await mutate(id, p => Core.clearUndecided(p, { keep: true }), { epoch: job.epoch, rev: job.rev });
+      /* Rotate the waiting queue. A failed run can still restore it. */
+      round = await mutate(id, p => Core.clearUndecided(p, { keep: true, getTrack }), { epoch: job.epoch, rev: job.rev });
       if (!S.pls.has(id)) return;
       const cleared = round.ids;
       const batchId = "b" + Date.now().toString(36); const target = targetFor(S.pls.get(id));
@@ -334,14 +401,14 @@ async function startJob(id, kind, opt = {}) {
           const list = list0.filter(x => !seen.has(x.t.id)); list.forEach(x => seen.add(x.t.id));
           const nt = new Map(list.map(x => [x.t.id, x])); const gt = x => getTrack(x) || (nt.get(x) && nt.get(x).t);
           const res = await mutate(id, p => { const a = Core.appendCandidates(p, list.map(x => x.t).filter(t => Engines.finalOk(t, p, S.meta.never, gt)) /* the same last check as every route */, { batchId, source: kind }, gt); a.added.forEach(x => { if (nt.get(x).why) p.rels[x].why = nt.get(x).why; }); return a; },
-            { epoch: job.epoch, rev: job.rev, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
+            { epoch: job.epoch, rev: job.rev, round: round.round, tracks: a => a.added.map(x => nt.get(x).t), cancelled: () => job.stop }).catch(e => { if (e && e.code === "STOPPED") return null; throw e; });
           if (!res) return { added: 0, addedIds: [] };
           job.found += res.added.length; return { added: res.added.length, addedIds: res.added };
         } });
       const miss = (r.missing || []).length;
       const stopped = job.stop && S.pls.has(id);
       const backN = stopped ? await putBack() : 0; /* stopped before anything was added: as if it never ran */
-      if (!stopped && round && S.pls.has(id)) { const rn = round.round; await mutate(id, p => Core.roundDone(p, rn), { quiet: true }).catch(() => {}); } /* it ended: its cleared queue is no longer handed on */
+      if (!stopped && round && S.pls.has(id)) { const rn = round.round; await mutate(id, p => Core.roundDone(p, rn), { quiet: true, round: rn, epoch: job.epoch, rev: job.rev }); } /* it ended: its cleared queue is no longer handed on */
       const via = eng.ai && eng.ai.used ? ` Model: ${eng.ai.used}.` : "";
       /* Classic's reading of the starting songs: what they share and what varies (each part's own when the playlist was built in parts) */
       const readOne = (rd, label) => !rd ? "" : (label ? `${label}: ` : "") + [rd.shared.length ? rd.shared.join(", ") : "", rd.varies.length ? `varying in ${rd.varies.join(", ")}` : ""].filter(Boolean).join("; ");
@@ -418,6 +485,10 @@ async function heard(m) {
   if (m.t === "pl") { const r = await DB.get("kv", "pl:" + m.id); if (!r.found || !r.value) return; let pl; try { pl = Core.checkShape(r.value); } catch { return; }
     const missing = Object.keys(pl.rels).filter(x => !S.tr.has(x));
     for (const x of missing) { const t = await DB.get("tracks", x); const ok = t.found && Core.checkTrack(t.value); if (ok) S.tr.set(ok.id, ok); }
+    if (pl.epoch !== S.pls.get(m.id)?.epoch) {
+      const undo = await DB.get("kv", "snap:" + m.id);
+      if (undo.value) S.snaps.set(m.id, undo.value); else if (!undo.failed) S.snaps.delete(m.id);
+    }
     S.pls.set(m.id, pl); if (!S.meta.order.includes(m.id)) S.meta.order.unshift(m.id); if (META_BASE && Array.isArray(META_BASE.order) && !META_BASE.order.includes(m.id)) META_BASE.order.unshift(m.id);
     if (!typing()) refresh(m.id); }
 }

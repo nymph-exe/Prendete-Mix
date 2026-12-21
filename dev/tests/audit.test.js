@@ -85,8 +85,8 @@ let pass = 0, fail = 0; const ok = (n, c, got) => { c ? pass++ : fail++; console
   /* 2.3 recording identity: what a bracket or dash tail names decides whether it's the same recording */
   const same = (a, b) => C.sameRecording({ t: a, a: "Artist 1" }, { t: b, a: "Artist 1" });
   ok("different movements and parts stay different: Movement - I / - II, Movement (I) / (II), Song (Pt. 1) / (Pt. 2)", !same("Movement - I", "Movement - II") && !same("Movement (I)", "Movement (II)") && !same("Song (Pt. 1)", "Song (Pt. 2)"));
-  ok("credits, editions and film tails are the same song: (feat. X), (with X), - Radio Edit, – From \"Frozen\", — From A Star Is Born Soundtrack",
-    same("Song (feat. Artist 2)", "Song") && same("Song (with Artist 2)", "Song") && same("Song - Radio Edit", "Song") && same("Let It Go – From \"Frozen\"", "Let It Go") && same("Shallow — From A Star Is Born Soundtrack", "Shallow"));
+  ok("a distinct feature stays apart, while editions and film credits merge: (with X), - Radio Edit, – From \"Frozen\", — From A Star Is Born Soundtrack",
+    !same("Song (feat. Artist 2)", "Song") && same("Song (with Artist 2)", "Song") && same("Song - Radio Edit", "Song") && same("Let It Go – From \"Frozen\"", "Let It Go") && same("Shallow — From A Star Is Born Soundtrack", "Shallow"));
   ok("a re-recording such as Love Story (Taylor's Version) still counts as the same song, so a playlist doesn't get both", C.sameRecording({ t: "Love Story (Taylor’s Version)", a: "Taylor Swift" }, { t: "Love Story", a: "Taylor Swift" }));
   ok("editions the review found split still match their song: (REMASTERIZADO), (Stripped), (Directo), (w/ X), (Take 2)", same("Mi Razón de Ser (REMASTERIZADO)", "Mi Razón de Ser") && same("Without Me (Stripped)", "Without Me")
     && same("Song (Directo)", "Song") && same("Song (w/ Artist 2)", "Song") && same("Song (Take 2)", "Song"));
