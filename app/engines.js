@@ -382,7 +382,10 @@ async function buildProfile(ctx, say) {
      lyrics are about, so picks follow these songs rather than whatever else their artists made ("sounds like" songs first, then the most recent) */
   const anchorT = ev.manual.length + refs.length > 40 ? seedSongs({ pl, ev, refs }, 40)
     : [...new Map(refs.concat(ev.manual.slice().reverse()).map(t => [t.id, t])).values()];
-  if (anchorT.length) { if (Cat.Spotify && Cat.Spotify.ready()) await Promise.race([Cat.Spotify.matchAll(anchorT.slice(0, 12)), Core.sleep(5000)]).catch(() => null);
+  if (anchorT.length) {
+    // Classic can reuse verified Spotify metadata without spending the user's
+    // transfer quota on background searches that outlive the recommendation run.
+    if (Cat.Spotify?.ready()) anchorT.forEach(t => Cat.Spotify.restore?.(t));
     await featuresFor(anchorT, ctx.saveTracks);
     if (Cat.themesOf) { say && say("Reading what your songs are about…"); await Promise.race([Promise.all(anchorT.slice(0, 8).map(t => Cat.themesOf(t, true).catch(() => null))), Core.sleep(7000)]); } }
   /* listener tags of the starting songs, and of songs rejected for a part of them that tags describe (genre, atmosphere, identity) */
@@ -993,15 +996,6 @@ async function lfmFill(list, budget) {
     ART.set(x.id, Object.assign({}, ART.get(x.id) || {}, { v: tags ? vecOf(tags) : prev.v || null, lf: 1, at: Date.now() })); }));
   artSave();
 }
-/* Spotify genres for artists the other tag sources don't know (only when the user connected Spotify): by exact name, fast */
-async function spFill(list, budget) {
-  const sp = Cat.Spotify; if (!sp || !sp.ready() || !budget || budget.n <= 0) return;
-  const todo = []; for (const x of list) { const a = ART.get(x.id); if (!x.id || !x.name || (a && (a.v || a.spg))) continue; if (todo.length >= budget.n) break; todo.push(x); }
-  budget.n -= todo.length; if (!todo.length) return;
-  await Promise.all(todo.map(async x => { let g = null; try { g = await sp.artistGenres(x.name); } catch { return; }
-    const prev = ART.get(x.id) || {}; ART.set(x.id, Object.assign({}, prev, { v: g ? vecOf(Object.fromEntries(g.map((n, i) => [n, 10 - Math.min(i, 6)]))) : prev.v || null, spg: 1, at: Date.now() })); }));
-  artSave();
-}
 /* Discogs styles for artists the tag sources don't know (new or niche artists); limited to a few per run, remembered afterwards */
 async function discogsFill(list, budget) {
   const todo = []; for (const x of list) { const a = ART.get(x.id); if (!x.id || !x.name || (a && (a.v || a.dg))) continue; if (todo.length >= budget.n) break; todo.push(x); }
@@ -1121,8 +1115,6 @@ async function styleProfile(P, ctx, say) {
   P.lfBudget = { n: 12 }; /* Last.fm (with a key) is fast and generous: it goes first for starting artists no tag source knows */
   if (Cat.LastFm && Cat.LastFm.key()) { const bare = sample.map(x => x[0]).filter(t => (t.aid || [])[0] && !((ART.get(t.aid[0]) || {}).v)).slice(0, 6);
     if (bare.length) await lfmFill(bare.map(t => ({ id: t.aid[0], name: Core.firstArtist(t.a) })), P.lfBudget).catch(() => {}); }
-  P.spBudget = { n: 10 }; if (Cat.Spotify && Cat.Spotify.ready()) { const bare = sample.map(x => x[0]).filter(t => (t.aid || [])[0] && !((ART.get(t.aid[0]) || {}).v)).slice(0, 6);
-    if (bare.length) await spFill(bare.map(t => ({ id: t.aid[0], name: Core.firstArtist(t.a) })), P.spBudget).catch(() => {}); }
   P.alyBudget = { n: 8 }; P.sndBudget = { n: 4 }; const thinSeeds = sample.map(x => x[0]).filter(t => (t.aid || [])[0] && t.prev && !((ART.get(t.aid[0]) || {}).v)).slice(0, 3);
   if (thinSeeds.length && G.Sound) { say && say("Listening to songs no database knows yet…"); await soundFill(thinSeeds.map(t => ({ id: t.aid[0], name: Core.firstArtist(t.a), prev: t.prev, dz: t.dz, prevAt: t.prevAt })), P.sndBudget).catch(() => {}); }
   if (want.length) { const unk = [...P.W.values()].filter(c => { const a = ART.get(c.id); return a && !a.v; }).sort((a, b) => b.w - a.w).slice(0, 4).map(c => ({ id: c.id, name: c.name }));
@@ -1788,12 +1780,11 @@ async function classicRun(ctx, opt) {
     if (!buf.length) return; const b = buf; buf = []; TR.add("entered checks", b.length);
     say(`Checking energy, mood${needLang ? " and language" : ""}… ${found}/${target} found`);
     /* languages are only waited for when the direction has language rules; otherwise they fill in afterwards */
-    /* everything a song can be checked on, asked at once: sound (ReccoBeats, or the preview), first release year, and when there are
-       starting songs to compare with, its listener tags (ListenBrainz; Last.fm with a key) and its Spotify match when connected */
+    // Reuse confirmed IDs before gathering audio and tags. Most candidates
+    // will never be added to the playlist, so defer new Spotify lookups to Save.
+    if (Cat.Spotify?.ready()) for (const { t } of b) Cat.Spotify.restore?.(t);
     await Promise.all([featuresFor(b.map(x => x.t), ctx.saveTracks), P.R.era ? eraCheck(b) : firstYears(b),
-      nA ? Promise.race([songTagsFor(b.map(x => x.t), { lastfm: 4 }), Core.sleep(6000)]) : null,
-      nA && Cat.Spotify && Cat.Spotify.ready() ? Promise.race([Cat.Spotify.matchAll(b.map(x => x.t)), Core.sleep(6000)]).catch(() => null) : null]);
-    if (b.some(x => x.t.isrc && !x.t.f)) await featuresFor(b.map(x => x.t), ctx.saveTracks); /* an ISRC Spotify just supplied: its sound data too */
+      nA ? Promise.race([songTagsFor(b.map(x => x.t), { lastfm: 4 }), Core.sleep(6000)]) : null]);
     if (P.R.era) { const inEra = b.filter(x => !x.eraOut); TR.add("drop:era", b.length - inEra.length); b.length = 0; inEra.forEach(x => b.push(x)); if (!b.length) return; }
     /* the starting songs have lyrics that say something (flirty, heartbroken, flexing…): the candidates closest in sound get their lyrics read too */
     /* (lyrics come one or two a second: at most 6 per batch and 24 per run, and a batch waits at most 5 s; songs read before are instant) */
@@ -1876,7 +1867,6 @@ async function classicRun(ctx, opt) {
     const ready = Promise.all(group.map(c => (c.pool ? Promise.resolve(c.tracks) : topOf(c, P.R.avoidHits ? 25 : 10).then(deep).catch(() => { fails++; return []; }))))
       .then(async tops => { group.forEach((c, k) => { if (!c.pool) titleLang(c.id, tops[k]); }); await stylesFor(tops.flatMap((tr, k) => (group[k].pool ? tr : tr.slice(0, 6))));
         if (S.strict) await lfmFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).sort((a, b) => (trustedC(b) - trustedC(a)) || b.score - a.score).slice(0, 3).map(c => ({ id: c.id, name: c.name })), P.lfBudget).catch(() => {});
-        if (S.strict) await spFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).slice(0, 3).map(c => ({ id: c.id, name: c.name })), P.spBudget).catch(() => {});
         if (S.strict) await discogsFill(group.filter(c => !c.pool && (ART.get(c.id) || {}).v === null).sort((a, b) => (trustedC(b) - trustedC(a)) || b.score - a.score).slice(0, 1).map(c => ({ id: c.id, name: c.name })), P.dgBudget);
         if (S.strict && G.Sound) await soundFill(group.map((c, k) => ({ c, t: (tops[k] || [])[0] })).filter(({ c, t }) => !c.pool && t && t.prev && (ART.get(c.id) || {}).v === null && (ART.get(c.id) || {}).dg)
           .sort((a, b) => (trustedC(b.c) - trustedC(a.c)) || b.c.score - a.c.score).slice(0, 1).map(({ c, t }) => ({ id: c.id, name: c.name, prev: t.prev, dz: t.dz, prevAt: t.prevAt })), P.sndBudget).catch(() => {});
@@ -2199,7 +2189,7 @@ async function verifyAll(items, R, ctx, say, label) {
     if (ctx.stopped && ctx.stopped()) break;
     say(`${label} ${++i}/${items.length}…`);
     const title = String(it.title || "").trim(), artist = String(it.artist || "").trim(); if (!title || !artist) continue;
-    let t; try { t = await Cat.resolve(title, artist); } catch { throw new Core.OpError("OFFLINE", "Couldn't reach Deezer or Apple Music to check the suggestions. Check your connection and try again; nothing was added."); }
+    let t; try { t = await Cat.resolve(title, artist, { enrich: false }); } catch { throw new Core.OpError("OFFLINE", "Couldn't reach Deezer or Apple Music to check the suggestions. Check your connection and try again; nothing was added."); }
     if (!t) { missing.push(`${title} — ${artist}`); continue; }
     if (ok.some(x => Core.sameRecording(x.t, t))) continue;
     ok.push({ t, why: String(it.why || "").slice(0, 160) });
@@ -2336,7 +2326,7 @@ async function applyReading0(j, st, o = {}) {
   const say = o.say || (() => {}), d = st.dir, missing = [], unchecked = [], strict = !!j.verifyNames;
   d.exclude = d.exclude || { artists: [], songs: [] }; d.form = d.form || {};
   const look = async (it, into) => { if (!it || !it.title) return; say(`Looking up ${it.title}…`); const label = it.artist ? `${it.title} — ${it.artist}` : it.title;
-    let t = null; try { t = it.artist ? await Cat.resolve(it.title, it.artist) : null; if (!t && it.either) t = await Cat.resolve(it.artist, it.title); if (!t && it.free) t = await freeFind(it.title); } catch { unchecked.push(label); return; }
+    let t = null; try { t = it.artist ? await Cat.resolve(it.title, it.artist, { enrich: false }) : null; if (!t && it.either) t = await Cat.resolve(it.artist, it.title, { enrich: false }); if (!t && it.free) t = await freeFind(it.title); } catch { unchecked.push(label); return; }
     /* a tentative pair ("雨の日 - しっとり" may be a request, not a song) that the catalog doesn't know is dropped without a word */
     if (!t) { if (!it.tentative) missing.push(label); return; }
     if (o.keep) o.keep(t); if (![d.refs, st.must, d.exclude.songs].some(a => a.includes(t.id))) into.push(t.id); };

@@ -158,9 +158,6 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   const order = JSON.parse(calls.slice(restore).find(c=>c.o.method === "PUT").o.body).uris;
   ok("a manual choice keeps its position and cannot poison the automatic cache", order.join() === [goodId,backup,t7.spid].map(id=>"spotify:track:"+id).join() && !SP.verified(uncertain));
   const blockedStart = calls.length;
-  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(429, {}, {"Retry-After":"600"}) : null;
-  const quota = await SP.savePlaylist({ id:"PL1", tracks:[direct,routeTrack("quota")], review: async () => new Map() }).catch(e=>e);
-  ok("a quota error stops the transfer before any replacement", quota.status === 429 && noWrite(blockedStart));
   globalThis.__hook = u => u.pathname === "/v1/search" ? reply(200,only([])) : /\/playlists\/PL1\/items/.test(u.pathname) ? reply(403,{}) : null;
   const denied = await SP.savePlaylist({ id:"PL1", tracks:[direct] }).catch(e=>e);
   ok("a forbidden update cannot silently create a second playlist", denied.status === 403 && !calls.slice(blockedStart).some(c=>c.o.method === "POST"));
@@ -226,5 +223,10 @@ globalThis.fetch = async (url, o = {}) => { const u = new URL(url); calls.push({
   const pe = await SP.savePlaylist({ name: "Half", tracks: big }).catch(x => x);
   ok("a save that breaks halfway reports the playlist and how many songs it has", pe instanceof Error && pe.pid === "PL1" && pe.added === 100 && pe.total === 250, pe && { pid: pe.pid, added: pe.added, total: pe.total });
   globalThis.__hook = null;
+  // The long cooldown also protects subsequent requests, so run this case last.
+  const blockedStart429 = calls.length;
+  globalThis.__hook = u => u.pathname === "/v1/search" ? reply(429, {}, {"Retry-After":"600"}) : null;
+  const quota = await SP.savePlaylist({ id:"PL1", tracks:[direct,routeTrack("quota")], review: async () => new Map() }).catch(e=>e);
+  ok("a long rate limit stops the transfer before any replacement", quota.status === 429 && noWrite(blockedStart429));
   console.log(`\n${pass} passed, ${fail} failed`); if (fail) process.exitCode = 1;
 })().catch(e => { console.log("FAIL crashed", e && e.stack); process.exitCode = 1; });

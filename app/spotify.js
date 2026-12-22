@@ -60,16 +60,17 @@
       // Do not expose this token to catalog jobs before verifying access.
       let profile;
       if (checkAccount) {
-        const response = await timed(API + "/me", { headers: { Authorization: "Bearer " + tok.at } });
-        if (response.status === 403) return { error: "Spotify hasn’t granted this account access to MIXER." };
-        profile = response.ok && await response.json();
+        profile = await api("/me", { staged: tok.at });
         if (!profile?.account_id && !profile?.id) return { error: "Couldn’t verify this Spotify account. Try again." };
       }
       if (start !== session) return { error: "Spotify account changed. Try again." };
       if (checkAccount) return { ok: true, profile, intent: saved.intent, tok, id: saved.id };
       session++; cfg.tok = tok; cfg.save(tok);
       return { ok: true };
-    } catch { return { error: "Couldn’t sign in to Spotify. Try again." }; }
+    } catch (e) {
+      if (e.status === 403) return { error: "Spotify hasn’t granted this account access to MIXER." };
+      return { error: e.status === 429 ? e.message : "Couldn’t sign in to Spotify. Try again." };
+    }
   }
   function disconnect() { session++; cfg.tok = null; cfg.save(null); }
   let refreshing = null;
@@ -85,41 +86,108 @@
       if (latest && latest.rt && latest.rt !== rt) { cfg.tok = latest; return token(); }
       disconnect(); throw e; }
   }
-  /* Space requests across all workers. Retry transient reads once. Never replay an ambiguous write. */
-  let next = 0, quotaUntil = 0; const gap = 120;
-  const limited = () => Object.assign(new Error("Spotify is limiting requests. Try again later."), { status: 429 });
+  // One dispatch at a time. A queued request must see the preceding response's
+  // Retry-After, even when separate workers (or tabs) started at the same time.
+  let queue = Promise.resolve(), next = 0;
+  const holds = new Map(), gap = 220, maxWait = 120000;
   const changed = () => Object.assign(new Error("Spotify account changed. Try again."), { code: "NOAUTH" });
-  async function api(path, opt = {}, tries = 0, active = session) {
-    if (active !== session) throw changed();
-    if (Date.now() < quotaUntil) throw limited();
-    const at = await token(); if (!at) { const e = new Error("Not connected to Spotify."); e.code = "NOAUTH"; throw e; }
-    const now = Date.now(), when = Math.max(now, next); next = when + gap; if (when > now) await sleep(when - now);
-    if (active !== session) throw changed();
-    if (Date.now() < quotaUntil) throw limited();
-    let r;
-    const retryRead = !tries && (!opt.method || opt.method === "GET");
-    try { r = await timed(API + path, { method: opt.method || "GET", headers: Object.assign({ Authorization: "Bearer " + at }, opt.body ? { "Content-Type": "application/json" } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined }); }
-    catch (e) {
-      if (active !== session || !retryRead) throw e;
-      await sleep(350); return api(path, opt, 1, active);
-    }
-    if (active !== session) throw changed();
-    if (retryRead && r.status >= 500) { await sleep(350); return api(path, opt, 1, active); }
-    if (r.status === 401 && !tries) { await token(true); return api(path, opt, 1, active); }
-    if (r.status === 429) {
-      const delay = Number(r.headers.get("Retry-After")) || 2;
-      const body = await r.json().catch(() => null);
-      if (body?.error?.reason === "QUOTA_EXCEEDED") {
-        quotaUntil = Math.max(quotaUntil, Date.now() + delay * 1000);
-        throw limited();
+  const cancelled = () => Object.assign(new Error("Save cancelled."), { code: "CANCELLED" });
+  const bucket = path => /^\/(?:search|tracks)(?:[/?]|$)/.test(path) ? "catalog" :
+    /^\/(?:me\/)?playlists(?:[/?]|$)/.test(path) ? "playlists" : "profile";
+  const holdKey = type => "mixer-sp-limit:" + cfg.id + ":" + type;
+  function until(type) {
+    const k = holdKey(type);
+    let local = 0;
+    try { local = Number(ls()?.getItem(k)) || 0; } catch {}
+    return Math.max(holds.get(k) || 0, local);
+  }
+  function hold(type, ms) {
+    const k = holdKey(type), time = Math.max(until(type), Date.now() + ms);
+    holds.set(k, time);
+    try { ls()?.setItem(k, String(time)); } catch {}
+    return time;
+  }
+  const clock = time => new Date(Math.ceil(time / 1000) * 1000).toLocaleString(undefined, {
+    ...(new Date().toDateString() === new Date(time).toDateString() ? {} : { month: "short", day: "numeric" }),
+    hour: "numeric", minute: "2-digit", second: "2-digit"
+  });
+  function limited(type, time) {
+    const subject = { catalog: "Spotify song lookups", playlists: "Spotify playlist saves", profile: "Spotify account requests" }[type];
+    return Object.assign(new Error((subject ? subject + " are paused." : "Spotify is busy.") + " Try again at " + clock(time) + "."),
+      { status: 429, quota: type !== "rate", bucket: type, retryAt: time });
+  }
+  function waitFor(ms, ctx) {
+    if (!ctx?.signal) return sleep(ms);
+    const { signal } = ctx;
+    if (signal.aborted) throw cancelled();
+    return new Promise((resolve, reject) => {
+      const stop = () => { clearTimeout(timer); reject(cancelled()); };
+      const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+  }
+  function api(path, opt = {}, ctx) {
+    const active = session, group = bucket(path);
+    const run = async () => {
+      const read = !opt.method || opt.method === "GET";
+      let retriedRead = false, renewed = false, throttles = 0;
+      for (;;) {
+        if (active !== session || (ctx && ctx.owner !== session)) throw changed();
+        if (ctx?.signal?.aborted) throw cancelled();
+        if (ctx?.stop) throw ctx.stop;
+        const quota = until(group);
+        if (quota > Date.now()) throw limited(group, quota);
+        const time = until("rate"), pause = time - Date.now();
+        if (pause > 0) {
+          if (pause > (ctx ? maxWait : 10000)) throw limited("rate", time);
+          if (ctx && pause >= 1000) ctx.onWait?.("Spotify is busy. Retrying at " + clock(time) + ".");
+          try { await waitFor(pause, ctx); }
+          finally { if (ctx && pause >= 1000) ctx.onWait?.(null); }
+          continue;
+        }
+        if (next > Date.now()) { await waitFor(next - Date.now(), ctx); continue; }
+        const at = opt.staged || await token();
+        if (!at) throw Object.assign(new Error("Not connected to Spotify."), { code: "NOAUTH" });
+        // A delayed save must still refer to the same playlist, order and destination.
+        if (!read && ctx?.current && !await ctx.current()) throw new Error("The playlist changed. Review the songs and try again.");
+        if (active !== session) throw changed();
+        if (ctx?.signal?.aborted) throw cancelled();
+        next = Date.now() + gap;
+        let r;
+        try {
+          r = await timed(API + path, { method: opt.method || "GET",
+            headers: { Authorization: "Bearer " + at, ...(opt.body ? { "Content-Type": "application/json" } : {}) },
+            body: opt.body ? JSON.stringify(opt.body) : undefined });
+        } catch (e) {
+          if (active !== session || !read || retriedRead) throw e;
+          retriedRead = true; await sleep(350); continue;
+        }
+        if (active !== session) throw changed();
+        if (r.status === 429) {
+          const delay = Number(r.headers.get("Retry-After"));
+          const body = await r.json().catch(() => null);
+          const wait = Number.isFinite(delay) && delay > 0 ? delay * 1000 : 0;
+          if ((body?.error?.reason || body?.reason) === "QUOTA_EXCEEDED") {
+            // No automatic retries. An exhausted lookup quota must not prevent
+            // writing a playlist whose recordings are already verified.
+            throw limited(group, hold(group, wait || 60000));
+          }
+          const retry = hold("rate", Math.max(wait, (wait ? 1000 : 2000) * 2 ** throttles));
+          if (++throttles > 3) throw limited("rate", retry);
+          continue;
+        }
+        if (read && !retriedRead && r.status >= 500) { retriedRead = true; await sleep(350); continue; }
+        if (r.status === 401 && !renewed && !opt.staged) { renewed = true; await token(true); continue; }
+        if (r.status === 204) return null;
+        const d = await r.json().catch(() => null);
+        if (!r.ok) throw Object.assign(new Error(d?.error?.message || "Spotify answered " + r.status), { status: r.status });
+        return d;
       }
-      if (tries >= 2 || delay > 10) throw limited();
-      next = Math.max(next, Date.now() + delay * 1000);
-      return api(path, opt, tries + 1, active);
-    }
-    if (r.status === 204) return null;
-    const d = await r.json().catch(() => null); if (!r.ok) { const e = new Error((d && d.error && d.error.message) || "Spotify answered " + r.status); e.status = r.status; throw e; }
-    return d;
+    };
+    const dispatch = () => G.navigator?.locks?.request ? G.navigator.locks.request("mixer-spotify:" + cfg.id, run) : run();
+    const p = queue.then(dispatch);
+    queue = p.catch(e => { if (ctx && fatal(e)) ctx.stop = e; });
+    return p;
   }
   const yearOf = s => +String(s || "").slice(0, 4) || null;
   /* a Spotify track in MIXER's own shape (no preview: Spotify stopped giving them to new apps; Deezer or Apple Music provide those) */
@@ -129,15 +197,15 @@
   const me = () => api("/me");
   const trackId = id => typeof id === "string" && /^[a-zA-Z0-9]{22}$/.test(id);
   const searches = new Map();
-  async function searchTracks(q, limit = 10) {
+  async function searchTracks(q, limit = 10, ctx) {
     const path = `/search?type=track&limit=${Math.min(10, limit)}&q=${encodeURIComponent(q)}`;
     const key = session + "|" + path;
     if (!searches.has(key)) searches.set(key, (async () => {
       // Optional on older deployments. Always keep ordinary results, even
       // when Spotify suggests a best match that belongs to another recording.
-      const d = await api(path + "&best_match=true").catch(e => {
+      const d = await api(path + "&best_match=true", {}, ctx).catch(e => {
         if (e.status !== 400) throw e;
-        return api(path);
+        return api(path, {}, ctx);
       });
       if (!Array.isArray(d?.tracks?.items)) throw new Error("Incomplete search response from Spotify.");
       const rows = d.tracks.items.filter(x => trackId(x?.id) && x.name && x.artists?.length);
@@ -219,21 +287,37 @@
     if (spx != null) { t.spx = spx; if (!t.exp && spx === 1) t.exp = "explicit"; }
     return t;
   }
+  const memoKey = t => t.id || norm(t.t) + "|" + norm(first(t.a));
+  const restore = t => verified(t) || !!attach(t, mget(memoKey(t)));
   const linkedId = t => /(?:track\/|spotify:track:)([A-Za-z0-9]{22})(?:[/?#]|$)/.exec(t.f?.sp || "")?.[1];
   // ReccoBeats often already supplied a Spotify URL. Retrieve those IDs in
   // batches, but subject every row to exactly the same recording checks.
-  async function linkedTracks(tracks) {
-    const ids = [...new Set(tracks.map(linkedId).filter(Boolean))], found = new Map();
+  async function linkedTracks(tracks, ctx, progress) {
+    const unknown = tracks.filter(t => !linkedId(t) && t.isrc && t.dur);
+    if (ctx?.catalogLinks && unknown.length >= 5 && until("catalog") <= Date.now()) {
+      // Restore missing provider links in groups before doing per-song searches.
+      // These are hints only. Every ID still goes through Spotify verification.
+      ctx.hints = await ctx.catalogLinks(unknown, ctx.rejected).catch(() => new Map());
+    }
+    const key = t => linkedId(t) || ctx?.hints?.get(t)?.sp;
+    const ids = [...new Set(tracks.map(key).filter(Boolean))], found = new Map();
     if (ids.length < 2) return found;
     for (let i = 0; i < ids.length; i += 100) {
       const page = ids.slice(i, i + 100);
       try {
-        const d = await api("/tracks?ids=" + page.join(","));
+        const d = await api("/tracks?ids=" + page.join(","), {}, ctx);
         if (!Array.isArray(d?.tracks) || d.tracks.length !== page.length) break;
         d.tracks.forEach((row, j) => {
           if (!row) found.set(page[j], null);
           else if (row.id === page[j] || row.linked_from?.id === page[j]) found.set(page[j], parse(row));
         });
+        // Keep successful pages even if a later one hits a quota.
+        for (const t of tracks) {
+          if (verified(t)) continue;
+          const row = found.get(key(t));
+          if (row && attach(t, row)) { mset(memoKey(t), t.spProof); progress(); }
+          else if (found.has(key(t))) ctx?.rejected.add(key(t));
+        }
       } catch (e) {
         if (fatal(e)) throw e;
         break; // Older endpoints and temporary errors fall back to single lookups.
@@ -241,11 +325,11 @@
     }
     return found;
   }
-  async function match(t, strict = false, suggestions, links) {
+  async function match(t, strict = false, suggestions, links, ctx) {
     if (!t || !t.t) return null;
     if (verified(t)) return t;
     delete t.spid; delete t.spl; delete t.spv; delete t.spProof;
-    const k = t.id || norm(t.t) + "|" + norm(first(t.a)), c = mget(k);
+    const k = memoKey(t), c = mget(k);
     const key = JSON.stringify([t.t, t.a, t.isrc, t.exp, t.dur]);
     if (c && c.missing === key && c.until > Date.now() && !strict) return null;
     if (attach(t, c)) return t;
@@ -256,11 +340,12 @@
       if (e.status !== 400 && e.status !== 404) failed = e;
       return null;
     };
-    const linked = linkedId(t);
+    const linked = linkedId(t) || ctx?.hints?.get(t)?.sp;
     if (linked) {
       const x = links?.has(linked) ? links.get(linked) :
-        await api(`/tracks/${linked}`).then(x => x?.id ? parse(x) : null).catch(miss);
+        await api(`/tracks/${linked}`, {}, ctx).then(x => x?.id ? parse(x) : null).catch(miss);
       if (trackId(x?.sp) && same(t, x)) hit = x;
+      else if (!failed) ctx?.rejected.add(linked);
     }
     const title = String(t.t).replace(/"/g, "").trim(), artist = first(t.a).replace(/"/g, "").trim();
     const fullArtist = lead(t.a).replace(/"/g, "");
@@ -281,8 +366,9 @@
         - (t.dur && x.dur ? Math.abs(t.dur - x.dur) : 7);
     for (const q of queries) {
       if (hit) break;
-      const results = await searchTracks(q, 10).catch(miss);
+      const results = await searchTracks(q, 10, ctx).catch(miss);
       if (!results) continue;
+      if (ctx) for (const x of results) if (x.playable === false) ctx.rejected.add(x.sp);
       if (suggestions) for (const x of results) {
         if (x.playable && trackId(x.sp) && (base(t.t) === base(x.t) || sameArtist(t.a, x.a)))
           candidates.set(x.sp, x);
@@ -295,15 +381,17 @@
     else if (strict === true) throw failed;
     return null;
   }
-  const fatal = e => ["NOAUTH", "invalid_grant"].includes(e.code) || [401, 403, 429].includes(e.status);
-  async function matchAll(tracks, { onProgress, max = Infinity, strict = false, failures, suggestions } = {}) {
-    const todo = tracks.filter(t => t && !verified(t)).slice(0, max);
-    const links = strict ? await linkedTracks(todo) : null;
+  const fatal = e => ["NOAUTH", "invalid_grant", "CANCELLED"].includes(e.code) || [401, 403, 429].includes(e.status);
+  async function matchAll(tracks, { onProgress, max = Infinity, strict = false, failures, suggestions, ctx } = {}) {
+    const todo = tracks.filter(t => t && !restore(t)).slice(0, max);
     let i = 0, done = 0, consecutive = 0, stopped = null;
+    const progress = () => { done++; if (!stopped && onProgress) onProgress(done, todo.length); };
+    const links = strict ? await linkedTracks(todo, ctx, progress) : null;
     const worker = async () => {
       while (!stopped && i < todo.length) {
         const t = todo[i++];
-        try { await match(t, strict, suggestions, links); consecutive = 0; }
+        if (verified(t)) continue;
+        try { await match(t, strict, suggestions, links, ctx); consecutive = 0; }
         catch (e) {
           if (fatal(e) || (strict && !failures)) { stopped = e; return; }
           // Allow a person to resolve isolated misses. Stop on a service outage.
@@ -312,8 +400,7 @@
             if (++consecutive >= 3) { stopped = e; return; }
           }
         }
-        done++;
-        if (!stopped && onProgress) onProgress(done, todo.length);
+        progress();
       }
     };
     await Promise.all([worker(), worker(), worker()]);
@@ -328,21 +415,40 @@
   const saved = () => api("/me/tracks?limit=50").then(d => ((d && d.items) || []).map(x => x.track).filter(Boolean).map(parse));
   const recent = () => api("/me/player/recently-played?limit=50").then(d => { const seen = new Set(); return ((d && d.items) || []).map(x => x.track).filter(x => x && !seen.has(x.id) && seen.add(x.id)).map(parse); });
   /* save a playlist to the user's Spotify: a new private playlist, or the one saved before with its songs replaced */
-  async function savePlaylist({ name, description, tracks, id, confirmPartial, review, current }, onProgress) {
+  async function savePlaylist({ name, description, tracks, id, confirmPartial, review, current, onWait, signal, catalogLinks }, onProgress) {
     const owner = session, failures = review ? new Set() : null, suggestions = review ? new Map() : null;
-    try { await matchAll(tracks, { strict: true, failures, suggestions, onProgress: (d, n) => onProgress && onProgress(`Finding songs on Spotify… ${d}/${n}`) }); }
+    const ctx = { owner, current, onWait, signal, catalogLinks, rejected: new Set() };
+    let limit;
+    if (until("playlists") > Date.now()) throw limited("playlists", until("playlists"));
+    try { await matchAll(tracks, { strict: true, failures, suggestions, ctx, onProgress: (d, n) => onProgress && onProgress(`Finding songs on Spotify… ${d}/${n}`) }); }
     catch (err) {
-      if (fatal(err)) throw err;
-      throw new Error("Some Spotify lookups failed. Nothing was written. Try again when Spotify is available.");
+      if (err.quota && err.bucket === "catalog" && catalogLinks && review) {
+        limit = err;
+        ctx.stop = null;
+      } else if (fatal(err)) throw err;
+      else throw new Error("Some Spotify lookups failed. Nothing was written. Try again when Spotify is available.");
     }
     // Keep the review and the write on one snapshot, even during a background recommendation job.
     const matched = new Map(tracks.filter(verified).map(t => [t, t.spid]));
     const unresolved = tracks.filter(t => !matched.has(t));
-    const cancelled = () => Object.assign(new Error("Save cancelled. Nothing was written."), { code: "CANCELLED" });
     // Manual choices apply to this transfer only and never become automatic catalog matches.
     let choices = new Map();
     if (unresolved.length && review) {
-      choices = await review(unresolved, tracks.length - unresolved.length, failures, suggestions);
+      if (limit) {
+        const catalog = new Map();
+        for (const t of unresolved) {
+          const hint = ctx.hints?.get(t);
+          if (hint && !ctx.rejected.has(hint.sp) && same(t, hint)) catalog.set(t, hint);
+        }
+        const remaining = unresolved.filter(t => !ctx.hints?.has(t));
+        if (remaining.length) {
+          const extra = await catalogLinks(remaining, ctx.rejected).catch(() => new Map());
+          for (const [t, hint] of extra) if (!ctx.rejected.has(hint.sp) && same(t, hint)) catalog.set(t, hint);
+        }
+        if (!catalog.size && !matched.size) throw limit;
+        if (owner !== session) throw changed();
+        choices = await review(unresolved, matched.size, failures, suggestions, { limit, catalog });
+      } else choices = await review(unresolved, matched.size, failures, suggestions);
       if (!choices) throw cancelled();
     }
     const uris = [], missing = [];
@@ -362,10 +468,9 @@
     if (missing.length && !review && (id || confirmPartial)) {
       if (!confirmPartial || !await confirmPartial(missing, uris.length)) throw cancelled();
     }
-    if (current && !await current()) throw new Error("The playlist changed. Review the songs and try again.");
     const write = (path, options) => {
       if (session !== owner) throw changed();
-      return api(path, options);
+      return api(path, options, ctx);
     };
     let pid = id, url = null, done = 0;
     /* if Spotify stops answering halfway, the error says which playlist and how many songs it has, so it's saved once and finished by updating it */
@@ -377,6 +482,6 @@
     } catch (e) { if (pid && (done || !id || pid !== id)) Object.assign(e, { pid, url: url || "https://open.spotify.com/playlist/" + pid, added: done, total: uris.length }); throw e; }
     return { id: pid, url: url || "https://open.spotify.com/playlist/" + pid, added: uris.length, missing };
   }
-  const SpotifyAPI = { same, verified, attach, configure, ready, connect, finish, disconnect, redirectUri, me, searchTracks, findTracks, match, matchAll, artistGenres, top, saved, recent, savePlaylist, parse, SCOPES };
+  const SpotifyAPI = { same, verified, restore, attach, configure, ready, connect, finish, disconnect, redirectUri, me, searchTracks, findTracks, match, matchAll, artistGenres, top, saved, recent, savePlaylist, parse, SCOPES };
   if (typeof module !== "undefined") module.exports = SpotifyAPI; else G.Spotify = SpotifyAPI;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -499,6 +499,38 @@ function rbRelease(x, audio) {
   return { song, values: { ...(feature ? rbSound(feature) : {}), pop: x.popularity, sp, rbV: 1 } };
 }
 const ReccoBeats = {
+  // If Spotify has suspended catalog reads, offer independently matched
+  // links for explicit review. These never enter Spotify's verified cache.
+  async transferLinks(tracks, rejected = new Set()) {
+    const sp = SP() || (typeof require === "function" ? require("./spotify.js") : null);
+    const out = new Map(), byCode = new Map();
+    for (const t of tracks) {
+      if (!/^[A-Z0-9]{12}$/.test(t.isrc) || !t.dur) continue;
+      if (!byCode.has(t.isrc)) byCode.set(t.isrc, []);
+      byCode.get(t.isrc).push(t);
+    }
+    const codes = [...byCode.keys()];
+    for (let i = 0; i < codes.length; i += 40) {
+      const ids = codes.slice(i, i + 40);
+      const data = await rbLimit(() => getJSON("https://api.reccobeats.com/v1/track?ids=" + ids.join(","), {}, 8000)).catch(() => null);
+      if (!Array.isArray(data?.content)) break;
+      for (const x of data.content) {
+        if (!ids.includes(x?.isrc) || !x.durationMs || !Array.isArray(x.artists)) continue;
+        const { song, values } = rbRelease(x, []);
+        if (!values.sp) continue;
+        const id = values.sp.split("/").pop();
+        if (rejected.has(id)) continue;
+        for (const t of byCode.get(x.isrc)) {
+          const delta = Math.abs(t.dur - song.dur);
+          if (delta > 2 || !sp?.same(t, song)) continue;
+          const old = out.get(t);
+          if (old && (old.delta < delta || (old.delta === delta && old.pop >= (values.pop || 0)))) continue;
+          out.set(t, { ...song, sp: id, delta, pop: values.pop || 0 });
+        }
+      }
+    }
+    return out;
+  },
   async features(isrcs) {
     const out = new Map(), releases = new Map(), list = [...new Set(isrcs.filter(Boolean))];
     out.checked = new Set();
@@ -575,7 +607,7 @@ async function searchAll(q, limit = 15) {
 /* null = searched and not found; throws OFFLINE when no catalog could be reached, so callers never report "not found" for songs that weren't checked */
 /* Deezer and (when connected) Spotify are asked together; a song Spotify knows by ISRC is then found on Deezer exactly. Apple Music
    is asked only when neither has it: its search allows about 20 requests a minute, too few to ask for every song */
-async function resolve(title, artist) {
+async function resolve(title, artist, { enrich = true } = {}) {
   let r = null, fails = 0; const sp = SP(), spOn = !!(sp && sp.ready());
   /* another edition than the one asked for ("Moon (Live)" for "Moon") isn't the song yet: the other catalogs are asked first, and it's
      kept only when none has the asked edition (audit 12 Dec 2026) */
@@ -591,7 +623,7 @@ async function resolve(title, artist) {
   /* the Spotify link belongs to this exact recording: found by its ISRC, or matched to it with its length and explicit flag known.
      (A match made from the title and artist alone could be the clean edit or another cut, and would then be saved to Spotify.) */
   if (viaIsrc && viaIsrc.spProof) sp.attach(r, viaIsrc.spProof);
-  else if (spOn) await sp.match(r).catch(() => null);
+  else if (spOn && !sp.restore?.(r) && enrich) await sp.match(r).catch(() => null);
   return r;
 }
 async function complete(t) { if (t.dz && !t.full) { try { const f = await Deezer.track(t.dz); if (f) return Object.assign(t, f, { full: true }); } catch {} } return t; }

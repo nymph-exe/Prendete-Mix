@@ -57,6 +57,9 @@ ok("waiting songs rotate out of Classic without becoming rejections", C.cooling(
 C.clearUndecided(copy); C.clearUndecided(copy);
 ok("waiting songs become eligible again", !C.cooling(copy, twin, true));
 
+let spotifyCalls = 0, cached = 0;
+global.Spotify = { ready: () => true, restore: () => { cached++; },
+  matchAll: async () => { spotifyCalls++; }, artistGenres: async () => { spotifyCalls++; } };
 Cat.deezerReachable = async () => true;
 Cat.deezerDown = () => false;
 for (const key of ["related", "radio", "playlists", "playlistTracks", "search"]) Cat.Deezer[key] = async () => [];
@@ -120,5 +123,6 @@ const ctx = { latest: () => pl, getTrack: get, saveTracks: async () => {}, never
   ok("Apple lookup budget is bounded even on a page of Deezer misses", appleCalls.length === 4);
   ok("wrong Deezer version recovers via Apple, wrong Apple lead stays out",
     offered.includes("it:891000") && !offered.includes("it:891001") && !offered.includes("dz:891000"));
+  ok("Classic reuses saved evidence without spending Spotify lookup quota", cached > 0 && !spotifyCalls);
   console.log(pass + " passed, 0 failed");
 })().catch(e => { console.error("FAIL", e); process.exitCode = 1; });

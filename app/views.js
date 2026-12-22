@@ -982,32 +982,54 @@ function pickSpotifyTrack(track, choose, suggestions) {
     return [h("div", { class: "inl" }, q, btn("Search", "sm", search)), msg, results];
   } });
 }
-function reviewSpotify(missing, matched, failures, updating, suggestions) {
+function reviewSpotify(missing, matched, failures, updating, suggestions, fallback) {
   const choices = new Map(), total = matched + missing.length;
   return new Promise(resolve => sheet({ title: "Review matches", cls: "spmatch", onClose: resolve, build: close => {
     const status = h("p", { class: "lede", role: "status" }), list = h("div", { class: "reviewlist" });
-    const submit = btn("", "red", () => close(choices));
+    const submit = btn("", "red", async () => {
+      const n = matched + choices.size;
+      if (fallback && n < total && !await confirmSheet({ title: updating ? "Replace with fewer songs?" : "Save fewer songs?",
+        text: `${plural(total - n, "song")} will be left out.`, ok: updating ? "Replace" : "Save", safe: true })) return;
+      close(choices);
+    });
+    const catalog = fallback?.catalog, actions = [];
+    const useAll = catalog?.size ? btn("Use catalog matches", "sm", () => actions.forEach(select => select())) : null;
     const update = () => {
       const n = matched + choices.size;
-      status.textContent = n + " of " + total + " matched." + (n < total ? " Unmatched songs will be left out." : "");
+      status.textContent = n + " of " + total + (fallback ? " selected." :
+        " matched." + (n < total ? " Unmatched songs will be left out." : ""));
       submit.hidden = !n;
+      if (useAll) useAll.hidden = choices.size === catalog.size;
       submit.textContent = (updating ? "Replace with " : "Save ") + plural(n, "song");
     };
     for (const t of missing) {
-      const selected = h("p", { class: "small", text: failures.has(t) ? "Lookup failed" : "" });
+      const candidate = catalog?.get(t);
+      const selected = h("p", { class: "small", text: fallback ? (candidate ? "" : "No confirmed link") : failures.has(t) ? "Lookup failed" : "" });
       const undo = btn("Undo", "sm ghost", () => {
-        choices.delete(t); selected.textContent = ""; undo.hidden = true; find.textContent = "Find"; update(); find.focus();
+        choices.delete(t); selected.textContent = ""; undo.hidden = true; find.hidden = catalog?.size === 1; find.textContent = candidate ? "Use" : "Find";
+        update(); (find.hidden ? useAll : find).focus();
       });
       undo.hidden = true;
-      const find = btn("Find", "sm", () => pickSpotifyTrack(t, x => {
-        choices.set(t, x); selected.textContent = "✓ " + x.t + " · " + artistsOf(x.a);
-        undo.hidden = false; find.textContent = "Change"; update();
-      }, suggestions?.get(t)), { "aria-label": "Find " + t.t });
+      const select = x => {
+        choices.set(t, x); selected.textContent = candidate ? "✓ Selected" : "✓ " + x.t + " · " + artistsOf(x.a);
+        undo.hidden = false;
+        if (candidate) find.hidden = true; else find.textContent = "Change";
+        update();
+      };
+      const find = fallback ? candidate && btn("Use", "sm", () => select(candidate), { "aria-label": "Use " + t.t })
+        : btn("Find", "sm", () => pickSpotifyTrack(t, select, suggestions?.get(t)), { "aria-label": "Find " + t.t });
+      if (candidate) {
+        actions.push(() => select(candidate));
+        if (catalog.size === 1) find.hidden = true;
+      }
+      const title = candidate ? h("a", { class: "lnk", href: "https://open.spotify.com/track/" + candidate.sp,
+        target: "_blank", rel: "noopener noreferrer", text: candidate.t, "aria-label": "Open " + candidate.t + " on Spotify" }) : h("b", { text: t.t });
       list.append(h("div", { class: "res pickrow" }, h("div", { class: "cov" }, coverEl(t)),
-        h("div", {}, h("b", { text: t.t }), h("p", { class: "small", text: artistsOf(t.a) }), selected, undo), find));
+        h("div", {}, title, h("p", { class: "small", text: artistsOf(candidate?.a || t.a) }), selected, undo), find));
     }
     update();
-    return [status, list, updating && h("p", { class: "small warning", text: "This replaces the songs in your Spotify playlist." }),
+    return [fallback && h("p", { class: "small", text: fallback.limit.message +
+      (useAll ? " You can review links from ReccoBeats instead." : "") }), status, useAll, list, updating && h("p", { class: "small warning", text: "This replaces the songs in your Spotify playlist." }),
       h("div", { class: "foot" }, btn("Cancel", "ghost", () => close(null), { autofocus: true }), submit)];
   } }));
 }
@@ -1029,9 +1051,19 @@ async function saveToSpotify(pl) {
   if (spotifySaves.has(pl.id)) return toast("Already saving this playlist.");
   spotifySaves.add(pl.id);
   const account = S.meta.keys.spotify?.account, prev = spSaved(pl.id); spotifyReports.set(pl.id, { busy: true, text: "Finding songs on Spotify…" }); render();
+  const controller = new AbortController();
+  const wait = message => {
+    const note = spotifyReports.get(pl.id);
+    if (!note?.busy) return;
+    note.text = message || "Saving to Spotify…";
+    note.action = message ? h("button", { class: "lnk", type: "button", text: "Cancel", onclick: () => controller.abort() }) : null;
+    if (S.route.id === pl.id) render();
+  };
   try {
     const r = await Spotify.savePlaylist({ name: pl.name, description: "Made with MIXER", tracks: list, id: prev,
-      review: (missing, n, failures, suggestions) => reviewSpotify(missing, n, failures, !!prev, suggestions),
+      signal: controller.signal, onWait: wait,
+      catalogLinks: (rows, rejected) => Catalog.ReccoBeats.transferLinks(rows, rejected),
+      review: (missing, n, failures, suggestions, fallback) => reviewSpotify(missing, n, failures, !!prev, suggestions, fallback),
       current: async () => {
         const stored = await DB.get("kv", "pl:" + pl.id);
         return Spotify.ready() && S.meta.keys.spotify?.account === account && stored.value?.epoch === pl.epoch && JSON.stringify(stored.value.order) === JSON.stringify(pl.order) && spSaved(pl.id) === prev;
@@ -1042,10 +1074,10 @@ async function saveToSpotify(pl) {
     const miss = r.missing.length ? ` ${plural(r.missing.length, "song")} could not be verified on Spotify: ${r.missing.slice(0, 5).map(t => `“${t.t}”`).join(", ")}${r.missing.length > 5 ? "…" : ""}.` : "";
     spotifyReports.set(pl.id, { text: `${prev && r.id === prev ? "Updated" : "Saved"} on Spotify with ${plural(r.added, "song")}.${miss}`, action: h("a", { class: "lnk", href: r.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) });
   } catch (e) {
-    if (e.code === "CANCELLED") { spotifyReports.delete(pl.id); render(); return; }
+    if (e.code === "CANCELLED" && !e.pid) { spotifyReports.delete(pl.id); render(); return; }
     /* it stopped after making or changing the playlist: remember which one, so trying again updates it instead of making another */
     if (e.pid) { const sp = S.meta.keys.spotify; if (sp && sp.account === account) { S.meta.keys = Object.assign({}, S.meta.keys, { spotify: Object.assign({}, sp, { pls: Object.assign({}, sp.pls, { [pl.id]: e.pid }) }) }); await saveMeta().catch(() => toast("Couldn’t store the Spotify playlist link.")); }
-      spotifyReports.set(pl.id, { err: true, text: `Spotify stopped answering after ${plural(e.added, "song")} of ${e.total}, so the playlist there is incomplete. Tap Update on Spotify to finish it.`, action: h("a", { class: "lnk", href: e.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) }); render(); return; }
+      spotifyReports.set(pl.id, { err: true, text: `${e.added} of ${e.total} songs saved. ${e.status === 429 ? e.message + " " : ""}Choose Update on Spotify to finish.`, action: h("a", { class: "lnk", href: e.url, target: "_blank", rel: "noopener noreferrer", text: "Open in Spotify ↗" }) }); render(); return; }
     spotifyReports.set(pl.id, { err: true, text: e.code === "NOAUTH" || e.code === "invalid_grant" || e.status === 401 ? "Reconnect Spotify in Settings." : e.status === 403 ? "Spotify denied access to this playlist. Check which account is signed in." : (e.message || "Couldn't save to Spotify.") }); }
   finally { spotifySaves.delete(pl.id); }
   render();

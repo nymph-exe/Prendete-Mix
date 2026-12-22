@@ -450,6 +450,83 @@ async function run(browser){
     report('SPOTIFY-REVIEW-CANCEL',await p.evaluate(()=>writes.length!==1));
   });
 
+  await examine(browser,'Spotify automatic retry',async p=>{
+    const id=await seed(p,1,0,10);
+    await go(p,'#/p/'+id+'/playlist','.addpick');
+    await p.evaluate(id=>{
+      const t=getTrack(S.pls.get(id).order[0]);
+      S.meta.keys.spotify={id:'fixture',pls:{}};
+      Spotify.configure({id:'fixture',tok:{at:'demo',rt:'demo',exp:Date.now()+600000},save:()=>{}});
+      Spotify.attach(t,{...t,sp:'x'.repeat(22)});
+      window.tries=[];window.requests=[];
+      window.fetch=async (url,o={})=>{
+        if(url.endsWith('/me/playlists')){
+          tries.push(Date.now());
+          if(tries.length===1)return Response.json({error:{status:429}},{status:429,headers:{'Retry-After':'2'}});
+          return Response.json({id:'private'});
+        }
+        requests.push([o.method,JSON.parse(o.body).uris]);
+        return Response.json({});
+      };
+      render();
+    },id);
+    await button(p,'More for this playlist').click();
+    await p.getByRole('menuitem',{name:'Save to Spotify'}).click();
+    await p.locator('.sp-progress').filter({hasText:'Retrying at'}).waitFor();
+    const canStop=await button(p,'Cancel').isVisible();
+    await p.waitForFunction(()=>!spotifySaves.size);
+    const obs=await p.evaluate(()=>({tries,requests,notice:document.querySelector('.jobreport')?.innerText}));
+    report('SPOTIFY-RETRY',!canStop||obs.tries.length!==2||obs.tries[1]-obs.tries[0]<2000||obs.requests.length!==1||!obs.notice.includes('Saved on Spotify'),obs);
+  });
+
+  await examine(browser,'Spotify catalog quota',async p=>{
+    const id=await seed(p,2,0,10);
+    await go(p,'#/p/'+id+'/playlist','.addpick');
+    await p.evaluate(id=>{
+      S.meta.keys.spotify={id:'fixture',pls:{[id]:'existing'}};
+      Spotify.configure({id:'fixture',tok:{at:'demo',rt:'demo',exp:Date.now()+600000},save:()=>{}});
+      const [first,second]=S.pls.get(id).order.map(getTrack);
+      Spotify.attach(first,{...first,sp:'a'.repeat(22)});
+      Object.assign(second,{t:'Not Like Us',a:'Kendrick Lamar',dur:274,isrc:'USUG12400910'});
+      window.reads=0;window.writes=[];
+      window.fetch=async (url,opt={})=>{
+        if(url.includes('api.reccobeats.com/v1/track?')){
+          const hit={isrc:second.isrc,trackTitle:second.t,durationMs:274192,artists:[{name:second.a}],href:'https://open.spotify.com/track/'+'b'.repeat(22)};
+          return Response.json({content:[hit,{...hit,trackTitle:'Not Like Cheddar',durationMs:48018,href:'https://open.spotify.com/track/'+'z'.repeat(22)}]});
+        }
+        if(url.endsWith('/items')){writes.push([opt.method,JSON.parse(opt.body).uris]);return Response.json({});}
+        reads++;
+        return Response.json({error:{reason:'QUOTA_EXCEEDED'}},{status:429,headers:{'Retry-After':'1200'}});
+      };
+      render();
+    },id);
+    const review=async()=>{
+      await button(p,'More for this playlist').click();
+      await p.getByRole('menuitem',{name:'Update on Spotify'}).click();
+      await button(p,'Use catalog matches').waitFor();
+    };
+    await review();
+    const issues=[];
+    for(const [width,height] of [[320,568],[390,844],[844,390]]){
+      await p.setViewportSize({width,height});
+      const obs=await p.evaluate(()=>{
+        const dim=s=>document.querySelector(s).getBoundingClientRect();
+        return {h:dim('.reviewlist').height,over:dim('.spmatch .foot').bottom-innerHeight,scroll:document.querySelector('.spmatch').scrollWidth-innerWidth};
+      });
+      if(obs.h<44||obs.over>0||obs.scroll>0)issues.push({width,...obs});
+    }
+    report('SPOTIFY-QUOTA-LAYOUT',issues.length>0,issues);
+    await button(p,'Cancel').click();
+    await p.waitForFunction(()=>!spotifySaves.size);
+    report('SPOTIFY-QUOTA-CANCEL',await p.evaluate(()=>writes.length!==0));
+    await review();
+    await button(p,'Use catalog matches').click();
+    await button(p,'Replace with 2 songs').click();
+    await p.waitForFunction(()=>!spotifySaves.size);
+    const obs=await p.evaluate(id=>({reads,writes,verified:Spotify.verified(getTrack(S.pls.get(id).order[1]))}),id);
+    report('SPOTIFY-QUOTA-REVIEW',obs.reads!==1||obs.verified||JSON.stringify(obs.writes)!==JSON.stringify([['PUT',['spotify:track:'+'a'.repeat(22),'spotify:track:'+'b'.repeat(22)]]]),obs);
+  });
+
   await examine(browser,'review layout',async p=>{
     const issues=[];
     for(const [width,height] of [[320,568],[390,844],[844,390]]){
