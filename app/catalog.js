@@ -316,7 +316,88 @@ const songBase = t => { const b0 = String(t || "").replace(/\s*[\(\[（［【][^
 /* a title or artist as the song table keys it: Latin accents folded (Core.fold), "&" as "and", then letters, digits, marks and "$".
    Marks are kept, so scripts that write vowels and voicing with them stay apart (がっこう ≠ かっこう, दिल ≠ दल); as lbsongs.songkey */
 const songNorm = s => Core.fold(s).replace(/&/g, "and").replace(/[^\p{L}\p{N}\p{M}$]/gu, "");
+/* Cloudflare's optional snapshot reads only keyed public catalog entries.
+   Keep its failure timer separate from Deezer's. A provider quota never
+   disables D1, and a missing database never disables the Deezer relay. */
+const SNAP_ORDER = "992300a09b68d271", SNAP_SIZE = 250999;
+const snapshotCache = new Map();
+let snapshotRetry = 0;
+function snapshotBase() {
+  if (!BROWSER || !G.crypto?.subtle || Date.now() < snapshotRetry) return null;
+  if (RELAY.url === undefined) relayBase();
+  return RELAY.url;
+}
+async function catalogDigest(key) {
+  const digest = await G.crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(digest, 0, 16), b => b.toString(16).padStart(2,"0")).join("");
+}
+async function snapshotRead(route, values) {
+  const base = snapshotBase();
+  if (!base || !values.length || values.length > 12) return null;
+  const keys = await Promise.all(values.map(catalogDigest));
+  netAsk();
+  try {
+    const r = await getJSON(base + route, { method:"POST", credentials:"omit", referrerPolicy:"no-referrer",
+      headers:{"Content-Type":"text/plain"}, body:JSON.stringify({v:SONG_V,keys}) }, route === "/catalog" ? 3500 : 1800);
+    if (r?.v !== SONG_V || r.order !== SNAP_ORDER || !Array.isArray(r.keys) || r.keys.length !== keys.length ||
+        keys.some((k,i) => r.keys[i] !== k) || !Array.isArray(r.rows) || r.rows.length !== keys.length) throw Error("Catalog mismatch");
+    return r.rows;
+  } catch {
+    netFail(); snapshotRetry = Date.now() + 120000;
+    return null;
+  }
+}
+const validSongId = id => Number.isInteger(id) && id >= 0 && id < SNAP_SIZE;
+function decodeRow(row) {
+  if (row === null) return null;
+  const vector = row?.source === "vector";
+  if (!validSongId(row?.id) || (!vector && row.source !== "table") ||
+      !Number.isSafeInteger(row.listeners) || (vector ? row.listeners !== 0 : row.listeners < 1) ||
+      !Array.isArray(row.pairs) || !row.pairs.length || row.pairs.length > (vector ? 8 : 40)) throw Error("Invalid catalog row");
+  const similar = row.pairs.map(([id, score, t, a]) => {
+    if (!validSongId(id) || id === row.id || !Number.isInteger(score) || score < (vector ? 85 : 1) || score > 100 ||
+        typeof t !== "string" || !t || typeof a !== "string" || !a) throw Error("Invalid neighbor");
+    return {t,a,score:score/100,id};
+  });
+  return {source:row.source,listeners:row.listeners,id:row.id,similar};
+}
+// Only consult aggregate chart metadata for unresolved discovery seeds.
+// Match the full title and full credit. Never write a hint into track identity.
+async function recordingHints(tracks) {
+  const out = new Map();
+  if (!snapshotBase()) return out;
+  const exact = s => String(s || "").normalize("NFKC").trim().toLowerCase();
+  const list = tracks.filter(t => t?.t && t.a && !t.mbid && !Core.versionTags(t.t).length).slice(0,12);
+  const values = list.map(t => JSON.stringify(["r1",exact(t.t),exact(t.a)]));
+  const rows = await snapshotRead("/recordings",values).catch(() => null);
+  if (rows) rows.forEach((rec,i) => {
+    if (typeof rec === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rec)) out.set(list[i].id,rec);
+  });
+  return out;
+}
 const SongTable = {
+  // Classic only. Keep the blind assessment's direct table independent.
+  async discover(tracks, onResult) {
+    const keys = tracks.map(t => Core.versionTags(t.t).length ? null : this.key(t.t,t.a));
+    const needed = [...new Set(keys.filter(k => k && !snapshotCache.has(k)))];
+    if (needed.length && snapshotBase()) {
+      try {
+        const rows = await snapshotRead("/catalog",needed);
+        if (rows) {
+          const decoded = rows.map(decodeRow);
+          decoded.forEach((row,i) => snapshotCache.set(needed[i],row));
+          while (snapshotCache.size > 256) snapshotCache.delete(snapshotCache.keys().next().value);
+        }
+      } catch { snapshotRetry = Date.now() + 120000; }
+    }
+    // Retain partial results if one of the fallback files is slow.
+    return Promise.all(tracks.map(async (t,i) => {
+      if (!keys[i]) return null;
+      const row = snapshotCache.has(keys[i]) ? snapshotCache.get(keys[i]) : await this.of(t.t,t.a).catch(() => null);
+      if (onResult) onResult(row,i);
+      return row;
+    }));
+  },
   key(t, a) { const bt = songNorm(songBase(t)), la = songNorm(Core.firstArtist(a)); return bt && la ? bt + "|" + la : null; },
   async nameOf(i) { const f0 = Math.floor(i / 1024); let f = SONG_N.get(f0);
     if (!f) { f = songFile("n", f0.toString(16).padStart(3, "0") + ".json"); SONG_N.set(f0, f); f.catch(() => SONG_N.delete(f0)); } const arr = await f; return (arr && arr[i % 1024]) || null; },
@@ -758,7 +839,7 @@ function guessLang(title, lettersOnly) {
   const best = Object.entries(sc).sort((a, b) => b[1] - a[1]); if (!best[0][1] || best[0][1] === best[1][1]) return null; return best[0][0];
 }
 
-const API = { deezerDown, deezerReachable, net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, setRelay, relay: relayStats, prevLeft, freshPrev, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
+const API = { deezerDown, deezerReachable, net: () => Object.assign({}, NET), netRun, SONG_V, SongTable, recordingHints, searchAll, songKey, clash, get Spotify() { return SP(); }, SETTINGS, STORES, store, limiter, pacer, sleep, https, getJSON, postJSON, mnorm, match, expOf, dz, setRelay, relay: relayStats, prevLeft, freshPrev, Deezer, ITunes, MusicBrainz, ListenBrainz, Similar, LastFm, LB, Discogs, Wikidata, ReccoBeats, LRCLIB, LANG_NAMES, detectLang, languageOf, themesOf, resolve, complete, guessLang };
 G.Catalog = API;
 if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);

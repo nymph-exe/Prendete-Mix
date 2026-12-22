@@ -1564,7 +1564,7 @@ async function classicRun(ctx, opt) {
   /* details are fetched later, only for the songs that get picked; whatever is found by the cutoff is kept (lookupWithin) */
   /* each source's sums over its best, then weighted (development half of the continuation benchmark, Dec 2026: other people's
      playlists .45, the song table .4, ListenBrainz and Last.fm .15 each; the song table alone ranked as before when it's the only one) */
-  const fusedOf = () => { const SW0 = { crowd: .45, table: .4, lb: .15, lfm: .15 }, mx = {}; for (const g of simAgg.values()) for (const [k, v] of Object.entries(g.per)) mx[k] = Math.max(mx[k] || 0, v);
+  const fusedOf = () => { const SW0 = { crowd: .45, table: .4, lb: .15, lfm: .15, vector: .075 }, mx = {}; for (const g of simAgg.values()) for (const [k, v] of Object.entries(g.per)) mx[k] = Math.max(mx[k] || 0, v);
     for (const g of simAgg.values()) g.s = Object.entries(g.per).reduce((u, [k, v]) => u + (SW0[k] || .15) * v / (mx[k] || 1), 0); };
   const resolveSimSongs = async () => {
     const refined = Context?.refine([...simAgg.values()], tableSeeds, vector);
@@ -1585,17 +1585,25 @@ async function classicRun(ctx, opt) {
       if (simSongs.length >= 60) break;
       const t = g.track || keep.get(g);
       if (!t || unavailable(t) || simSongs.some(u => u.id === t.id)) continue;
-      t._why = g.crowd ? crowdWhy(g) : simWhy(g); t._trust = true; t._lead = true; CO.set(t.id, g.s / best); simSongs.push(t); }
+      // A vector by itself must not waive the style gate or earn full co-listen credit.
+      const inferred = !!g.per.vector && Object.keys(g.per).length === 1;
+      t._why = g.crowd ? crowdWhy(g) : simWhy(g); t._trust = !inferred; t._lead = true;
+      CO.set(t.id, inferred ? Math.min(.25, g.s / best) : g.s / best); simSongs.push(t); }
     TR.add("song lookups: found", r.got.length); if (r.late) TR.add("song lookups: still out at the cutoff", r.late); if (r.failed) TR.add("song lookups: failed", r.failed); };
-  /* the built-in song table (no requests besides two small files per song): the songs the starting songs' listeners love most */
+  /* One batched lookup, with the built-in song table available on failure. */
   const tableJob = (async () => {
     const songs = seedSongs(P, 12); if (!songs.length || stop()) return;
-    await Promise.all(songs.map(async t => {
-      const r = await Cat.SongTable.of(t.t, t.a).catch(() => null);
-      if (!r?.similar?.length || stop()) return;
+    await Cat.SongTable.discover(songs,(r,i) => {
+      if (stop() || !r?.similar?.length) return;
+      if (r.source === "vector") {
+        TR.add("song catalog: inferred seeds");
+        noteList(r.similar,songs[i],"vector",8);
+        return;
+      }
+      TR.add("song catalog: direct seeds");
       if (Number.isInteger(r.id)) tableSeeds.push(r.id);
-      noteList(r.similar, t, "table", 40);
-    }));
+      noteList(r.similar, songs[i], "table", 40);
+    });
     // The independent continuation trial supports short seed sets. Preserve
     // established playlists' table weights. Stay inside the source deadline.
     if (Context && P.ev.manual.length + P.refs.length <= 12 && tableSeeds.length >= 2 && !stop())
@@ -1628,8 +1636,21 @@ async function classicRun(ctx, opt) {
   })().catch(stepFailed("other playlists"));
   const recJob = (async () => {
     const songs = seedSongs(P, 6); if (!songs.length || stop()) return;
-    const m = await Cat.LB.lookup(songs); const agg = new Map();
-    await Promise.all(songs.map(async t => { const v = m.get(t.id); if (!v) return; const sim = await Cat.LB.similar(v.rec, Cat.LB.ALG[1]);
+    // A stalled live resolver must leave time inside the 12 s discovery
+    // window for chart hints and similar-recording lookups. Its own ID cache
+    // can still benefit the next round.
+    const live = Cat.LB.lookup(songs).catch(() => new Map());
+    const m = await Promise.race([live, Core.sleep(4200).then(() => new Map())]);
+    const agg = new Map();
+    if (stop()) return;
+    const missing = songs.filter(t => !m.has(t.id) && !t.mbid);
+    const hints = missing.length ? Cat.recordingHints(missing) : null;
+    await Promise.all(songs.map(async t => {
+      const hint = !m.has(t.id) && !t.mbid && hints ? (await hints).get(t.id) : null;
+      const rec = m.get(t.id)?.rec || t.mbid || hint;
+      if (!rec || stop()) return;
+      if (!m.has(t.id) && !t.mbid) TR.add("song catalog: chart hints");
+      const sim = await Cat.LB.similar(rec, Cat.LB.ALG[1]);
       noteList(sim, t, "lb");
       sim.slice(0, 30).forEach((x, i) => { const n = firstName(x.a); if (!n || nameOk(n, Core.firstArtist(t.a))) return; const g = agg.get(n) || { n, s: 0, from: t }; g.s += 1 / (1 + i * .08); agg.set(n, g); }); }));
     const top = [...agg.values()].sort((a, b) => b.s - a.s).slice(0, 14);
@@ -1974,13 +1995,16 @@ function crowdQueries(pl, P) {
 // Public playlist search is fuzzy. Its query may match neither a title nor an owner.
 function crowdWhy(g) {
   const { n, shared } = g.crowd;
-  const also = g.by.values().next().value;
+  const also = [...g.by.values()].find(b => [...b.srcs].some(src => src !== "vector"));
   const source = `Found on ${n} public playlist${n === 1 ? "" : "s"}.`;
   const overlap = shared ? ` ${shared} also feature${shared === 1 ? "s" : ""} a song you picked.` : "";
   return source + overlap + (also ? ` Listeners of “${also.from.t}” also play it.` : "");
 }
 function simWhy(g) {
-  const by = [...g.by.values()], lead = by.reduce((a, b) => (b.srcs.size > a.srcs.size ? b : a), by[0]), n = lead.srcs.size, f = lead.from.t;
+  const evidence = [...g.by.values()];
+  const by = evidence.map(b => ({from:b.from,srcs:new Set([...b.srcs].filter(s => s !== "vector"))})).filter(b => b.srcs.size);
+  if (!by.length) return `Similar listening patterns to “${evidence[0].from.t}”`;
+  const lead = by.reduce((a, b) => (b.srcs.size > a.srcs.size ? b : a), by[0]), n = lead.srcs.size, f = lead.from.t;
   if (n > 1) return `Listeners of “${f}” also play it (found by ${n} sources)`;
   if (by.length > 1) return `Listeners of “${by[0].from.t}” and “${by[1].from.t}”${by.length > 2 ? ` (and ${by.length - 2} more of your songs)` : ""} also play it`;
   const src = [...lead.srcs][0];

@@ -43,7 +43,7 @@ Each keeps its own direction, size, suggestions and rejections.
 <td valign="top">
 
 **Yours stays yours**<br>
-No account. Everything is saved in your browser, and a backup file moves it to another device.
+Your playlists and decisions stay in your browser. A backup file moves them to another device.
 
 </td>
 </tr>
@@ -72,6 +72,7 @@ No account. Everything is saved in your browser, and a backup file moves it to a
 - **It reads what you write.** Genres (over 2,000 names), moods, tempo, years, languages, artists, songs and things to leave out, in English or Spanish.
 - **It knows the scenes.** A map of about 580 music scenes tells it which artists belong together and which belong elsewhere.
 - **It looks where listeners look.** Songs come from artists people play together, songs people play together, and artist radios.
+- **It can suggest songs for less familiar picks.** When a starting song has no direct listener matches, Classic can try songs with similar listening patterns. Those suggestions still go through the usual recording and style checks.
 - **It checks each song.** Sound (energy, mood, tempo, key), what the lyrics are about, the artist's style, the release year and the language. When no database describes an artist, it listens to a song preview right in your browser.
 - **It keeps parts apart.** Starting songs from very different worlds become a playlist in parts, so one sound can't crowd out the rest.
 - **It learns from your decisions.** Classic uses explicit references, recent approvals and a rotating sample of older picks. Long playlists give the most recent 12 approvals extra weight. Rearranging playback order leaves the approval order intact. Auto-filled songs have less influence unless you mark them as your picks.
@@ -90,10 +91,13 @@ The site is plain HTML and JavaScript, published by GitHub Pages from `main`. No
 |---|---|
 | `app/` | The app: playlist rules, catalogs, the description reader, the recommendation engines, the interface |
 | `data/` | Genre lists, the scene map, similar artists and the song table |
+| `worker/` | Cloudflare catalog, public recording updates and Deezer relay |
 | `vendor/` | Third-party libraries and the audio model, unchanged |
 | `dev/tests/` | Tests. `node dev/tests/run.js` runs them all offline with Node alone |
 | `dev/eval/` | [Classic continuation trial](dev/eval/continuation.md) and description reader evaluation |
 | `dev/tools/` | Scripts that rebuild the files in `data/` |
+
+**Cloud catalog.** [Coverage, data flow, tests and rebuild instructions](dev/eval/cloud-catalog.md) describe the batched song lookup, listener vectors, scheduled ListenBrainz updates and automatic fallback to the static files. The new endpoints receive hashed song keys. Playlist decisions and Spotify sign-in stay on the device. [Catalog status](https://prendete-mix.nymph-mixer.workers.dev/catalog/status) reports the live snapshot and the latest successful chart refresh.
 
 **Classic regression checks.** The design draws on research on [short and long-term music interests](https://research.atspotify.com/2022/2/modeling-users-according-to-their-slow-and-fast-moving-interests) and [repeated exposure in recommendation](https://arxiv.org/abs/2405.11764). The weights and pause lengths are MIXER settings chosen for this release. The 230-song test exercises twenty rounds of skips against a fixed catalog. It checks repetition and eligibility. Listening tests are still needed to measure musical fit.
 

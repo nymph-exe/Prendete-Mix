@@ -11,3 +11,17 @@ ALLOW_ORIGINS = "https://nymph-exe.github.io,http://localhost:*,http://127.0.0.1
 
 [observability]
 enabled = true
+redact_query_string = true
+head_sampling_rate = 0.05
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.01
+
+[[d1_databases]]
+binding = "CATALOG"
+database_name = "mixer-catalog"
+database_id = "064882d0-bd16-4015-a2c8-9047d3e69192"
+
+[triggers]
+crons = ["39 */2 * * *"]

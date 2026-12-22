@@ -5,14 +5,17 @@
 
    POST /dz  body {"p": ["/search?q=...&limit=25", "/track/3135556", ...]}  (at most MAX_BATCH paths, as text/plain)
    →  [{"s": status, "at": when Deezer answered (ms), "b": Deezer's answer as it came, or null}, ...] in the same order
+   POST /catalog, /recordings  →  bounded lookups by digest, with no playlist or OAuth data
    GET /health  →  {"ok": true, "v": VERSION}
 
-   Only Deezer's public catalog paths the page uses are relayed (PATH below); nothing is stored but Deezer's public answers.
+   Only Deezer's public catalog paths the page uses are relayed (PATH below); D1 holds a separate public ListenBrainz index.
    Deezer's preview links stop working about 15 minutes after Deezer hands them out, so answers that list songs (and so carry
    links) are kept 10 minutes, answers without songs (artists, genres, playlists found) 6 hours, and a song's own page
    (/track/<id>) never: the page asks for it when it needs a fresh link. Each answer says when Deezer gave it ("at"). */
 
-const VERSION = 2;
+import { lookup, hints, status, validQuery, ORDER } from "./catalog.js";
+import { refresh } from "./recordings.js";
+const VERSION = 3;
 export const MAX_BATCH = 16;            /* free plan: 50 fetches and cache calls per request, so 16 × (look, fetch, keep) = 48 */
 const KEEP_S = 6 * 3600, KEEP_SONGS_S = 600; /* how long an answer is kept: without songs, and with songs (their links end) */
 const UPSTREAM_MS = 8000;
@@ -72,15 +75,42 @@ export async function batch(paths, cache, now = Date.now) {
   return "[" + out.map(x => `{"s":${x.s | 0},"at":${Math.round(+x.at || 0)},"b":${x.b === null ? "null" : x.b}${x.hit ? ',"hit":1' : ""}}`).join(",") + "]";
 }
 
+async function readBody(request, max) {
+  if (Number(request.headers.get("content-length")) > max || !request.body) throw Error("Body size");
+  const reader = request.body.getReader(), decoder = new TextDecoder();
+  let size = 0, text = "";
+  for (;;) {
+    const {done,value} = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode());
+    if ((size += value.byteLength) > max) { reader.cancel().catch(() => {}); throw Error("Body size"); }
+    text += decoder.decode(value,{stream:true});
+  }
+}
 export default {
+  async scheduled(controller, env) { await refresh(env, controller.scheduledTime); },
   async fetch(request, env, ctx) {
     const url = new URL(request.url), origin = allowedOrigin(request.headers.get("origin"), env);
     if (request.method === "OPTIONS") return origin ? new Response(null, { status: 204, headers: cors(origin) }) : new Response(null, { status: 403 });
     if (url.pathname === "/health") return reply(JSON.stringify({ ok: true, v: VERSION }), 200, origin);
+    if (url.pathname === "/catalog/status" && request.method === "GET") {
+      try { return reply(JSON.stringify(await status(env.CATALOG)), 200, origin); }
+      catch { return reply('{"error":"catalog unavailable"}', 503, origin); }
+    }
+    if ((url.pathname === "/catalog" || url.pathname === "/recordings") && request.method === "POST") {
+      if (!origin) return reply('{"error":"origin"}', 403, null);
+      let data;
+      try { data = await readBody(request,1024); } catch {}
+      if (!validQuery(data)) return reply('{"error":"invalid query"}', 400, origin);
+      try {
+        const keys = data.keys;
+        const rows = url.pathname === "/catalog" ? await lookup(env.CATALOG,keys) : await hints(env.CATALOG,keys);
+        return reply(JSON.stringify({v:data.v, order:ORDER, keys, rows}), 200, origin);
+      } catch { return reply('{"error":"catalog unavailable"}', 503, origin); }
+    }
     if (url.pathname !== "/dz" || request.method !== "POST") return reply('{"error":"not found"}', 404, origin);
     if (!origin) return reply('{"error":"origin"}', 403, null);
     let paths;
-    try { const t = await request.text(); if (t.length > 8000) throw 0; paths = JSON.parse(t).p; } catch { return reply('{"error":"body"}', 400, origin); }
+    try { paths = (await readBody(request,8000)).p; } catch { return reply('{"error":"body"}', 400, origin); }
     if (!Array.isArray(paths) || !paths.length || paths.length > MAX_BATCH) return reply(`{"error":"1 to ${MAX_BATCH} paths"}`, 400, origin);
     const cache = typeof caches !== "undefined" ? caches.default : null;
     return reply(await batch(paths, cache), 200, origin);
