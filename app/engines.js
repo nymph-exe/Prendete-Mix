@@ -221,17 +221,24 @@ function eligible(t, R, getTrack, opts = {}) {
 /* audio features: ReccoBeats when it knows the song; otherwise Listen estimates them from the 30-second preview */
 const lsLimit = (() => { let n = 0; const q = []; const next = () => { if (n >= 3 || !q.length) return; n++; const [fn, res] = q.shift(); fn().then(res, () => res(null)).finally(() => { n--; next(); }); }; return fn => new Promise(res => { q.push([fn, res]); next(); }); })();
 async function featuresFor(tracks, save) {
+  for (const t of tracks) Core.clearLegacyAudio(t);
   const need = tracks.filter(t => t && t.isrc && (!t.f || (t.f.none && !t.f.tmp && !(t.f.at > Date.now() - 30 * 864e5)) || (!t.f.none && t.f.e == null))); /* (popularity alone isn't sound) */
   if (need.length) {
-    let m = new Map(); try { m = await ReccoBeats.features(need.map(t => t.isrc)); } catch {}
+    let m = new Map(); try { m = await ReccoBeats.features(need.map(t => t.isrc)); } catch { m.checked = new Set(); }
     /* "none" only for a song ReccoBeats was asked about and doesn't know (asked again after 30 days); after a failed request it stays unknown */
     /* sound counts as known only with sound values: a popularity figure alone (the audio request failed, the track request answered)
        is kept, but the song is still "no sound yet", so its preview is analysed and ReccoBeats is asked again later */
-    const upd = []; for (const t of need) { const f = m.get(t.isrc), pop = f && f.pop != null ? { pop: f.pop } : {};
-      if (f && f.e != null) t.f = f; else if (m.checked && !m.checked.has(t.isrc)) { t.f = Object.assign({ none: 1, tmp: 1 }, pop); continue; } else t.f = Object.assign({ none: 1, at: Date.now() }, pop); upd.push(t); }
+    const upd = [];
+    for (const t of need) {
+      const f = m.forTrack ? m.forTrack(t) : m.get(t.isrc);
+      if (f?.e != null) t.f = { ...f };
+      else if (m.checked && !m.checked.has(t.isrc)) { t.f = { ...f, none: 1, tmp: 1 }; continue; }
+      else t.f = { ...f, none: 1, at: Date.now() };
+      upd.push(t);
+    }
     const L = G.Listen || (typeof require !== "undefined" ? (() => { try { return require("./listen.js"); } catch { return null; } })() : null);
     const deaf = need.filter(t => t.f.none && t.prev && L); /* previews end about 15 minutes after Deezer hands them out: only links still working */
-    await Promise.all(deaf.filter(t => Cat.prevLeft(t) > 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp, pop: t.f.pop }, f); } }).catch(() => {})));
+    await Promise.all(deaf.filter(t => Cat.prevLeft(t) > 60e3).slice(0, 16).map(t => lsLimit(() => L.fromUrl(t.prev)).then(f => { if (f && f.e != null) { if (t.f.tmp) upd.push(t); t.f = Object.assign({ sp: t.f.sp, pop: t.f.pop, rbV: t.f.rbV }, f); } }).catch(() => {})));
     for (const t of need) if (t.f && t.f.tmp) { const p = t.f.pop; delete t.f; if (p != null) t.pop = p; } /* unknown after a failed request: not saved, asked again next time */
     if (save && upd.length) save(upd);
   }

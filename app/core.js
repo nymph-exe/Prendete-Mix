@@ -84,14 +84,22 @@ function explicitClass(m) { return m && (m.exp === "explicit" || m.exp === "clea
 /* Catalog rows and playlist decisions must agree about distinct cuts. A guest
    credit can be in the title in one catalog and in the artist list in another. */
 function recordingClash(a, b) {
-  if (a.isrc && a.isrc === b.isrc) return false;
   const label = t => explicitClass(t) || (t.spx === 1 ? "explicit" : "");
   if (label(a) && label(b) && label(a) !== label(b)) return true;
+  if (a.isrc && a.isrc === b.isrc) {
+    // A catalog code can be reused by an unrelated artist. A renamed listing
+    // by the same artist still counts as one song.
+    const leadA = norm(firstArtist(a.a)), leadB = norm(firstArtist(b.a));
+    return !!(leadA && leadB && leadA !== leadB && (recordingTitle(a) !== recordingTitle(b) ||
+      (a.dur && b.dur && Math.abs(a.dur - b.dur) > 6)));
+  }
   if (a.dur && b.dur && Math.abs(a.dur - b.dur) > (a.isrc && b.isrc ? 2 : 6)) return true;
   const guest = t => norm((/\b(?:feat(?:uring)?|ft)\.?\s+([^\]\)）]+)/i.exec(t.t || "") || [])[1] || "");
   const x = guest(a), y = guest(b);
   if (x === y) return false;
-  const credits = (t, g) => (" " + norm(t.a) + " ").includes(" " + g + " ");
+  const credits = (t, g) => (" " + norm(t.a) + " ").includes(" " + g + " ") ||
+    // "feat. B & C" can instead be credited as "A; B; C".
+    norm(String(t.a || "").split(";").slice(1).join(" & ")) === g;
   return !!((x && !credits(b, x)) || (y && !credits(a, y)));
 }
 // Most comparisons on a large playlist have different titles. Avoid running every
@@ -107,7 +115,7 @@ function recordingTitle(t) {
 function sameRecording(a, b) {
   if (!a || !b) return false;
   if (a.id && a.id === b.id) return true;
-  if (a.isrc && b.isrc && a.isrc === b.isrc) return true;
+  if (a.isrc && b.isrc && a.isrc === b.isrc) return !recordingClash(a, b);
   const title = recordingTitle(a);
   if (!title || title !== recordingTitle(b) || recordingClash(a, b)) return false;
   if (versionTags(a.t).join() !== versionTags(b.t).join()) return false;
@@ -272,8 +280,8 @@ const FADE = 20;
 function rotationKeys(t) {
   const keys = [];
   if (t.id) keys.push("id|" + t.id);
-  if (t.isrc) keys.push("isrc|" + String(t.isrc).toUpperCase().replace(/[\s-]/g, ""));
   const name = baseTitle(t.t), artist = norm(firstArtist(t.a));
+  if (t.isrc) keys.push("isrc|" + String(t.isrc).toUpperCase().replace(/[\s-]/g, "") + "|" + artist);
   if (name && artist) keys.push([artist, name, versionTags(t.t).join(",")].join("|"));
   return keys.map(k => {
     let h = 2166136261;
@@ -354,7 +362,7 @@ function unremove(pl, snap, why, getTrack) {
   const done = []; if (why) { why.full = []; why.reset = []; }
   for (const x of snap.slice().sort((a, b) => a.pos - b.pos)) { if (x.epoch != null && x.epoch !== pl.epoch) { if (why) why.reset.push(x.id); continue; } const t = getTrack && getTrack(x.id);
     if (pl.rels[x.id] || (t && findDuplicate(pl, t, getTrack)) ||
-        (x.rel.isrc && Object.values(pl.rels).some(r => r.isrc === x.rel.isrc))) continue;
+        (x.rel.isrc && Object.entries(pl.rels).some(([id, r]) => r.isrc === x.rel.isrc && (!t || !getTrack(id))))) continue;
     if (counts(pl).available < 1) { if (why) why.full.push(x.id); continue; }
     pl.rels[x.id] = Object.assign(JSON.parse(JSON.stringify(x.rel)), { changedAt: now() }); pl.order.splice(x.pos >= 0 ? Math.min(x.pos, pl.order.length) : pl.order.length, 0, x.id); done.push(x.id); }
   if (done.length) log(pl, "unremove", { ids: done }); return done;
@@ -479,7 +487,15 @@ function checkShape(pl) {
   validate(pl); return pl;
 }
 /* a saved song must at least have an ID and a title */
-function checkTrack(t) { if (!isObj(t) || typeof t.id !== "string" || !t.id || typeof t.t !== "string") return null; if (typeof t.a !== "string") t.a = String(t.a == null ? "" : t.a); if (!Array.isArray(t.aid)) t.aid = []; return t; }
+// Older copies joined unrelated audio, popularity and links by ISRC alone.
+// Preserve local preview measurements. Other legacy rows refresh on next use.
+function clearLegacyAudio(t) {
+  if (t?.f?.sp && !t.f.rbV) {
+    if (t.f.est) { delete t.f.sp; delete t.f.pop; }
+    else delete t.f;
+  }
+}
+function checkTrack(t) { if (!isObj(t) || typeof t.id !== "string" || !t.id || typeof t.t !== "string") return null; if (typeof t.a !== "string") t.a = String(t.a == null ? "" : t.a); if (!Array.isArray(t.aid)) t.aid = []; clearLegacyAudio(t); return t; }
 
 /* ---------- evidence for engines (Section 16.3) ---------- */
 /* songs removed to lower the capacity. Saves from before they were marked (a "capacity" entry with no "removed" count): setCapacity
@@ -505,7 +521,7 @@ function evidence(pl, getTrack) {
   return e;
 }
 
-const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, recordingClash, sameRecording, isrcYear,
+const API = { sleep, expOf, nameKey: s => norm(s).replace(/\s+/g, ""), checkShape, checkTrack, clearLegacyAudio, CONFIG, capacityOptions, S, ORIGIN, MANUAL_ORIGINS, REASONS, OpError, uid, fold, norm, firstArtist, versionTags, baseTitle, explicitClass, recordingClash, sameRecording, isrcYear,
   createPlaylist, counts, stateOf, idsIn, findDuplicate, addMandatory, addManual, approve, reject, setRejectReason, undoReject, restore, confirmKeep, SKIP_ROUNDS, cooling, recentExposure, skip, clearUndecided, restoreUndecided, roundDone, relToken, remove, unremove, appendCandidates, fillCommit, setCapacity, setStatus, reorder, setOrder, editDirection, validate, cutIds, evidence, log };
 G.Core = API;
 if (typeof module !== "undefined") module.exports = API;

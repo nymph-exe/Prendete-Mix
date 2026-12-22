@@ -116,20 +116,32 @@ function relayFlush() {
 /* Deezer unreachable (compendium O01, owner 14 Dec 2026: no single catalog should stop MIXER): after two hard failures in a row (the
    relay and the direct way both failed: network, time-out, busy) or a failed health check, Deezer requests fail at once for 3 minutes
    instead of each waiting out its retries, and Classic finds songs on Apple Music and ListenBrainz meanwhile. Any answer clears it */
-const DZH = { down: 0, fails: 0, okAt: 0 }, DZ_REST = 3 * 60e3;
+const DZH = { down: 0, fails: 0, okAt: 0, revision: 0, probe: null }, DZ_REST = 3 * 60e3;
 const deezerDown = () => Date.now() < DZH.down;
 const hardFail = e => !!e && (/network|timeout|busy|failed to fetch|abort|relay/i.test(e.message || "") || e.status >= 500);
+function dzHealthy() { DZH.revision++; DZH.fails = 0; DZH.down = 0; DZH.okAt = Date.now(); }
 async function dz(path) {
   /* (a request skipped while Deezer is down isn't counted as made or failed: the run says Deezer wasn't answering instead) */
   if (deezerDown()) throw Object.assign(new Error("Deezer unavailable"), { code: "DZDOWN" }); netAsk();
-  try { const d = await dz0(path); DZH.fails = 0; DZH.down = 0; DZH.okAt = Date.now(); return d; }
-  catch (e) { netFail(); if (hardFail(e) && ++DZH.fails >= 2) DZH.down = Date.now() + DZ_REST; throw e; }
+  try { const d = await dz0(path); dzHealthy(); return d; }
+  catch (e) { netFail(); if (hardFail(e) && ++DZH.fails >= 2) { DZH.revision++; DZH.down = Date.now() + DZ_REST; } throw e; }
 }
 /* a quick check before a run: answered in the last minute, or one small request answered within 6 seconds */
 async function deezerReachable() {
   if (deezerDown()) return false; if (Date.now() - DZH.okAt < 60e3) return true;
-  const ok = await Promise.race([dz0("/genre/0").then(d => !!d, () => false), sleep(6000).then(() => false)]);
-  if (ok) { DZH.fails = 0; DZH.okAt = Date.now(); } else DZH.down = Date.now() + DZ_REST; return ok;
+  if (DZH.probe) return DZH.probe;
+  // Only /genre is accepted by the relay. A timeout releases the current run,
+  // but a late answer can recover the next one unless a newer result superseded it.
+  const revision = ++DZH.revision;
+  const answer = dz0("/genre").then(d => {
+    if (d && revision === DZH.revision) dzHealthy();
+    return !!d;
+  }, () => false);
+  DZH.probe = Promise.race([answer, sleep(6000)]).then(ok => {
+    if (!ok && revision === DZH.revision) DZH.down = Date.now() + DZ_REST;
+    return !deezerDown();
+  }).finally(() => { DZH.probe = null; });
+  return DZH.probe;
 }
 async function dz0(path) {
   let relay = true;
@@ -469,18 +481,63 @@ const Wikidata = {
 
 /* ---------- ReccoBeats (audio features + popularity, by ISRC) ---------- */
 const rbLimit = pacer(4);
+// ISRC is the query key, not a unique row key. Join audio to a specific
+// provider recording, then choose a compatible release for each input song.
+function rbSound(x) {
+  return { e: x.energy, d: x.danceability, v: x.valence, bpm: x.tempo, ac: x.acousticness,
+    ins: x.instrumentalness, sc: x.speechiness, k: x.key, m: x.mode, ld: x.loudness };
+}
+function rbRelease(x, audio) {
+  const sp = /^https:\/\/open\.spotify\.com\/track\/[a-zA-Z0-9]{22}$/.test(x.href) ? x.href : null;
+  const feature = audio.find(y => {
+    if (x.id && y.id && x.id !== y.id) return false;
+    if (x.href && y.href && x.href !== y.href) return false;
+    return (x.id && x.id === y.id) || (sp && sp === y.href);
+  });
+  const song = { t: x.trackTitle, a: (x.artists || []).map(a => a.name).filter(Boolean).join("; "),
+    dur: Math.round(x.durationMs / 1000) || 0, isrc: x.isrc };
+  return { song, values: { ...(feature ? rbSound(feature) : {}), pop: x.popularity, sp, rbV: 1 } };
+}
 const ReccoBeats = {
   async features(isrcs) {
-    const out = new Map(); const list = [...new Set(isrcs.filter(Boolean))]; out.checked = new Set(); /* ISRCs whose request answered */
+    const out = new Map(), releases = new Map(), list = [...new Set(isrcs.filter(Boolean))];
+    out.checked = new Set();
     for (let i = 0; i < list.length; i += 40) {
-      const ids = list.slice(i, i + 40).join(",");
+      const batch = list.slice(i, i + 40), ids = batch.map(encodeURIComponent).join(",");
       const [f, t] = await Promise.all([
         rbLimit(() => getJSON(`https://api.reccobeats.com/v1/audio-features?ids=${ids}`)).catch(() => null),
         rbLimit(() => getJSON(`https://api.reccobeats.com/v1/track?ids=${ids}`)).catch(() => null)]);
-      if (f) list.slice(i, i + 40).forEach(x => out.checked.add(x));
-      for (const x of (f && f.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { e: x.energy, d: x.danceability, v: x.valence, bpm: x.tempo, ac: x.acousticness, ins: x.instrumentalness, sc: x.speechiness, k: x.key, m: x.mode, ld: x.loudness, sp: https(x.href) }));
-      for (const x of (t && t.content) || []) if (x.isrc) out.set(x.isrc, Object.assign(out.get(x.isrc) || {}, { pop: x.popularity, sp: https(x.href) || (out.get(x.isrc) || {}).sp }));
+      const group = data => {
+        const by = new Map();
+        if (Array.isArray(data?.content)) for (const x of data.content) if (x?.isrc) {
+          if (!by.has(x.isrc)) by.set(x.isrc, []);
+          by.get(x.isrc).push(x);
+        }
+        return by;
+      };
+      const sounds = group(f), records = group(t);
+      for (const code of batch) {
+        if (Array.isArray(f?.content) && Array.isArray(t?.content)) out.checked.add(code);
+        const audio = sounds.get(code) || [], rows = (records.get(code) || []).map(x => rbRelease(x, audio));
+        releases.set(code, rows);
+        // A raw lookup is only meaningful for one row. The engine always
+        // uses forTrack, even where the catalog returned a single result.
+        if (rows.length === 1 && audio.length <= 1) out.set(code, rows[0].values);
+        if (!rows.length && audio.length === 1) out.set(code, rbSound(audio[0]));
+      }
     }
+    out.forTrack = t => {
+      const sp = SP() || (typeof require === "function" ? require("./spotify.js") : null);
+      const eligible = (releases.get(t.isrc) || []).filter(r => sp?.same?.(t, r.song));
+      if (!eligible.length) return null;
+      const linked = sp.verified?.(t) ? "https://open.spotify.com/track/" + t.spid : null;
+      const delta = r => t.dur && r.song.dur ? Math.abs(t.dur - r.song.dur) : 7;
+      const rank = r => (linked && linked === r.values.sp ? 100 : 0) + (r.values.e != null ? 20 : 0)
+        + (Core.norm(t.t) === Core.norm(r.song.t) ? 8 : 0) - delta(r);
+      eligible.sort((a, b) => rank(b) - rank(a) || (b.values.pop || 0) - (a.values.pop || 0) ||
+        String(a.values.sp).localeCompare(String(b.values.sp)));
+      return { ...eligible[0].values };
+    };
     return out;
   }
 };
@@ -524,7 +581,7 @@ async function resolve(title, artist) {
      kept only when none has the asked edition (audit 12 Dec 2026) */
   const want = new Set(Core.versionTags(title)), other = x => !!(x && x.t && Core.versionTags(x.t).some(v => !want.has(v)));
   const d = await Deezer.find(title, artist).catch(() => { fails++; return null; }); r = other(d) ? null : d;
-  /* Deezer missed it: Spotify by title and artist, then Deezer by that song's ISRC (the same ISRC is the same recording) */
+  /* Deezer missed it: Spotify by title and artist, then Deezer by that song's ISRC and recording metadata */
   let viaIsrc = null; if (!r && spOn) { const probe = { t: title, a: artist }; await sp.match(probe).catch(() => null);
     if (probe.isrc) { r = await Deezer.byIsrc(probe.isrc).catch(() => null); if (other(r) || (r && sp.same && !sp.same(r, probe.spProof || probe))) r = null; if (r) viaIsrc = probe; } }
   if (!r) { try { r = await ITunes.find(title, artist); if (other(r)) r = null; } catch { fails++; } }

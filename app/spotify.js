@@ -184,9 +184,17 @@
     return parts(a).join("|") === parts(b).join("|");
   };
   const same = (t, x) => {
-    if (!t || !x || x.playable === false || ver(t.t) !== ver(x.t) || !sameArtist(t.a, x.a)) return false;
+    if (!t || !x || x.playable === false || ver(t.t) !== ver(x.t)) return false;
     const isrc = code(t.isrc), other = code(x.isrc);
     if (isrc && other && isrc !== other) return false;
+    if (!sameArtist(t.a, x.a)) {
+      // A joint release can list its co-leads in opposite order. Require the
+      // whole credit list, the same recording code and the same running time.
+      const credits = a => String(a || "").split(";").map(norm).filter(Boolean).sort();
+      const left = credits(t.a), right = credits(x.a);
+      if (!/^[A-Z0-9]{12}$/.test(isrc) || isrc !== other || !t.dur || !x.dur || Math.abs(t.dur - x.dur) > 2 ||
+          left.length < 2 || left.join("|") !== right.join("|")) return false;
+    }
     const left = recording(t.t), right = recording(x.t);
     if (!left || !right) return false;
     // Only a matching recording code plus time can bridge word breaks

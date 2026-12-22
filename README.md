@@ -98,6 +98,8 @@ The site is plain HTML and JavaScript, published by GitHub Pages from `main`. No
 
 **Classic trials.** [Results and reproduction steps](dev/eval/classic-context.md) cover short-seed song retrieval, repeated suggestions and missing evidence. Manually added songs count as picks. A skip remains neutral. After the pause, a recently shown track gradually regains priority over 20 rounds and stays eligible if alternatives run out.
 
+**Recording identity.** [Catalog collision and release recovery trial](dev/eval/recording-identity.md) documents how MIXER verifies provider links, audio measurements and Spotify matches.
+
 **Spotify deployment.** The public Client ID belongs in the `spotify-client-id` meta tag in `index.html`. For a fork, register the exact site directory URL, including its trailing slash, in the Spotify dashboard. MIXER uses [authorization code with PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow). Never publish a client secret or access token. Spotify controls which accounts can use the app. Check the dashboard’s User Management settings if authorization succeeds but the API denies access.
 
 **Browser checks.** With Playwright and Chromium installed, run `node dev/tests/browser/regressions.js`. It uses isolated browser profiles, mocks the network and covers two-tab races, recovery, Spotify requests, mobile controls and search. Run `node dev/tests/browser/exclusion.js` separately with a local server and live catalog access. An unavailable provider is reported separately from a failed assertion.
