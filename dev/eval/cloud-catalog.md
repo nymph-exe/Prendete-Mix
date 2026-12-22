@@ -45,3 +45,14 @@ node dev/tools/catalog-load.mjs /tmp/mixer-expanded
 For a real import set CLOUDFLARE_ACCOUNT_ID, D1_DATABASE_ID and CLOUDFLARE_API_TOKEN in the operator's environment with access to the intended D1 database. Append `--apply` to the final command. The import is resumable until the snapshot is marked ready. It refuses conflicting rows. Do not put credentials in source control. The optional `dev/tools/catalog-recent.mjs` converts downloaded sitewide chart responses into a parameterized D1 request for initial seeding. The scheduled reader works without that step.
 
 The Worker uses D1 and the existing GitHub Pages files. No paid object store, hosted embedding service, private listening history or Million Playlist Dataset is required for this build.
+
+## Check the scheduled handler under the Worker runtime
+
+The Node tests cover SQL and matching rules. Exercise the built service in the Worker runtime as well, since supported fetch options depend on the compatibility date. With Wrangler 4.176.2 and Miniflare 5.20261217.1 installed locally, run the following from the repository root. Set `MINIFLARE` to the absolute path of that package if installed outside the checkout.
+
+```sh
+(cd worker && npx wrangler deploy --dry-run --outdir /tmp/mixer-worker)
+node dev/tests/worker-runtime.mjs /tmp/mixer-worker/service.js
+```
+
+This check stubs the aggregate chart response, runs the scheduled handler twice and checks the stored row count and refresh marker in an isolated D1 database. The chart request handles redirects manually and rejects any response outside the success range.

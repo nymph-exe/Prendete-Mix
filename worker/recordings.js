@@ -36,7 +36,7 @@ export async function refresh(env, time) {
   const offset = slot < 10 ? slot*100 : 0;
   const url = "https://api.listenbrainz.org/1/stats/sitewide/recordings?range="+range+"&count=100&offset="+offset;
   const res = await fetch(url, { headers: { accept: "application/json", "user-agent": "MIXER/1.0 (https://github.com/nymph-exe/Prendete-Mix)" },
-    redirect: "error", signal: AbortSignal.timeout(10000) });
+    redirect: "manual", signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw Error("Chart request failed " + res.status);
   const {payload} = await res.json();
   if (payload?.range !== range || payload.offset !== offset || !Array.isArray(payload.recordings) ||

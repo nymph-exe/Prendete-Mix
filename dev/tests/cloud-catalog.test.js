@@ -23,7 +23,7 @@ const env = {ALLOW_ORIGINS:origin,CATALOG:{
   async batch(list){ return Promise.all(list.map(s=>s.all())); }
 }};
 (async () => {
-  const worker = (await import("../../worker/index.js")).default;
+  const worker = (await import("../../worker/service.js")).default;
   const {chartRows,recordingKey,UPSERT,refresh} = await import("../../worker/recordings.js");
   const {ORDER} = await import("../../worker/catalog.js");
   const post = (data, from=origin, route="/catalog") => worker.fetch(new Request(relay+route,{
@@ -57,13 +57,18 @@ const env = {ALLOW_ORIGINS:origin,CATALOG:{
     recordings:[{track_name:seed.t,artist_name:seed.a,recording_mbid:rec},{recording_mbid:"bad"}]};
   const rows = await chartRows(chart);
   check("only valid public metadata is ingested",rows.length === 1 && rows[0][0] === await recordingKey(seed.t,seed.a));
-  global.fetch = async url => {
+  global.fetch = async (url,options) => {
+    check("the configured Worker date supports manual redirect handling", options.redirect === "manual");
     check("scheduled fetch uses fixed aggregate endpoint", url === "https://api.listenbrainz.org/1/stats/sitewide/recordings?range=this_week&count=100&offset=0");
     return Response.json({payload:chart});
   };
   await refresh(env,Date.UTC(2026,11,22,0,17));
   db.prepare(UPSERT).run(JSON.stringify(rows));
   check("chart retries do not duplicate records", db.prepare("SELECT COUNT(*) AS n FROM chart_recordings").get().n === 1);
+  global.fetch = async () => new Response(null,{status:302,headers:{location:"https://example.org/"}});
+  let redirected = false;
+  try { await refresh(env,Date.UTC(2026,11,22,0,17)); } catch (e) { redirected = /302/.test(e.message); }
+  check("redirects are rejected without following the location",redirected);
   global.fetch = async () => new Response(null,{status:429});
   let refused = false;
   try { await refresh(env,Date.UTC(2026,11,22,0,17)); } catch {refused=true;}
